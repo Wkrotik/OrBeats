@@ -14,8 +14,7 @@ in the project README and license.
 - `tests/`: host, actual native ABI mocks, sanitizer and API regressions.
 
 The old replacement pipeline and its tests remain as legacy reference, not as
-the new UI's normal installation path. Historical documentation is archived in
-[`docs/legacy`](../docs/legacy/). Do not follow its slot-replacement/deploy-all
+the companion's installation path. Do not use its slot-replacement or deploy-all
 commands for an additive library.
 
 See the [additive companion notes](../docs/additive-companion.md) and component

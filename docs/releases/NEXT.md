@@ -10,6 +10,8 @@ Pipeline 0.5404 and web interface 0.7.41. Desktop, Main and Extras versions are 
 - Shipped importers moved to `orbeats/tools`; metadata rules and offline conversion each have
   one implementation. See the [pipeline changelog](../../orbeats/CHANGELOG-PIPELINE.md) and
   [web changelog](../../orbeats/webapp/CHANGELOG-WEBAPP.md).
+- Remove the replaced web interface (slot deploys, batches, Beat Sage, feature-flag and backup pages).
+  `backup-orbeats-files.py` remains available from the command line.
 - Host tests that need user-owned inputs skip by name, and CI runs every test module.
 
 Before release:
@@ -19,3 +21,5 @@ Before release:
 - Compare a redrawn Chroma map with its PC original (BeatSaver 56ad9 and 200bd), and the boosts of 25b61.
 - Pair a real Android phone and iPhone, including through the Windows firewall prompt.
 - Rebuild and check the Windows installer, since packaged file locations changed.
+- Update the pinned `linuxdeploy-plugin-appimage` in `desktop/development/appimage-linux-tools.json`.
+  Upstream replaced that file, so `setup_appimage.py` correctly refuses it and no AppImage can be packed.

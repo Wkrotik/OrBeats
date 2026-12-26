@@ -26,7 +26,7 @@ def test_active_http_clients_identify_as_orbeats(tmp_path, monkeypatch):
     """Exercise actual Request headers; no HTTP or PS4 connections are made."""
     monkeypatch.syspath_prepend(str(ROOT / 'webapp'))
     import full_custom_song_pipeline as pipeline
-    from adapters import beatsage, beatsaver
+    from adapters import beatsaver
 
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, 'w') as output:
@@ -51,13 +51,11 @@ def test_active_http_clients_identify_as_orbeats(tmp_path, monkeypatch):
 
     monkeypatch.setattr(beatsaver.urllib.request, 'urlopen', fake_open)
     beatsaver._get_json('https://fixture.invalid/map')
-    beatsage._request('fixture')
     extracted = pipeline.download_beat_saver_song(
         'synthetic', str(tmp_path), api_base='https://fixture.invalid')
     assert (Path(extracted) / 'Info.dat').read_text() == '{}'
     assert captured == [
         'OrBeats-WebApp',
-        'OrBeats-WebApp (one job at a time; thanks Beat Sage!)',
         'OrBeats-Pipeline', 'OrBeats-Pipeline',
     ]
 
@@ -79,24 +77,6 @@ def test_current_help_and_warning_branding_keeps_legacy_plugin_identifiers():
     # These are compatibility inputs, not user-facing product branding.
     assert '"beat_saber_deluxe.prx"' in backup
     assert 'beat_saber_deluxe.prx' in (ROOT / 'tools/goldhen_config.py').read_text()
-    script = (ROOT / 'webapp/static/app.js').read_text()
-    warning = script.split('async function backupNow()', 1)[1].split('const btn', 1)[0]
-    assert 'OrBeats' in warning and 'Deluxe' not in warning
-    page = (ROOT / 'webapp/static/index.html').read_text()
-    assert 'beat-saber-deluxe-' not in page and 'bs-deluxe' not in page
-    assert 'https://github.com/Wkrotik/OrBeats/releases/latest' in page
-    assert 'Source code (zip)' in page and 'AppImage' in page
-
-
-def test_new_theme_downloads_use_orbeats_metadata_without_rewriting_history():
-    script = (ROOT / 'webapp/static/app.js').read_text()
-    form = script.split('async function useTestSong()', 1)[1].split('const btn', 1)[1]
-    form = form.split('async function ', 1)[0]
-    assert '"orbeats_theme_48s.wav"' in form
-    assert 'if (!$("bsage-title").value) $("bsage-title").value = "OrBeats Theme (An Original)"' in form
-    assert 'if (!$("bsage-artist").value)' in form
-    assert 'BSD Deluxe Theme' not in form
-    assert "already-deployed 'BSD Deluxe Theme (An Original)'" in script
 
 
 def test_embedded_brand_is_the_desktop_logo_not_a_song_asset():

@@ -59,13 +59,13 @@ def test_two_simultaneous_jobs_only_spawn_one_and_cancel_remains_busy(monkeypatc
     runner=SingleJobRunner();barrier=threading.Barrier(2)
     def start():
         barrier.wait()
-        try:return runner.start_script('fixture.py',[],label='test')
+        try:return runner.start([],label='test')
         except RuntimeError:return None
     try:
         with ThreadPoolExecutor(2) as pool:results=list(pool.map(lambda _:start(),range(2)))
         assert len(spawned)==1 and sum(r is not None for r in results)==1
         assert runner.cancel() and runner.is_busy()
-        with pytest.raises(RuntimeError):runner.start_script('other.py',[])
+        with pytest.raises(RuntimeError):runner.start([])
     finally:done.set()
     for _ in range(100):
         if not runner.is_busy():break
@@ -78,7 +78,7 @@ def test_failed_subprocess_start_does_not_leave_phantom_busy_job(monkeypatch):
     def fail(*args,**kw):raise FileNotFoundError('missing interpreter')
     monkeypatch.setattr(module.subprocess,'Popen',fail)
     r=SingleJobRunner()
-    with pytest.raises(FileNotFoundError):r.start_script('fixture.py',[])
+    with pytest.raises(FileNotFoundError):r.start([])
     assert r.current is None and not r.is_busy()
 
 

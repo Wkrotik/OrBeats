@@ -310,31 +310,3 @@ class TestInGameTogglePipeline:
         """Exp 281: ALL flags default ON (fresh installs work out of the box)."""
         import full_custom_song_pipeline as fp
         assert fp.DEFAULT_FEATURES.get("enable_in_game_plugin_toggle") is True
-
-
-class TestInGameToggleWebappSurfaces:
-    """The webapp must list + describe the 5th flag everywhere it surfaces flags."""
-
-    def test_adapter_known_flags(self):
-        with open(os.path.join(WEBAPP, "adapters", "ps4.py"), encoding="utf-8") as f:
-            code = f.read()
-        assert '"enable_in_game_plugin_toggle"' in code
-
-    def test_server_flag_descriptions(self):
-        with open(os.path.join(WEBAPP, "server.py"), encoding="utf-8") as f:
-            code = f.read()
-        assert '"enable_in_game_plugin_toggle"' in code
-
-    def test_static_toast_and_flag_list(self):
-        with open(os.path.join(WEBAPP, "static", "app.js"), encoding="utf-8") as f:
-            code = f.read()
-        assert '"enable_in_game_plugin_toggle"' in code
-        assert 'TOAST_VERSION = "v0.8079"' in code
-
-    def test_index_placeholder_uses_current_count_free_toast(self):
-        with open(os.path.join(WEBAPP, "static", "index.html"), encoding="utf-8") as f:
-            code = f.read()
-        assert " features ON)" not in code
-        assert 'id="toast-count"' not in code
-        assert 'OrBeats v0.8079' in code
-        assert 'id="toast-status" hidden' in code

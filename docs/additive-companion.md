@@ -193,7 +193,7 @@ all-951-note/timing, bundle and preview checks locally; no Bloom playback claim.
 cover management transactions, permissions, INI preservation, rollback/concurrent
 writes, native parser/64-level publication and actual conversion. Chromium smoke
 tests exercise the responsive UI with fixture APIs. Neither proves PS4 playback.
-See [the overnight audit](overnight-audit.md) for earlier results and
+See
 [performance/portability findings](performance-and-portability.md) for the latest
 import-read changes and checksum measurements.
 The new candidate was not deployed while the user's PS4 was off.

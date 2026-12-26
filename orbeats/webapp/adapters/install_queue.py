@@ -165,8 +165,7 @@ class InstallQueue:
                     return
                 entry = self._pending[0]
                 try:
-                    argv = deploy.DeployOptions(
-                        additive=True, map_id=entry["map_id"], approval=entry.get("approval", "")).build_argv()
+                    argv = deploy.install_argv(entry["map_id"], entry.get("approval", ""))
                     job = self.runner.start(argv, label="Install " + entry["title"])
                 except Exception as exc:
                     self._error = True

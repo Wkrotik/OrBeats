@@ -36,8 +36,8 @@ companion profile.
   save the paused snapshot atomically and exit. The parent never force-kills an
   active publication. Force-kill, power loss and the existing explicit Cancel
   action are **not** equivalent to a tested graceful close.
-- `tools/runtime_dispatch.py`: frozen helpers re-enter a bounded pipeline/batch/
-  BeatSage dispatcher rather than attempting `frozen.exe script.py`. No arbitrary
+- `tools/runtime_dispatch.py`: frozen helpers re-enter a bounded pipeline
+  dispatcher rather than attempting `frozen.exe script.py`. No arbitrary
   helper paths. Source checkouts retain their normal Python-script behaviour.
 - `build_resources.py`: exact reviewed code/data inventory, hash/size validation,
   traversal/symlink/unexpected-file refusal, atomic versioned workspace creation.

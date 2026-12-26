@@ -2,13 +2,13 @@
 
 **Status:** ✅ Working — hardware-confirmed 2026-10-16 (plugin v0.8049+; current v0.8053) · **Feature flag:** `enable_in_game_plugin_toggle`
 
-**Demo:** [Demo video — the Move button + trigger hotkey toggling the plugin off and back on](https://youtu.be/NsUhL8NioCA) (more demos in [docs/demos.md](../../docs/demos.md))
+**Demo:** [Demo video — the Move button + trigger hotkey toggling the plugin off and back on](https://youtu.be/NsUhL8NioCA) (more demos in [docs/demos.md](../../../docs/demos.md))
 
 ## What it does
 
 Hold **the Move button and the trigger together for 2 full seconds** on a PlayStation
 Move controller and the plugin flips its own global state. A PS4 notification tells you
-the new state, and **restarting Beat Saber applies it**. No PC, no FTP, no web app —
+the new state, and **restarting Beat Saber applies it**. No PC, no FTP —
 switch between your full custom loadout and 100% stock Beat Saber entirely from the couch.
 
 - **Plugin ON** → all custom songs, mode buttons, previews, and metadata swaps active.
@@ -18,14 +18,12 @@ switch between your full custom loadout and 100% stock Beat Saber entirely from 
 
 ## How to enable
 
-One-time setup (pick either):
+One-time setup:
 
-- **Web app:** Feature Flags tab → `enable_in_game_plugin_toggle` → Apply.
-- **CLI:**
-  ```bash
-  python3 tools/full_custom_song_pipeline.py \
-      --features-only --set-feature enable_in_game_plugin_toggle=true
-  ```
+```bash
+python3 tools/full_custom_song_pipeline.py \
+    --features-only --set-feature enable_in_game_plugin_toggle=true
+```
 
 Requires plugin v0.8049 or newer (deployed via `--deploy-plugin` or any `--deploy-full`).
 Fresh-install defaults (Exp 281): the flag is **ON by default** — a fresh install
@@ -88,8 +86,6 @@ time with plain `--deploy-plugin`.
   design (see above).
 - **In VR you can't see notifications:** listen for the notification *sound*; the state
   is also written to `bs_log.txt` (`[TOGGLE] enable_plugin flipped to ...`).
-- **The web app still shows the old state:** the flag flip is visible in the web app's
-  Feature Flags tab after a refresh (the pipeline always reads the live `features.json`).
 
 ## How it works (under the hood)
 
@@ -100,7 +96,7 @@ time with plain `--deploy-plugin`.
   trigger = bit 0x2, Move button = bit 0x4, read from `SceMoveData` at offset +0x18
   (trigger analog at +0x1A, used as a fallback signal).
 - The toggle writes `features.json` **in place**, flipping only the `enable_plugin`
-  value and preserving every other key — the same file the pipeline and web app manage,
+  value and preserving every other key — the same file the pipeline manages,
   so in-game flips show up everywhere and survive pipeline deploys (the pipeline always
   pulls the live file before pushing).
 - No threads, no signal handlers, no code modification: the hook calls the original

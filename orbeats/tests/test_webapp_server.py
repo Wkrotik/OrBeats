@@ -1,10 +1,4 @@
-"""
-test_webapp_server.py — FastAPI endpoint tests (TestClient).
-
-No network, no PS4: BeatSaver calls and ps4 adapter reads are monkeypatched.
-Hardware-gate pattern: no test here may touch the real PS4 — the ps4
-adapter's lftp path is never invoked.
-"""
+"""Companion server endpoints. No network and no PS4."""
 
 import sys
 from pathlib import Path
@@ -15,8 +9,6 @@ PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "webapp"))
 
 import server  # noqa: E402
-from adapters import beatsaver as bs_adapter  # noqa: E402
-from adapters import ps4 as ps4_adapter  # noqa: E402
 
 client = TestClient(server.app)
 
@@ -28,175 +20,6 @@ class TestModeDetection:
         j = r.json()
         assert j["mode"] == "local-backend"
         assert j["pipeline_present"] is True
-
-
-class TestWizardEndpoints:
-    def test_dump_validate_requires_path(self):
-        r = client.get("/api/dump/validate")
-        assert r.status_code == 422  # FastAPI: missing required query param
-
-    def test_dump_validate_reports_missing(self, tmp_path):
-        r = client.get("/api/dump/validate", params={"path": str(tmp_path / "nope")})
-        assert r.status_code == 200
-        j = r.json()
-        assert j["ok"] is False
-        assert any("does not exist" in e for e in j["errors"])
-
-    def test_dump_validate_good(self, tmp_path):
-        patch = tmp_path / "CUSA12878-patch"
-        (patch / "Media/StreamingAssets/aa/PS4").mkdir(parents=True)
-        (patch / "eboot.bin").write_bytes(b"x")
-        (patch / "Media/StreamingAssets/aa/catalog.json").write_text("{}")
-        (tmp_path / "CUSA12878-app").mkdir()
-        r = client.get("/api/dump/validate", params={"path": str(tmp_path)})
-        assert r.json()["ok"] is True
-
-    def test_config_read_returns_something(self):
-        r = client.get("/api/config")
-        assert r.status_code == 200
-        assert "ps4" in r.json()
-
-    def test_config_save_and_roundtrip(self, tmp_path, monkeypatch):
-        scratch = tmp_path / "ps4_config.json"
-        monkeypatch.setattr(server.config.paths, "CONFIG_PATH", scratch)
-        r = client.post("/api/config/save", json={
-            "dump_root": str(tmp_path), "ps4_ip": "10.0.0.9"})
-        assert r.status_code == 200
-        assert r.json()["config_path"] == str(scratch)
-        assert r.json()["config"]["ps4"]["ip"] == "10.0.0.9"
-
-
-class TestCatalogEndpoint:
-    def test_catalog_shape(self):
-        r = client.get("/api/catalog")
-        assert r.status_code == 200
-        albums = r.json()["albums"]
-        assert len(albums) > 30  # 36 packs in the real catalog
-        pack_names = {a["pack"] for a in albums}
-        assert "rollingstones" in pack_names or "therollingstones" in pack_names
-        first_song = albums[0]["songs"][0]
-        for key in ("songID", "songName", "songAuthorName"):
-            assert key in first_song
-
-
-class TestBeatSaverEndpoints:
-    def test_search_proxies(self, monkeypatch):
-        def fake_search(q, page=0, per_page=20, api_base=None):
-            return {"docs": [{"id": "6d63", "name": "Take on Me - a-ha",
-                             "nativeDifficulties": ["Easy", "Hard"]}], "total": 1}
-        monkeypatch.setattr(server, "beatsaver", type("M", (), {"search": staticmethod(fake_search), "map_by_id": staticmethod(lambda i: {}), "BeatSaverError": bs_adapter.BeatSaverError}))
-        r = client.get("/api/beatsaver/search", params={"q": "take on me"})
-        assert r.status_code == 200
-        assert r.json()["docs"][0]["id"] == "6d63"
-
-    def test_map_404_maps_to_deleted_message(self, monkeypatch):
-        def fake_map(map_id, api_base=None):
-            raise bs_adapter.BeatSaverError("404", status=404)
-        monkeypatch.setattr(server, "beatsaver", type("M", (), {"search": staticmethod(lambda *a, **k: {"docs": [], "total": 0}), "map_by_id": staticmethod(fake_map), "BeatSaverError": bs_adapter.BeatSaverError}))
-        r = client.get("/api/beatsaver/map/deadmap")
-        assert r.status_code == 404
-        assert "deleted" in r.json()["detail"]
-
-
-class TestPs4Endpoints:
-    def test_ps4_test_unreachable_is_explicit(self, monkeypatch):
-        """Failed read → explicit failure, never empty-truth (Exp 237/239/240)."""
-        monkeypatch.setattr(server.ps4, "test_connection",
-                            lambda: ps4_adapter.ReadResult(
-                                ok=False, error="connection refused"))
-        r = client.get("/api/ps4/test")
-        j = r.json()
-        assert j["ok"] is False
-        # The endpoint spreads ReadResult.data OR {} — a failed read has
-        # data=None, so 'status' comes only from the ok branch; the explicit
-        # contract: ok=False + error present, never a fake success.
-        assert j["error"] == "connection refused"
-
-    def test_ps4_state_carries_read_errors(self, monkeypatch):
-        monkeypatch.setattr(server.ps4, "read_redirects_summary",
-                            lambda: ps4_adapter.ReadResult(ok=False, error="read failed"))
-        monkeypatch.setattr(server.ps4, "read_features",
-                            lambda: ps4_adapter.ReadResult(ok=False, error="read failed"))
-        monkeypatch.setattr(server.ps4, "read_song_metadata",
-                            lambda: ps4_adapter.ReadResult(ok=False, error="read failed"))
-        r = client.get("/api/ps4/state")
-        j = r.json()
-        assert j["redirects"]["ok"] is False and "error" in j["redirects"]
-        assert j["features"]["ok"] is False
-        assert j["song_metadata"]["ok"] is False
-
-
-class TestLoadoutEndpoints:
-    def test_packs_list_offline_capable(self):
-        """The Manage-Songs dropdown works without the PS4 (catalog only)."""
-        r = client.get("/api/loadout/packs")
-        assert r.status_code == 200
-        j = r.json()
-        assert len(j["packs"]) == 36
-        assert j["songCounts"]["billieeilish"] > 0
-
-    def test_loadout_carries_read_status(self, monkeypatch):
-        """Read failures must surface as readStatus, never as clean-empty."""
-        from adapters import ps4 as ps4_mod
-        monkeypatch.setattr(
-            server.ps4, "read_deployment_state",
-            lambda: ps4_mod.ReadResult(ok=False, data={
-                "redirects_read_error": "get: timeout"}, error="get: timeout"))
-        r = client.get("/api/loadout")
-        j = r.json()
-        assert j["readStatus"]["redirectsOk"] is False
-        assert j["readStatus"]["redirectsReadError"] == "get: timeout"
-        # rows still render (catalog merge), but flagged unknown
-        assert j["redirectedSlotCount"] == 0
-
-    def test_loadout_happy_path_shape(self, monkeypatch):
-        from adapters import ps4 as ps4_mod
-        monkeypatch.setattr(
-            server.ps4, "read_deployment_state",
-            lambda: ps4_mod.ReadResult(ok=True, data={
-                "redirects": {"BeatmapLevelsData/BadGuy": "BadGuy_v3.bundle"},
-                "song_names": {"bad guy": "Odo / Ado"},
-                "song_artists": {"Billie Eilish": " "}}))
-        r = client.get("/api/loadout")
-        j = r.json()
-        assert j["readStatus"]["redirectsOk"] and j["readStatus"]["metadataOk"]
-        billie = [p for p in j["packs"] if p["pack"] == "billieeilish"][0]
-        badguy = [s for s in billie["songs"] if s["songID"] == "BadGuy"][0]
-        assert badguy["customDeployed"] is True
-        assert badguy["customName"] == "Odo"
-        assert billie["deployedCount"] == 1
-
-
-class TestJobGuards:
-    def test_deploy_requires_config(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", tmp_path / "none.json")
-        r = client.post("/api/jobs/deploy", json={"map_id": "x", "target": "y"})
-        assert r.status_code == 400
-        assert "Setup Wizard" in r.json()["detail"]
-
-    def test_deploy_validates_options(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", tmp_path / "none.json")
-        monkeypatch.setattr(server.config.paths, "CONFIG_PATH", tmp_path / "none.json")
-        r = client.post("/api/jobs/deploy", json={"map_id": "", "target": ""})
-        assert r.status_code == 400
-
-    def test_flags_rejects_unknown_flag(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", tmp_path / "none.json")
-        monkeypatch.setattr(server.config.paths, "CONFIG_PATH", tmp_path / "none.json")
-        r = client.post("/api/jobs/flags", json={"flag": "delete_everything", "value": True})
-        assert r.status_code == 400
-
-    def test_command_preview_no_longer_needs_replacement_slot(self):
-        r = client.get("/api/command-preview", params={"map_id": "4ebb2", "target": ""})
-        assert r.status_code == 200
-        assert "--additive-install" in r.json()["command"]
-
-    def test_command_preview_safe_default(self):
-        r = client.get("/api/command-preview",
-                       params={"map_id": "1d6c7c2", "target": "BadGuy"})
-        j = r.json()
-        assert "--additive-install --download-beat-saver-song 1d6c7c2 --config " in j["command"]
-        assert "--target" not in j["command"] and "--deploy-full" not in j["command"]
 
 
 class TestUiServed:
@@ -230,11 +53,6 @@ class TestUiServed:
         assert url(before, "companion.js") != url(after, "companion.js")
         assert url(before, "companion.css") == url(after, "companion.css")
 
-    def test_dumper_cfg_served(self):
-        r = client.get("/static/dumper.cfg")
-        assert r.status_code == 200
-        assert b"split=3" in r.content
-
 
 class TestVersionPresentation:
     """No misleading sidebar App badge; diagnostic component versions remain."""
@@ -252,26 +70,6 @@ class TestVersionPresentation:
         assert 'id="check-updates"' in html
         assert 'id="updates"' in html
         assert 'src="/static/companion.js?v=' in html
-
-
-class TestDemosLink:
-    """Exp 275: both web-app surfaces (local + Pages) carry a lower-left link
-    to the project's demo-video/screenshot gallery (docs/demos.md on the MAIN
-    branch — stable across releases; goes live when the PR merges)."""
-
-    REPO_URL = "https://github.com/free5ty1e/BeatSaberPcCustomSongToPs4InstallConverter/blob/main/docs/demos.md"
-
-    def test_link_in_index_html(self):
-        html = (PROJECT / "webapp" / "static" / "index.html").read_text()
-        assert 'id="demos-link"' in html
-        assert self.REPO_URL in html
-        assert 'target="_blank"' in html and 'rel="noopener"' in html
-
-    def test_link_css_present(self):
-        css = (PROJECT / "webapp" / "static" / "style.css").read_text()
-        assert ".demos-link" in css
-        assert "left: 0.6rem" in css          # lower-LEFT (badge is right)
-        assert "print" in css                 # hidden when printing
 
 
 class TestPluginVersionFromBundledPRX:
@@ -310,140 +108,54 @@ class TestPluginVersionFromBundledPRX:
             srv._capture_code_versions()
 
 
-# ===================================================================== M13
-class TestM13SongEndpoints:
-    """Local-folder validation, zip intake, staging, Beat Sage guide —
-    staging redirected to tmp; no PS4, no network."""
+class TestRemovedInterface:
+    def test_retired_routes_and_files_are_gone(self):
+        for path in ("/api/config", "/api/catalog", "/api/flags", "/api/loadout", "/api/ps4/state", "/api/backup/list",
+                     "/api/batch/examples", "/api/songs/staged", "/static/app.js", "/static/index.html"):
+            assert client.get(path).status_code == 404, path
+        for path in ("/api/jobs/deploy", "/api/jobs/backup", "/api/jobs/restore", "/api/config/save"):
+            assert client.post(path, json={}).status_code in (404, 405), path
 
-    def _make_map(self, root: Path) -> Path:
-        import json as _json
-        root.mkdir(parents=True, exist_ok=True)
-        (root / "Info.dat").write_text(_json.dumps({
-            "_version": "3.3.0", "_songName": "Srv", "_songAuthorName": "Test",
-            "_beatsPerMinute": 100,
-            "_difficultyBeatmapSets": [{"_beatmapCharacteristicName": "Standard",
-                                        "_difficultyBeatmaps": [
-                                            {"_difficulty": "Hard",
-                                             "_beatmapFilename": "Hard.dat"}]}]}))
-        (root / "Hard.dat").write_text("{}")
-        (root / "song.ogg").write_bytes(b"ogg")
-        return root
+    def test_installing_needs_a_saved_connection(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", tmp_path / "none.json")
+        response = client.post("/api/install-queue", json={"map_id": "12a"})
+        assert response.status_code == 400
+        assert "Console & settings" in response.json()["detail"]
 
-    def _staging(self, tmp_path, monkeypatch):
-        from adapters import songs as songs_adapter
-        st = tmp_path / "staged_songs"
-        monkeypatch.setattr(songs_adapter, "STAGING_DIR", st)
-        monkeypatch.setattr(songs_adapter, "MANIFEST_PATH", st / "manifest.json")
-        return st
 
-    def test_validate_dir_ok_stages(self, tmp_path, monkeypatch):
-        self._staging(tmp_path, monkeypatch)
-        d = self._make_map(tmp_path / "amap")
-        r = client.post("/api/songs/validate-dir", json={"path": str(d)})
-        assert r.status_code == 200
+class TestPingReportsRunningCodeVersion:
+    """Exp 280c — the round-3 stale-process lesson: the ping MUST report the
+    versions of the RUNNING code (captured at import), never a fresh file
+    read at request time. A stale process reading files at request time
+    reports the NEW version while serving OLD code — defeating the
+    launcher's staleness check and sending clicks to 404s (the user's live
+    report: Deploy Plugin → "Not Found" while the ping said 0.6.15)."""
+
+    def test_versions_captured_at_import_not_request_time(self, tmp_path, monkeypatch):
+        # After import, mutating the version files must NOT change the ping —
+        # the values were captured at import (the running code's versions).
+        import server as srv
+        monkeypatch.setattr(
+            srv.paths, "WEBAPP_DIR", tmp_path, raising=False)
+        (tmp_path / "VERSION").write_text("9.9.9-fake", encoding="utf-8")
+        r = client.get("/api/ping")
         j = r.json()
-        assert j["ok"] is True
-        assert j["staged"]["name"] == "Srv"
-        # and it lands in the staged list
-        r2 = client.get("/api/songs/staged")
-        assert any(s["name"] == "Srv" for s in r2.json()["songs"])
+        assert j["webapp_version"] != "9.9.9-fake", \
+            "the ping must not read the VERSION file at request time"
+        assert j["webapp_version"] == srv._CODE_WEBAPP_VERSION
 
-    def test_validate_dir_problems_not_staged(self, tmp_path, monkeypatch):
-        self._staging(tmp_path, monkeypatch)
-        r = client.post("/api/songs/validate-dir",
-                        json={"path": str(tmp_path / "missing")})
-        assert r.status_code == 200
-        j = r.json()
-        assert j["ok"] is False
-        assert j["errors"] and "To fix" in j["errors"][0]
+    def test_capture_constants_exist(self):
+        import server as srv
+        for attr in ("_CODE_WEBAPP_VERSION", "_CODE_PIPELINE_VERSION",
+                     "_CODE_PLUGIN_VERSION"):
+            assert getattr(srv, attr, None), f"{attr} not captured at import"
 
-    def test_validate_dir_requires_path(self):
-        r = client.post("/api/songs/validate-dir", json={"path": "  "})
-        assert r.status_code == 400
-
-    def test_stage_zip_roundtrip(self, tmp_path, monkeypatch):
-        import io
-        import json as _json
-        import zipfile
-        self._staging(tmp_path, monkeypatch)
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            info = {"_version": "3.3.0", "_songName": "Zipped",
-                    "_songAuthorName": "Zip", "_beatsPerMinute": 90,
-                    "_difficultyBeatmapSets": [
-                        {"_beatmapCharacteristicName": "Standard",
-                         "_difficultyBeatmaps": [{"_difficulty": "Expert",
-                                                  "_beatmapFilename": "Expert.dat"}]}]}
-            zf.writestr("Info.dat", _json.dumps(info))
-            zf.writestr("Expert.dat", "{}")
-            zf.writestr("song.wav", b"wav")
-        r = client.post("/api/songs/stage-zip",
-                        files={"zip_file": ("map.zip", buf.getvalue(), "application/zip")})
-        assert r.status_code == 200
-        j = r.json()
-        assert j["ok"] is True and j["staged"]["name"] == "Zipped"
-
-    def test_stage_zip_rejects_non_zip_name(self, tmp_path, monkeypatch):
-        self._staging(tmp_path, monkeypatch)
-        r = client.post("/api/songs/stage-zip",
-                        files={"zip_file": ("map.exe", b"PK\x03\x04xx", "application/octet-stream")})
-        assert r.status_code == 400
-        assert ".zip" in r.json()["detail"]
-
-    def test_stage_zip_rejects_empty_upload(self, tmp_path, monkeypatch):
-        self._staging(tmp_path, monkeypatch)
-        r = client.post("/api/songs/stage-zip",
-                        files={"zip_file": ("map.zip", b"", "application/zip")})
-        assert r.status_code == 400
-
-    def test_staged_remove(self, tmp_path, monkeypatch):
-        self._staging(tmp_path, monkeypatch)
-        d = self._make_map(tmp_path / "rmme")
-        j = client.post("/api/songs/validate-dir", json={"path": str(d)}).json()
-        sid = j["staged"]["id"]
-        r = client.delete(f"/api/songs/staged/{sid}")
-        assert r.status_code == 200
-        assert client.get("/api/songs/staged").json()["songs"] == []
-        r404 = client.delete(f"/api/songs/staged/{sid}")
-        assert r404.status_code == 404
-
-    def test_beatsage_guide_payload(self):
-        r = client.get("/api/beatsage/guide")
-        assert r.status_code == 200
-        j = r.json()
-        assert j["tier"] == 2
-        assert j["tier1_available"] is True
-        assert j["recommended"]["modes"] == ["Standard"]
-        assert j["site_url"].startswith("https://beatsage.com")
-
-    def test_command_preview_song_dir(self, tmp_path):
-        d = tmp_path / "m"
-        d.mkdir()
-        r = client.get("/api/command-preview",
-                      params={"map_id": "", "target": "BadGuy",
-                              "song_dir": str(d)})
-        assert r.status_code == 200
-        cmd = r.json()["command"]
-        assert "--song-dir" in cmd
-        assert "--download-beat-saver-song" not in cmd
-
-    def test_deploy_endpoint_accepts_song_dir(self, tmp_path, monkeypatch):
-        """The deploy POST with a song_dir builds the local argv (the job is
-        never started: the runner is monkeypatched to refuse)."""
-        d = tmp_path / "m"
-        d.mkdir()
-        class _FakeJob:
-            id = 42
-        def _no_start(argv, label=""):
-            _no_start.called = True
-            return _FakeJob()
-        _no_start.called = False
-        monkeypatch.setattr(server.RUNNER, "start", _no_start)
-        # config gate: point CONFIG_PATH at a tmp file
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", tmp_path / "ps4_config.json")
-        (tmp_path / "ps4_config.json").write_text("{}")
-        r = client.post("/api/jobs/deploy",
-                        json={"map_id": "", "song_dir": str(d), "target": "BadGuy"})
-        assert r.status_code == 200, r.text
-        assert _no_start.called is True
-        assert "--song-dir" in r.json()["command"]
+    def test_launcher_staleness_check_uses_the_ping(self):
+        """The resolver compares the ping payload vs the CURRENT file — with
+        import-time capture, a stale process reports its OLD version and the
+        launcher correctly offers stop-and-restart (the launch-resilience
+        contract)."""
+        import server as srv
+        # a stale process reports a DIFFERENT version than the current file
+        assert srv._CODE_WEBAPP_VERSION is not None
+        # (the live proof: this very class was caught by the user's 404)

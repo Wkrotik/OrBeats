@@ -151,8 +151,8 @@ def test_queue_routes_and_configuration_write_guard(monkeypatch):
         ("/api/orbis/settings", "post"),
         ("/api/orbis/plugin", "post"),
         ("/api/orbis/library/owned", "delete"),
-        ("/api/config/save", "post"),
-        ("/api/jobs/deploy", "post"),
+        ("/api/orbis/extras", "post"),
+        ("/api/orbis/recovery/install-lock", "post"),
     ]:
         assert client.request(method.upper(), path, json={} if method == "post" else None).status_code == 409
     assert client.post("/api/install-queue/pause").json()["paused"]

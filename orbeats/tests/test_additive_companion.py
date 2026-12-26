@@ -204,11 +204,11 @@ def test_installer_rejects_live_title_before_capability_or_any_write(monkeypatch
 
 
 def test_existing_companion_builds_additive_command_without_slot():
-    from webapp.adapters.deploy import DeployOptions
     from webapp.adapters import paths
-    o=DeployOptions(additive=True,map_id='4ebb2')
-    assert o.build_argv()==['--additive-install','--download-beat-saver-song','4ebb2','--config',str(paths.CONFIG_PATH)]
-    with pytest.raises(ValueError):DeployOptions(additive=True,map_id='4ebb2',pad_fsb5=True).build_argv()
+    from webapp.adapters.deploy import install_argv
+    assert install_argv('4ebb2')==['--additive-install','--download-beat-saver-song','4ebb2','--config',str(paths.CONFIG_PATH)]
+    assert install_argv('4ebb2','code')[3:5]==['--approve-changes','code']
+    with pytest.raises(ValueError):install_argv('')
 
 
 @pytest.mark.parametrize('v4_source', [False, True])
@@ -386,34 +386,6 @@ int main(int argc,char** argv){assert(argc==2);FILE* f=fopen(argv[1],"rb");asser
 ''')
     subprocess.run([cc,'-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(ROOT/'include'),str(cpp),'-o',str(exe)],check=True,capture_output=True)
     subprocess.run([str(exe),str(raw)],check=True,capture_output=True)
-
-
-def test_batch_over_resource_budget_refuses_before_any_job(monkeypatch):
-    from fastapi.testclient import TestClient
-    from webapp import server
-    monkeypatch.setattr(server,'_require_config',lambda:None)
-    def forbid(*a,**kw):raise AssertionError('must not start an oversized batch')
-    monkeypatch.setattr(server.RUNNER,'start',forbid)
-    monkeypatch.setattr(server.RUNNER,'start_script',forbid)
-    with TestClient(server.app) as client:
-        r=client.post('/api/jobs/batch',json={'songs':[{'map_id':'4ebb2','audio':'pcm16'} for _ in range(65)]})
-    assert r.status_code==400 and '64-song' in r.json()['detail']
-
-
-def test_actual_setup_save_button_no_longer_depends_on_game_dump(tmp_path):
-    node=shutil.which('node')
-    if not node:pytest.skip('node required')
-    from test_additive_probe_runtime import body
-    js=(ROOT/'webapp/static/app.js').read_text();fn=body(js,'function updateSaveButton()')
-    script=tmp_path/'setup.js';script.write_text('''const assert=require('node:assert/strict');
-const state={dumpOk:false};const nodes={'ps4-ip':{value:'192.168.1.67'},'ps4-port':{value:'2121'},'btn-save-config':{}};
-function $(id){return nodes[id];}
-'''+fn+'''
-updateSaveButton();assert.equal(nodes['btn-save-config'].disabled,false);
-nodes['ps4-ip'].value='';updateSaveButton();assert.equal(nodes['btn-save-config'].disabled,true);
-nodes['ps4-ip'].value='console';nodes['ps4-port'].value='70000';updateSaveButton();assert.equal(nodes['btn-save-config'].disabled,true);
-''')
-    subprocess.run([node,str(script)],check=True,capture_output=True)
 
 
 def test_cli_compatibility_refusal_is_actionable_not_traceback(tmp_path,monkeypatch,capsys):

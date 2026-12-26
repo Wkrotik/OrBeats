@@ -15,6 +15,10 @@
   PS4, so it reports metadata, chart, lighting and audio blockers as well as walls.
 - List difficulties that would not be installed. Results stay tied to the checked revision.
 - `POST /api/orbis/map/{key}/check` replaces `/walls`.
+- Remove the previous web interface and its routes: setup wizard, slot deploys, batches, Beat Sage,
+  feature flags and loadout pages. Nothing linked to it since the companion replaced it.
+  `backup-orbeats-files.py` still backs up and restores from the command line.
+- Installing without a saved connection now says where to enter the PS4 address.
 
 ## 0.7.40 — Existing-profile startup and aligned checkbox
 

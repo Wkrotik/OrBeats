@@ -19,7 +19,6 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from . import deploy, paths
 
@@ -116,19 +115,6 @@ class SingleJobRunner:
         from runtime_dispatch import command
         return self._spawn(command(pipeline, argv),
                             label=label, command=deploy.pipeline_command(argv))
-
-    def start_script(self, script: str, argv: list[str], label: str = "") -> Job:
-        """Run a helper script (e.g. backup-orbeats-files.py) with
-        the same single-job + streaming guarantees. Thin layer: the script is
-        the authority for its own behavior; the webapp only streams output."""
-        rel = script
-        try:
-            rel = str(Path(script).relative_to(paths.RELEASE_ROOT))
-        except ValueError:
-            pass
-        from runtime_dispatch import command
-        return self._spawn(command(script, argv),
-                           label=label, command=f"python3 {rel} {' '.join(argv)}")
 
     def _spawn(self, popen_argv: list[str], label: str, command: str) -> Job:
         with self._lock:

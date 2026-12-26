@@ -4476,7 +4476,7 @@ SONG_IDS_FILENAME = "beat_saber_song_ids.json"
 # Game-Data Extraction Management (M12, Exp 280) — eliminates the PC-side
 # dump requirement for USERS: the plugin extracts the files the pipeline
 # needs from the game's own decrypted mounts (/archive/mount/point + /app0,
-# log-proven) during a normal boot; the web app drives these two modes.
+# log-proven) during a normal boot; these two modes request and fetch them.
 #
 # OWNERSHIP (pull-before-push doctrine): game_data_requests.txt is
 # PIPELINE/WEB-APP OWNED (we write it, the plugin only reads it — one
@@ -4487,7 +4487,7 @@ SONG_IDS_FILENAME = "beat_saber_song_ids.json"
 #
 # The local cache (paths.game_data_dir, default ./game_data) mirrors the
 # dump's relative layout EXACTLY, so pointing paths.game_dump_dir at it is
-# the only change a user (or the web app) makes.
+# the only change a user makes.
 # ============================================================================
 GAMEDATA_REQUESTS_FILENAME = "game_data_requests.txt"
 GAMEDATA_STATUS_FILENAME = "game_data_status.txt"
@@ -4555,7 +4555,7 @@ def request_game_data(config: dict, packs=None, slots=None):
     """Write the extraction manifest to the PS4 (game_data_requests.txt).
     REQUIRES the plugin's enable_game_data_extractor flag; the extraction
     happens on the next boot of the game. Safe to re-run (the file is fully
-    owned by the pipeline/web app — the plugin never writes it)."""
+    owned by the pipeline — the plugin never writes it)."""
     import subprocess as sp
     import tempfile
 
@@ -4598,7 +4598,7 @@ def request_game_data(config: dict, packs=None, slots=None):
         want = os.path.getsize(local_req)
         if str(want) not in (result.stdout or ''):
             log.warning("  ⚠️  Request upload could not be verified via remote listing — "
-                        "re-run or inspect with the web app's PS4 state tab.")
+                        "re-run the request.")
 
     log.info("  ✅ Request written to the PS4")
     log.info("")
@@ -4610,7 +4610,7 @@ def request_game_data(config: dict, packs=None, slots=None):
     log.info("  2. Boot Beat Saber once — the plugin extracts the requested files "
              "to game_data/ on the console (idempotent; failures retry next boot)")
     log.info("  3. Run --pull-game-data to mirror them into the local cache, then "
-             "point paths.game_dump_dir at it (the web app does both for you)")
+             "point paths.game_dump_dir at it")
 
 
 def pull_game_data(config: dict):
@@ -4672,7 +4672,7 @@ def pull_game_data(config: dict):
     if result.returncode != 0:
         log.error(f"❌ Mirror failed: {(result.stdout + result.stderr).strip()[:500]}")
         log.error("   To fix: re-run (mirror resumes); if it persists, check the FTP "
-                  "connection and the web app's PS4 state tab.")
+                  "connection.")
         sys.exit(1)
 
     # Verify: every status success line should exist locally now.
@@ -4686,8 +4686,7 @@ def pull_game_data(config: dict):
     log.info(f"  ✅ Local cache: {len(done) - len(missing)}/{len(done)} files, "
              f"{total / 1e6:.1f} MB at {local_dir}")
     log.info("")
-    log.info("The cache mirrors the dump layout — point paths.game_dump_dir at it")
-    log.info(f"(the web app's game-data flow does this for you): "
+    log.info("The cache mirrors the dump layout — point paths.game_dump_dir at it: "
              f"\"paths.game_dump_dir\": {local_dir!r}")
 
 def _read_info_song_metadata(info: dict) -> tuple:

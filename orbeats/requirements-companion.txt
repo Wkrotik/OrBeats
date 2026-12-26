@@ -8,6 +8,5 @@ numpy>=1.24
 Pillow>=10
 fastapi>=0.110
 uvicorn>=0.29
-python-multipart>=0.0.9
 # QR code for pairing a phone; pure Python without dependencies.
 segno>=1.6

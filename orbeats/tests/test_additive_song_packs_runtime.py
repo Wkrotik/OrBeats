@@ -23,12 +23,9 @@ def test_native_managed_registration_and_failure_paths(tmp_path):
     assert "rollback checks passed" in result.stdout
 
 
-def test_off_default_exception_matches_native_pipeline_and_webapp():
+def test_off_default_exception_matches_native_and_pipeline():
     from tools import full_custom_song_pipeline as pipeline
-    from webapp.adapters import ps4
     assert pipeline.DEFAULT_FEATURES["enable_additive_song_packs"] is False
-    assert "enable_additive_song_packs" in ps4.KNOWN_FLAGS
-    assert "enable_additive_song_packs" not in ps4.DEFAULTS_TRUE
     code = (ROOT / "src/main.cpp").read_text()
     assert "static int g_feature_additive_song_packs = 0;" in code
     assert 'strcmp(key, "enable_additive_song_packs")' in code
@@ -49,12 +46,7 @@ def test_stock_proof_does_not_mutate_level_ids_or_use_native_managed_fallbacks()
     assert "found_level != stock_level" in code
 
 
-def test_ui_exposes_approved_exception_and_version():
-    js = (ROOT / "webapp/static/app.js").read_text()
-    server = (ROOT / "webapp/server.py").read_text()
-    assert js.count('"enable_additive_song_packs"') == 1
-    assert 'const TOAST_VERSION = "v0.8079";' in js
-    assert '"enable_additive_song_packs": "EXPERIMENTAL, OFF by default' in server
+def test_pipeline_version():
     assert (ROOT / "VERSION").read_text().strip() == "0.5404"
 
 

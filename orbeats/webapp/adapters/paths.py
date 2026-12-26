@@ -16,9 +16,7 @@ level —
                  → PROJECT_DIR=<extract> (the zip root), RELEASE_ROOT=<extract>'s
                  PARENT; docs/, requirements.txt live under <extract>.
 Every RELEASE_ROOT-relative surface must therefore probe BOTH levels and use
-whichever exists. The batch tab's example scripts were the live casualty: from
-a clean zip extraction it found 0 example packs (latent since the first M9
-release; caught by validating THIS release from a true clean extraction).
+whichever exists.
 """
 
 from __future__ import annotations
@@ -38,10 +36,6 @@ WEBAPP_DATA_DIR = DATA_DIR / "webapp" if "ORBEATS_STATE_DIR" in os.environ else 
 CONFIG_PATH = DATA_DIR / "ps4_config.json"
 EXAMPLE_CONFIG_PATH = PROJECT_DIR / "ps4_config.example.json"
 SONG_CATALOG = PROJECT_DIR / "beat_saber_song_ids.json"
-FEATURES_LOCAL = DATA_DIR / "features.json"
-DUMPER_CFG_REFERENCE = RELEASE_ROOT / "ps4_dump" / "dumper.cfg"
-# Shipped inside the release zip at webapp/static/dumper.cfg (wizard download link)
-DUMPER_CFG_BUNDLED = WEBAPP_DIR / "static" / "dumper.cfg"
 
 
 def release_root_surname() -> Path:
@@ -54,29 +48,6 @@ def release_root_surname() -> Path:
         if (cand / "docs").exists() or (cand / "ps4_dump").exists():
             return cand
     return RELEASE_ROOT
-
-
-def release_path(*parts: str) -> Path:
-    """Resolve a release-root-relative path layout-agnostically (Exp 270a)."""
-    return release_root_surname().joinpath(*parts)
-
-
-# Layout-agnostic surfaces (were raw RELEASE_ROOT joins):
-VALIDATOR = release_path("docs", "release-validation-test-procedure.sh")
-if not VALIDATOR.exists():
-    # dev checkout keeps it under .agent/docs (pre-Exp-259 location, still true in-repo)
-    VALIDATOR = RELEASE_ROOT / ".agent" / "docs" / "release-validation-test-procedure.sh"
-
-
-def release_default_dump_dir() -> Path:
-    """Where the README tells users to put their dump: <release>/ps4_dump."""
-    return release_path("ps4_dump")
-
-
-def is_release_layout(path: Path | None = None) -> bool:
-    """True when running from an extracted release zip (no .git, no .agent)."""
-    root = path or release_root_surname()
-    return not (root / ".git").exists()
 
 
 def find_pipeline() -> Path:

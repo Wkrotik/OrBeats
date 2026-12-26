@@ -418,15 +418,6 @@ class TestSkipPreviewManagement:
         fp._ensure_pack_mode_bundles(cfg, packs=[], skip_previews=True)
         assert called == []          # skipped entirely
 
-    def test_batch_runner_defers_previews(self):
-        """The runner appends the skip flag to all-but-the-last --deploy-full
-        command (Exp 269c): a 9-song batch regenerates previews exactly once."""
-        runner = os.path.join(os.path.dirname(TOOLS), 'webapp', 'batch_runner.py')
-        src = open(runner).read()
-        assert '--skip-song-preview-management' in src
-        assert 'batch[:-1]' in src          # all but the last
-        # and the last command is left untouched (the full pass runs there)
-
 
 class TestPreviewsDirtyCheck:
     """The per-pack dirty-check legs, each pinned in isolation."""
@@ -834,14 +825,3 @@ class TestDeployOnlyRefreshesRedirects:
         tail = src[i:i + 2500]
         assert 'manage_redirect_config(' in tail
         assert 'args.deploy_pack_modes or args.deploy_pack_bundle' in src
-
-    def test_batch_dirs_cover_zip_layout(self):
-        """EXAMPLE_DIRS must probe PROJECT_DIR-level docs too (flat zip)."""
-        sys.path.insert(0, os.path.join(os.path.dirname(TOOLS), 'webapp'))
-        try:
-            from adapters import batch, paths
-            assert (paths.PROJECT_DIR / "docs" / "example-scripts") in batch.EXAMPLE_DIRS
-            assert any(d.is_dir() for d in batch.EXAMPLE_DIRS), \
-                'at least one example dir must exist in this checkout'
-        finally:
-            sys.path.remove(os.path.join(os.path.dirname(TOOLS), 'webapp'))

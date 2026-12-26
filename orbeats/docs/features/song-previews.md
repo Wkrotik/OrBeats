@@ -41,10 +41,8 @@ fade-smoothed at both ends, and exactly 10.0 seconds.
 
 ## Batch deploys
 
-Preview regeneration is automatically deferred: in a web-app batch, every
-command except the last runs with `--skip-song-preview-management`, so previews
-rebuild exactly once at the end (the flag is also available on the CLI for
-manual chains). Each deploy additionally **dirty-checks** every pack — a
+When chaining deploys, pass `--skip-song-preview-management` to every command
+except the last, so previews rebuild exactly once at the end. Each deploy additionally **dirty-checks** every pack — a
 variant is only rebuilt when its music-pack modes bundle, its set of custom
 songs, or any song's audio actually changed, so untouched packs cost seconds.
 
@@ -53,8 +51,6 @@ songs, or any song's audio actually changed, so untouched packs cost seconds.
 ```bash
 # Enable (then re-deploy any song/pack so the preview variants ship):
 python3 tools/full_custom_song_pipeline.py --features-only --set-feature enable_song_previews=true
-
-# Or from the web app: Feature Flags → enable_song_previews → Apply, then deploy.
 
 # Disable (stock previews return after the next deploy):
 python3 tools/full_custom_song_pipeline.py --features-only --set-feature enable_song_previews=false

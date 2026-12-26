@@ -8,8 +8,6 @@ TASKS = {
     "import-v3": "tools/import_v3_additive.py",
     "prepare-additive": "tools/prepare_additive_bundle.py",
     "validate-template": "tools/validate_setup_template.py",
-    "batch": "webapp/batch_runner.py",
-    "beatsage": "webapp/beatsage_client.py",
 }
 
 
