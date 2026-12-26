@@ -1,16 +1,15 @@
 #!/bin/bash
-# compare_builds.sh <template bundle> <folder of maps>...: the PS4 build must convert every map exactly like the host build.
+# compare_builds.sh <folder of maps>...: the PS4 build must convert every map exactly like the host build.
 set -e
 cd "$(dirname "$0")/.."
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 python3 - "$work" "$@" <<'PY'
-import sys, zipfile, shutil
+import sys, zipfile
 from pathlib import Path
-work, template, *roots = map(Path, sys.argv[1:])
+work, *roots = map(Path, sys.argv[1:])
 maps = [m for r in roots for m in sorted(r.iterdir()) if m.is_dir()]
 for n in range(10):
     (work / f"{n}/data/maps").mkdir(parents=True)
-    shutil.copy(template, work / f"{n}/data/template.bundle")
 for i, m in enumerate(maps):
     with zipfile.ZipFile(work / f"{i % 10}/data/maps/{m.name}.zip", "w") as z:
         for f in m.rglob("*"):

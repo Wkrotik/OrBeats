@@ -1,0 +1,50 @@
+{
+ "_version": "2.0.0",
+ "_songName": "Sample Song",
+ "_songSubName": "",
+ "_songAuthorName": "OrBeats",
+ "_levelAuthorName": "Nobody",
+ "_beatsPerMinute": 120,
+ "_songTimeOffset": 0,
+ "_shuffle": 0,
+ "_shufflePeriod": 0.5,
+ "_previewStartTime": 2,
+ "_previewDuration": 5,
+ "_songFilename": "song.ogg",
+ "_coverImageFilename": "cover.png",
+ "_environmentName": "DefaultEnvironment",
+ "_allDirectionsEnvironmentName": "GlassDesertEnvironment",
+ "_difficultyBeatmapSets": [
+  {
+   "_beatmapCharacteristicName": "Standard",
+   "_difficultyBeatmaps": [
+    {
+     "_difficulty": "Easy",
+     "_difficultyRank": 1,
+     "_beatmapFilename": "Easy.dat",
+     "_noteJumpMovementSpeed": 12,
+     "_noteJumpStartBeatOffset": 0
+    },
+    {
+     "_difficulty": "ExpertPlus",
+     "_difficultyRank": 9,
+     "_beatmapFilename": "ExpertPlus.dat",
+     "_noteJumpMovementSpeed": 12,
+     "_noteJumpStartBeatOffset": 0
+    }
+   ]
+  },
+  {
+   "_beatmapCharacteristicName": "OneSaber",
+   "_difficultyBeatmaps": [
+    {
+     "_difficulty": "Expert",
+     "_difficultyRank": 7,
+     "_beatmapFilename": "OneSaber.dat",
+     "_noteJumpMovementSpeed": 12,
+     "_noteJumpStartBeatOffset": 0
+    }
+   ]
+  }
+ ]
+}

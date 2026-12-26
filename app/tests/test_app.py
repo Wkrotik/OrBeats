@@ -1,11 +1,9 @@
 """The app's own steps on a fake PS4 folder: `make host`, then `pytest tests/test_app.py`.
 
-What the app writes is read back with the plugin's own code. Building songs needs one song bundle of the game and some
-BeatSaver maps, which are not part of this repository. Those tests are skipped without them:
-    ORBEATS_SONG=<the game's 100Bills file> ORBEATS_MAPS=<folder of unpacked maps> pytest tests/test_app.py
+What the app writes is read back with the plugin's own code. The songs are made from sample-map, which belongs to this project.
 ORBEATS_ONLINE=1 adds the tests that ask BeatSaver and GitHub.
 """
-import hashlib, json, os, subprocess, wave
+import hashlib, json, os, shutil, subprocess, wave
 from pathlib import Path
 
 import pytest
@@ -63,25 +61,19 @@ def reader(tmp_path_factory):
 # ---- The plugin -----------------------------------------------------------------------------------------
 def test_first_setup(console, reader):
     state = console.setup()
-    assert not state["ready"] and state["template"] == 0 and not state["installed"] and state["offer"] == state["bundled"] and state["bundled"]
-    state = console.setup("plugin", "template")
-    assert state["fits"] and state["enabled"] and state["installed"] == state["bundled"] and not state["offer"] and not state["problem"]
-    assert state["template"] == 1 and not state["ready"]
+    assert not state["ready"] and not state["installed"] and state["offer"] == state["bundled"] and state["bundled"]
+    console.additive.mkdir(parents=True)
+    old = [console.game / "template-request.txt", console.game / "template-source.bundle", console.additive / "template.bundle"]
+    for path in old:
+        path.write_bytes(b"copy\n")  # Up to 0.2.0 songs were built from a copy of one of the game's.
+    state = console.setup("plugin")
+    assert state["ready"] and state["fits"] and state["enabled"] and state["installed"] == state["bundled"] and not state["offer"] and not state["problem"]
+    assert not [p for p in old if p.exists()]
     assert console.ini.read_bytes() == b"[CUSA12878]\n" + LINE + b"\n"
-    assert (console.game / "template-request.txt").read_text() == "copy\n"
     assert reader(console) == ([], [], None)
     before = console.files()
     console.setup("plugin")
     assert console.files() == before, "installing twice changed something"
-    # The plugin could not copy the song.
-    (console.game / "template-request.txt").write_text("failed\n")
-    state = console.setup()
-    assert state["template"] == 0 and "could not copy" in state["problem"]
-    assert console.setup("template")["template"] == 1
-
-
-def test_songs_need_the_template(console):
-    console.setup("plugin")
     console.run("remove", "bsd_additive_" + "0" * 24, fails="no longer installed")
 
 
@@ -144,11 +136,27 @@ def test_unknown_file_in_place_of_the_plugin(console):
 
 
 # ---- Songs ----------------------------------------------------------------------------------------------
-@pytest.fixture
-def song():
-    if not os.environ.get("ORBEATS_SONG"):
-        pytest.skip("set ORBEATS_SONG and ORBEATS_MAPS to build songs")
-    return Path(os.environ["ORBEATS_SONG"]).read_bytes()
+@pytest.fixture(scope="session")
+def maps(tmp_path_factory):
+    """Five versions of the sample map. 1c has a mod effect, 1e only empty leftovers of one."""
+    root = tmp_path_factory.mktemp("maps")
+
+    def copy(name, file=None, **more):
+        shutil.copytree(APP / "tests/sample-map", root / name)
+        info = json.loads((root / name / "Info.dat").read_text())
+        info["_songName"] = f"Sample {name}"
+        if file:
+            chart = json.loads((root / name / file).read_text())
+            (root / name / file).write_text(json.dumps(chart | more))
+        else:
+            info |= more
+        (root / name / "Info.dat").write_text(json.dumps(info))
+    copy("1a")
+    copy("1b", _beatsPerMinute=140)
+    copy("1c", "Easy.dat", customData={"environment": [{"id": "x", "active": False}]})
+    copy("1d", _previewDuration=9)
+    copy("1e", "ExpertPlus.dat", customData={"fakeColorNotes": [], "environment": []})
+    return sorted(root.iterdir())
 
 
 def original_hash(folder):
@@ -163,17 +171,8 @@ def original_hash(folder):
     return hashlib.sha1(raw + b"".join(files[n.lower()].read_bytes() for n in names)).hexdigest()
 
 
-def test_songs(console, reader, song):
-    maps = sorted(p for p in Path(os.environ["ORBEATS_MAPS"]).iterdir() if p.is_dir())
+def test_songs(console, reader, maps):
     console.setup("plugin")
-    console.run("install", maps[0], fails="template")
-    console.setup("template")
-    (console.game / "template-source.bundle").write_bytes(song)  # What the plugin does in the game.
-    (console.game / "template-request.txt").unlink()
-    state = console.setup()
-    assert state["ready"] and not state["problem"]
-    assert not (console.game / "template-source.bundle").exists() and (console.additive / "template.bundle").stat().st_size < 200_000
-
     ids = []
     for folder in maps:
         name, changes = console.run("install", folder).split(" ", 1)
@@ -182,6 +181,7 @@ def test_songs(console, reader, song):
             assert (clip.getframerate(), clip.getnchannels(), clip.getsampwidth()) == (44100, 2, 2) and 1 <= clip.getnframes() / 44100 <= 30.01
         details = json.loads((console.additive / f"{name}-media/map-info.json").read_text())
         assert details["id"] == folder.name and details.get("orbeatsChanges", []) == json.loads(changes)
+        assert bool(json.loads(changes)) == (folder.name == "1c")
     # Reading also compares every file with the size and checksum in the list.
     assert reader(console)[:2] == (ids, [original_hash(folder) for folder in maps])
     before = console.files()
@@ -204,22 +204,18 @@ def test_songs(console, reader, song):
     console.run("remove", ids[0], ids[2])
     assert reader(console)[0] == [i for i in ids if i not in (ids[0], ids[2])]
     assert not [p for i in (ids[0], ids[2]) for p in console.additive.glob(i + "*")]
-    (console.additive / "template.bundle").unlink()
     console.run("remove", *[i for i in ids if i not in (ids[0], ids[2])])
-    assert reader(console)[0] == [] and sorted(p.name for p in console.additive.iterdir()) == ["library.bin", "template.bundle"]  # Kept from the last song.
+    assert reader(console)[0] == [] and sorted(p.name for p in console.additive.iterdir()) == ["library.bin"]
     console.run("install", maps[0])
     assert reader(console)[0] == [ids[0]] and not [p for p in console.files() if ".orbeats-new" in p]
 
 
 # ---- The screens ----------------------------------------------------------------------------------------
 @online
-def test_settings_and_selection(console, reader, song):
-    maps = sorted(p for p in Path(os.environ["ORBEATS_MAPS"]).iterdir() if p.is_dir())
-    console.run("ui", "wait", "cross", "wait")  # A new console opens on Setup: one press does both steps.
-    assert console.setup()["template"] == 1
-    (console.game / "template-source.bundle").write_bytes(song)
+def test_settings_and_selection(console, reader, maps):
+    console.run("ui", "wait", "cross", "wait")  # A new console opens on Setup, where one press does everything.
+    assert console.setup()["ready"]
     for folder in maps[:4]:
-        console.setup()
         console.run("install", folder)
     ids = reader(console)[0]
     console.run("ui", "wait", "r1", "wait", "square", "right", "cross", "square", "cross", "wait")

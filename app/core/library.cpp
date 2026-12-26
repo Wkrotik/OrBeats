@@ -199,7 +199,7 @@ static std::string listText(std::string text) {  // The plugin's list holds up t
     return text;
 }
 
-Prepared prepareSong(const Files& files, const Converted& made, const Bytes& templateBundle, const Bytes& details, const std::string& mapHash) {
+Prepared prepareSong(const Files& files, const Converted& made, const Bytes& details, const std::string& mapHash) {
     const Song& song = made.song;
     const SongAudio& audio = made.audio;
     Prepared out;
@@ -212,7 +212,7 @@ Prepared prepareSong(const Files& files, const Converted& made, const Bytes& tem
         mode.mask |= 1u << l.difficulty;
         mode.rows[size_t(l.difficulty)] = {uint32_t(l.notes), uint32_t(l.bombs), uint32_t(l.walls), float(l.njs), float(l.offset)};
     }
-    out.bundle = buildBundle(templateBundle, bundle);
+    out.bundle = buildBundle(bundle);
 
     MapSource source(files);
     const Value& info = source.info;
@@ -288,19 +288,14 @@ void installSong(const Prepared& song, const std::string& replacesId) {
 size_t removeSongs(const std::vector<std::string>& ids) {
     std::vector<Entry> songs = loadLibrary(), left;
     size_t freed = 0;
-    const Entry* last = nullptr;
     for (const Entry& s : songs) {
         if (!contains(ids, s.id)) {
             left.push_back(s);
             continue;
         }
         freed += size_t(s.bundle.bytes) + s.cover.bytes + s.preview.bytes;
-        last = &s;
     }
     if (left.size() + ids.size() != songs.size()) throw Refuse("These songs are no longer installed.");
-    // Every new song is written in the layout of an existing one, so keep one when the last song goes.
-    if (left.empty() && last && !exists(BASE + "/template.bundle"))
-        if (auto file = readFile(last->bundlePath(), 200'000'001)) replaceFile(BASE + "/template.bundle", slimTemplate(*file));
     replaceFile(BASE + "/library.bin", encodeLibrary(left));  // First, so the game never looks for a song that is gone.
     for (const std::string& id : ids) deleteSongFiles(id);
     return freed;

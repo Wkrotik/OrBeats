@@ -3,6 +3,23 @@
 > Written for the plugin before version 0.8081. Anonymous ScoreSaber scores and skipping the health warning are implemented and part
 > of the plugin now. The menu and the ports below are still ideas.
 
+## Custom4Saber: a base for mod support
+
+[Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) (GPL-3.0, looked at in version 2.00, commit `562ca92`) is another PS4 app and plugin
+for the same game version. Its plugin has its own code for Mapping Extensions, Noodle Extensions and Chroma. The author calls it experimental and
+tested it on a PS4 Pro. Nothing of it is part of OrBeats yet.
+
+What was checked, all on a computer:
+
+- It compiles with our tools. The class layouts that both plugins use are the same, and the two don't hook the same functions.
+- `customdata.c` reads the mod data from the chart text that the game is about to load, in the formats V2 and V3. OrBeats stores V3 charts, so its
+  songs take that path, but the converter removes the mod data today.
+- Its reader understood all 100 charts in our test maps that ask for a mod. Of the 34 maps we refuse, 25 need only these three mods. Five need
+  Vivify, which it doesn't have.
+
+A port would take `customdata.c`, its tables and the Mapping Extensions part of `main.c`, with the mods of a difficulty stored in the song by our
+converter instead of read from Info.dat. Its song loading, app and restart after a crash are not needed. Heck's MIT notice has to come along.
+
 Status: research, not a mod-support announcement. Current target is owned PS4
 CUSA12878 patch2.04 / native IL2CPP. Research made no console changes. Subsequent user-authorized0.8078 upload
 completed with the title closed; appearance is awaiting the user test. No game

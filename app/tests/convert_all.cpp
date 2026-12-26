@@ -11,7 +11,6 @@
 using namespace orb;
 
 int main() {
-    Bytes songTemplate = platform::readFile("/data/template.bundle", 1 << 28).value();
     auto names = platform::listFolder("/data/maps");
     std::sort(names.begin(), names.end());
     for (const std::string& name : names) {
@@ -20,7 +19,7 @@ int main() {
         try {
             Files files = unzip(platform::readFile("/data/maps/" + name, 1 << 28).value());
             Converted made = convertMap(files);
-            Prepared song = prepareSong(files, made, songTemplate, {}, mapHash(files));
+            Prepared song = prepareSong(files, made, {}, mapHash(files));
             line += sha256(song.bundle).substr(0, 16) + " " + sha256(song.cover).substr(0, 16) + " " + sha256(encodeLibrary({song.entry})).substr(0, 16) + " " +
                     sha256(song.preview).substr(0, 16) + " " + join(made.changes, "; ");
         } catch (const Refuse& e) {

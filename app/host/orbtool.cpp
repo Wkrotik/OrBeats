@@ -48,7 +48,7 @@ static Value texts(const std::vector<std::string>& list) {
 }
 
 // Prints one JSON line per map: what was refused, changed or written.
-static void convert(const std::string& path, const std::string& templatePath, const std::string& outFolder) {
+static void convert(const std::string& path, const std::string& outFolder) {
     std::string id = path.substr(path.find_last_of('/') + 1);
     Value report(Object{{"map", id}});
     try {
@@ -73,13 +73,13 @@ static void convert(const std::string& path, const std::string& templatePath, co
             }
             report.set("presentation", Object{{"lufs", song.presentation->lufs}, {"offset", song.presentation->offset}, {"colors", palettes}});
         }
-        if (!templatePath.empty()) {
+        if (!outFolder.empty()) {
             BundleSong b;
             b.id = "bsd_additive_" + sha256(song.fingerprint + sha256(made.audio.fsb)).substr(0, 24);
             b.cabSeed = song.fingerprint, b.fsb = &made.audio.fsb, b.rate = made.audio.rate, b.frames = made.audio.frames, b.vorbis = made.audio.original;
             b.audioData = song.audioData;
             for (const Level& l : song.levels) b.levels.push_back({l.mode, l.difficulty, l.chart, l.light});
-            writeLocal(outFolder + "/" + id + ".bundle", buildBundle(readLocal(templatePath), b));
+            writeLocal(outFolder + "/" + id + ".bundle", buildBundle(b));
             report.set("id", b.id);
         }
     } catch (const Refuse& e) {
@@ -111,7 +111,7 @@ static void check(const std::string& path, int seconds) {
 
 static void showSetup(const SetupState& s) {
     const PluginState& p = s.plugin;
-    printf("%s\n", writeJson(Object{{"installed", p.installed}, {"bundled", p.bundled}, {"latest", p.latest}, {"offer", p.offer()}, {"enabled", p.enabled}, {"fits", p.fits}, {"template", int(s.songTemplate)}, {"ready", s.ready()}, {"problem", s.problem}}).c_str());
+    printf("%s\n", writeJson(Object{{"installed", p.installed}, {"bundled", p.bundled}, {"latest", p.latest}, {"offer", p.offer()}, {"enabled", p.enabled}, {"fits", p.fits}, {"ready", s.ready()}, {"problem", s.problem}}).c_str());
 }
 
 // The app's own steps against the fake PS4 folder in $ORBEATS_ROOT.
@@ -123,7 +123,6 @@ static bool appCommand(const std::vector<std::string>& a) {
         for (size_t i = 1; i < a.size(); ++i) {
             if (a[i] == "latest") fetchLatest(http, state);
             else if (a[i] == "plugin") installPlugin(&http, state), state = checkSetup();
-            else if (a[i] == "template") requestTemplate(), state = checkSetup();
             else return false;
         }
         showSetup(state);
@@ -145,7 +144,7 @@ static bool appCommand(const std::vector<std::string>& a) {
                 files = download(http, card, {}), details = card.details, hash = card.hash;
             }
             Converted made = convertMap(files);
-            Prepared song = prepareSong(files, made, readTemplate(), details, hash);
+            Prepared song = prepareSong(files, made, details, hash);
             std::string replaces;
             for (const Installed& old : loadInstalled())
                 if (!old.mapId.empty() && old.mapId == parseJson(details).textOr("id", "")) replaces = old.entry.id;
@@ -232,15 +231,14 @@ static void playApp(const std::vector<std::string>& steps) {
 int main(int argc, char** argv) {
     std::vector<std::string> a(argv + 1, argv + argc);
     try {
-        if (a.size() >= 4 && a[0] == "convert")
-            for (size_t i = 3; i < a.size(); ++i) convert(a[i], a[1] == "-" ? "" : a[1], a[2]);
+        if (a.size() >= 3 && a[0] == "convert")
+            for (size_t i = 2; i < a.size(); ++i) convert(a[i], a[1] == "-" ? "" : a[1]);
         else if (a.size() == 3 && a[0] == "check-files") check(a[1], std::stoi(a[2]));
-        else if (a.size() == 3 && a[0] == "template") writeLocal(a[2], slimTemplate(readLocal(a[1])));
         else if (a.size() == 3 && a[0] == "cover") writeLocal(a[2], encodePng(squareImage(decodeImage(readLocal(a[1])), 512)));
         else if (a.size() == 5 && a[0] == "preview") writeLocal(a[4], previewWav(readLocal(a[1]), std::stod(a[2]), std::stod(a[3])));
         else if (!a.empty() && a[0] == "ui") playApp({a.begin() + 1, a.end()});
         else if (!a.empty() && appCommand(a)) return 0;
-        else return fprintf(stderr, "usage: orbtool convert <template|-> <out folder> <map>... | template <in> <out> | cover <in> <out> | preview <ogg> <start> <seconds> <out>\n"), 2;
+        else return fprintf(stderr, "usage: orbtool convert <out folder|-> <map>... | cover <in> <out> | preview <ogg> <start> <seconds> <out>\n"), 2;
     } catch (const std::exception& e) {
         fprintf(stderr, "%s\n", e.what());
         return 1;

@@ -1,4 +1,4 @@
-// The GoldHEN plugin and the one-time song template.
+// The GoldHEN plugin that Beat Saber needs for the songs.
 #pragma once
 #include "http.h"
 #include "util.h"
@@ -11,23 +11,16 @@ struct PluginState {
     bool enabled = false;                    // Listed for Beat Saber in plugins.ini, without its former parts.
     std::string offer() const;               // The newest version that can be installed now, or empty.
 };
-enum class Template { Missing, Requested, Ready };
 struct SetupState {
     PluginState plugin;
-    Template songTemplate = Template::Missing;
     std::string latestApp;
-    bool justFinished = false;  // The template was completed by this look.
     std::string problem;  // Something the player has to look at.
-    bool pluginReady() const { return plugin.fits && plugin.enabled; }
-    bool ready() const { return pluginReady() && songTemplate == Template::Ready; }
+    bool ready() const { return plugin.fits && plugin.enabled; }
 };
 
-// Also finishes the template step when Beat Saber has copied the song since the last look.
 SetupState checkSetup();
 void installPlugin(Http* http, SetupState& state);  // The bundled file, or a newer one from GitHub when `latest` is known.
-void requestTemplate();                             // Asks the plugin to copy one song when Beat Saber starts next.
 void fetchLatest(Http& http, SetupState& state);    // Reads the newest release's version numbers.
-Bytes readTemplate();
 
 // Exposed for tests.
 std::string pluginVersion(const Bytes& file);

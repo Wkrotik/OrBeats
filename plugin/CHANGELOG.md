@@ -1,5 +1,9 @@
 # Plugin changes
 
+## 0.8082 — no song template
+
+- The app builds songs without a copy of one of the game's own now, so the plugin no longer copies one. Nothing else changed.
+
 ## 0.8081 — one plugin
 
 - OrBeats Extras (0.0015) is part of this plugin now: ScoreSaber scores, no health warning and no shop banner. The separate

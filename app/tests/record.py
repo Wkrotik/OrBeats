@@ -23,7 +23,7 @@ def tool(*arguments):
 
 
 def convert(folder, seconds):
-    report = tool("convert", "-", "-", folder)
+    report = tool("convert", "-", folder)
     kind = "refused" if "error" in report else "changed" if report["changes"] else "exact"
     quick = tool("check-files", folder, seconds)
     badge = quick["fit"] == kind and quick["notes"] == ([report["error"]] if "error" in report else report["changes"])

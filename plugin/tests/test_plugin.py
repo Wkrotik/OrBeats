@@ -60,8 +60,8 @@ def test_song_list(run, tmp_path):
     read(resealed(raw[20:].replace("Café".encode(), b"Caf\xc0\x80")), False)
 
 
-# ---- Start, settings and the song template --------------------------------------------------------------
-@pytest.mark.parametrize("scenario", ["settings", "copy", "copy-from-app0", "not-asked", "failed-before", "no-song", "no-space"])
+# ---- Start and settings ---------------------------------------------------------------------------------
+@pytest.mark.parametrize("scenario", ["settings", "usual", "no-space"])
 def test_start(run, tmp_path, scenario):
     run("start", scenario, tmp_path)
 

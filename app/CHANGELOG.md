@@ -1,5 +1,12 @@
 # App changes
 
+## 0.3.0
+
+- First setup is one step: install the plugin. Songs no longer need a copy of one of the game's own songs, so Beat Saber doesn't have to be
+  opened first. The app now writes the whole song file itself.
+- Songs no longer carry leftover charts and lights of the game's song.
+- Maps with empty mod entries in V3 charts count as fully playable. They were refused before.
+
 ## 0.2.0
 
 - Badges show whether a map plays fully, plays with changes or can't be installed. Maps that can't be installed are hidden; a switch in Settings

@@ -11,4 +11,5 @@ The app is written for OrBeats. `app/ps4/link.ld`, `app/ps4/startup.cpp` and `ap
 mbedTLS (Apache-2.0), miniz (MIT), stb (public domain), dlmalloc (MIT-0), musl through OpenOrbis (MIT), cJSON (MIT) and the Archivo font (OFL-1.1).
 Their licences are in `app/licenses/` and `plugin/third_party/`.
 
-No game files, songs, personal settings, console backups or compiled programs are included. The song template comes from the user's own game.
+No game files, songs, personal settings, console backups or compiled programs are included. `app/tests/sample-map` was made for this
+project.

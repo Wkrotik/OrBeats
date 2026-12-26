@@ -1,4 +1,4 @@
-// The whole main.cpp with a folder on this computer in place of the console: settings, log, template copy.
+// The whole main.cpp with a folder on this computer in place of the console: settings, log, start.
 #include <assert.h>
 #include <errno.h>
 #include <filesystem>
@@ -52,8 +52,7 @@ static std::string get(const std::string& path) {
 int main(int argc, char** argv) {
     assert(argc == 3);
     root = argv[2];
-    const std::string scenario = argv[1], song = std::string(300000, 'x') + "end";
-    const std::string source = scenario == "copy-from-app0" ? "/app0/" TEMPLATE_SONG : "/archive/mount/point/" TEMPLATE_SONG;
+    const std::string scenario = argv[1];
     std::filesystem::create_directories(root + "/data/GoldHEN/plugins");
     Detour_hook_open.StubPtr = (void*)game_open;
     if (scenario == "settings") {
@@ -68,17 +67,9 @@ int main(int argc, char** argv) {
         assert(module_stop(0, nullptr) == 0);
         return 0;
     }
-    put(source, song);
-    if (scenario != "not-asked") put(TEMPLATE_REQUEST, scenario == "failed-before" ? "failed\n" : "copy\n");
-    if (scenario == "no-song") std::filesystem::remove(root + source);
-    if (scenario == "no-space") full = true;
-    assert(module_start(0, nullptr) == 0 && notices.size() == (full ? 0u : 1u) + (full ? 1u : 0u));
-    assert(g_settings.songs && extras.scoresaber);
-    for (int i = 0; i < 3; ++i) assert(open_hook("/app0/anything", 0, 0) == 77);  // Once, however many files the game opens.
-    const bool copied = scenario == "copy" || scenario == "copy-from-app0", failed = scenario == "no-song" || scenario == "no-space";
-    assert(get(TEMPLATE_COPY) == (copied ? song : "missing") && get(TEMPLATE_COPY ".part") == "missing");
-    assert(get(TEMPLATE_REQUEST) == (failed || scenario == "failed-before" ? "failed\n" : "missing"));
-    assert(notices.size() == (copied || failed ? 2u : 1u));
-    assert(g_additive_attempts);  // The songs were tried too.
+    full = scenario == "no-space";
+    assert(module_start(0, nullptr) == 0 && notices.size() == 1 && g_settings.songs && extras.scoresaber);
+    for (int i = 0; i < 3; ++i) assert(open_hook("/app0/anything", 0, 0) == 77);
+    assert(g_additive_attempts);  // The songs were tried.
     assert(get(LOG_PATH).size() < 1000);  // Opened files are not logged.
 }

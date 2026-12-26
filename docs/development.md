@@ -31,13 +31,20 @@ The tests need `pytest`; `compare_media.py` also needs Pillow, NumPy and FFmpeg.
 | `make -C plugin check` | The plugin's code with stand-ins for the game and the system |
 | `pytest app/tests/test_app.py` | Setup, settings, installing and removing on a pretend console, read back with the plugin's own code |
 | `app/tests/record.py <maps>` | Every map converts exactly as recorded in `converted.json`, and its badge says the same |
-| `app/tests/compare_builds.sh <song> <maps>` | The PS4 build converts every map like the build for this computer |
+| `app/tests/compare_builds.sh <maps>` | The PS4 build converts every map like the build for this computer |
 | `app/tests/compare_media.py <maps>` | Covers and preview clips against Pillow and FFmpeg |
 | `app/tests/run_ps4_program.cpp` | Starts the finished PS4 program on this computer and presses buttons |
 
-Maps and game files can't be part of the repository. Tests that need them are skipped or take their folder as an argument.
+BeatSaver maps and game files can't be part of the repository. `test_app.py` uses `app/tests/sample-map`, which was made for this project; the
+others take a folder of unpacked maps. Nothing needs game files.
 
 None of this proves that something works on a PS4. Say in a pull request what you tested on a console and what you didn't.
+
+## The song file
+
+`app/core/bundle.cpp` writes each song as a Unity asset bundle with the same structure as the game's own songs: the music, the charts as compressed
+JSON, and one object of the game's type `BeatmapLevelDataSO` that connects them. The file also describes each of its types. Unity compares these
+descriptions with its own, so they are written out in the code exactly as Beat Saber 2.04 has them. A game update can change them.
 
 ## On the console
 
@@ -48,9 +55,8 @@ Close Beat Saber before you change any of its files.
 | `/data/GoldHEN/plugins/orbeats.prx` | The plugin, listed for `CUSA12878` in `/data/GoldHEN/plugins.ini` |
 | `/data/GoldHEN/AFR/CUSA12878/settings.json` | The switches the plugin reads when the game starts |
 | `…/CUSA12878/log.txt`, `log-previous.txt` | The plugin's log, one per start of the game |
-| `…/CUSA12878/template-request.txt` | Present while the app waits for the plugin to copy a song. It says `failed` if that didn't work. |
 | `…/CUSA12878/additive/library.bin` | The song list, always written last. The game opens a song only if its size and checksum match the list. |
-| `…/CUSA12878/additive/` | One bundle, cover, preview and ScoreSaber identity per song, and the template |
+| `…/CUSA12878/additive/` | One bundle, cover, preview and ScoreSaber identity per song |
 | `/data/orbeats/` | The app's log, settings, badge results and the plugin before the last update |
 
 ## Rules

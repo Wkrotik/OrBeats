@@ -28,9 +28,7 @@ You don't need a computer, and the game's own songs and DLC stay as they are.
 
 1. Download `OrBeats-<version>.pkg` from the [latest release](https://github.com/Wkrotik/OrBeats/releases/latest) and install it like any other package.
 2. Open OrBeats and choose **Install the plugin**.
-3. Close the app and start Beat Saber once. Wait for the message **“OrBeats is ready”**, then close the game. New songs are built from a copy of
-   one of the game's own songs, and only the game can open it.
-4. Open OrBeats again, pick a map and install it. It is in the **OrBeats** pack the next time you start Beat Saber.
+3. Pick a map and install it. It is in the **OrBeats** pack the next time you start Beat Saber.
 
 Coming from the desktop app? Install the package and choose **Update the plugin**. Your songs stay installed, and the separate Extras plugin is
 replaced: it is part of the main plugin now.

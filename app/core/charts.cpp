@@ -328,8 +328,9 @@ Value v3ToConstantTempo(Value data, const Value& bpm) {
     checkArcs(data.get("sliders", EMPTY_LIST), 1000000);
     if (data.on("_customData")) throw Refuse("unsupported legacy custom data");
     const Value& custom = data.get("customData", EMPTY_OBJECT);
-    if (!custom.object() || !unknownFields(custom, {"lighter", "time", "bookmarks", "bookmarksUseOfficialBpmEvents"}).empty())
-        throw Refuse("unsupported V3 custom/mod data");
+    if (!custom.object()) throw Refuse("unsupported V3 custom/mod data");
+    for (const Member& m : custom.members())  // Editors leave empty lists behind; those change nothing.
+        if (m.value.truthy() && !contains(std::vector<std::string>{"lighter", "time", "bookmarks", "bookmarksUseOfficialBpmEvents"}, m.key)) throw Refuse("unsupported V3 custom/mod data");
     if (const Value* b = custom.find("bookmarks")) checkBookmarks(*b, false);
     if (!custom.get("bookmarksUseOfficialBpmEvents", FALSE).boolean()) throw Refuse("invalid editor bookmark timing flag");
     const Value& fx = data.get("_fxEventsCollection", EMPTY_OBJECT);

@@ -1,4 +1,4 @@
-// Unity asset bundles: reads the game's own song file and writes a new song in the same layout.
+// Writes a song as a Unity asset bundle, the format in which Beat Saber stores its own songs.
 #pragma once
 #include "util.h"
 
@@ -18,13 +18,6 @@ struct BundleSong {
     Value audioData;
     std::vector<BundleLevel> levels;  // Sorted by mode, then difficulty.
 };
-Bytes buildBundle(const Bytes& templateBundle, const BundleSong& song);
-
-// Checks a song file copied from the game and returns a small, uncompressed template without its music.
-Bytes slimTemplate(const Bytes& stockBundle);
-
-// Raw decompressors, exposed for tests.
-Bytes unpackLz4(std::string_view data, size_t size);
-Bytes unpackLzma(std::string_view data, size_t size);
+Bytes buildBundle(const BundleSong& song);
 
 }  // namespace orb

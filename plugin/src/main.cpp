@@ -1,8 +1,7 @@
 // OrBeats for Beat Saber on PS4 (CUSA12878, version 2.04), a GoldHEN plugin.
 //
-// It adds the songs that the OrBeats app installed as a pack of their own, copies one of the game's songs
-// when the app asks for a template, and starts the extras (extras.cpp). Everything is read once, when the game
-// starts, and nothing in the game's own files is changed.
+// It adds the songs that the OrBeats app installed as a pack of their own and starts the extras (extras.cpp).
+// Everything is read once, when the game starts, and nothing in the game's own files is changed.
 //
 // Based on Beat Saber Deluxe by Chris Primeish and contributors (GPL-3.0).
 #include <stddef.h>
@@ -24,7 +23,7 @@
 #include "orbeats_branding.h"
 #include "settings.h"
 
-#define PLUGIN_VERSION "v0.8081"
+#define PLUGIN_VERSION "v0.8082"
 #define FOLDER "/data/GoldHEN/AFR/CUSA12878"
 #define LOG_PATH FOLDER "/log.txt"
 
@@ -40,63 +39,6 @@ static void log_write(const char* message) {
     sceKernelWrite(fd, message, strlen(message));
     sceKernelWrite(fd, "\n", 1);
     sceKernelClose(fd);
-}
-
-static void notify(const char* message, bool logo);
-
-// ---- Song template ------------------------------------------------------------------------------
-// The app cannot open the game's files, so it leaves a request and this copies one song for it.
-// The request says "copy"; it is removed when the copy is complete and says "failed" when it was not possible.
-#define TEMPLATE_REQUEST FOLDER "/template-request.txt"
-#define TEMPLATE_COPY FOLDER "/template-source.bundle"
-#define TEMPLATE_SONG "Media/StreamingAssets/BeatmapLevelsData/100Bills"
-
-static bool copy_file(const char* from, const char* to) {
-    static char buffer[256 * 1024];
-    int in = sceKernelOpen(from, O_RDONLY, 0);
-    if (in < 0) return false;
-    int out = sceKernelOpen(to, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (out < 0) {
-        sceKernelClose(in);
-        return false;
-    }
-    sceKernelFchmod(out, 0644);
-    int64_t got = 0, total = 0;
-    bool good = true;
-    while (good && (got = (int64_t)sceKernelRead(in, buffer, sizeof buffer)) > 0) {
-        for (int64_t done = 0; good && done < got;) {
-            int64_t n = (int64_t)sceKernelWrite(out, buffer + done, (size_t)(got - done));
-            good = n > 0;
-            done += good ? n : 0;
-        }
-        total += got;
-    }
-    sceKernelClose(in);
-    return sceKernelClose(out) == 0 && good && got == 0 && total > 0;
-}
-
-static void copy_template() {
-    static bool done = false;
-    if (done) return;
-    done = true;
-    char request[8] = {};
-    int fd = sceKernelOpen(TEMPLATE_REQUEST, O_RDONLY, 0);
-    if (fd < 0) return;
-    sceKernelRead(fd, request, sizeof request - 1);
-    sceKernelClose(fd);
-    if (strncmp(request, "copy", 4)) return;
-    const char part[] = TEMPLATE_COPY ".part";
-    if ((copy_file("/archive/mount/point/" TEMPLATE_SONG, part) || copy_file("/app0/" TEMPLATE_SONG, part)) && sceKernelRename(part, TEMPLATE_COPY) == 0) {
-        sceKernelUnlink(TEMPLATE_REQUEST);
-        log_write("[TEMPLATE] copied");
-        notify("OrBeats is ready\nClose Beat Saber and open the OrBeats app", true);
-        return;
-    }
-    sceKernelUnlink(part);
-    fd = sceKernelOpen(TEMPLATE_REQUEST, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd >= 0) sceKernelWrite(fd, "failed\n", 7), sceKernelClose(fd);
-    log_write("[TEMPLATE] the song could not be copied");
-    notify("OrBeats could not copy its song template\nOpen the OrBeats app for help", true);
 }
 
 // ---- Songs --------------------------------------------------------------------------------------
@@ -494,7 +436,6 @@ static int open_hook(const char* path, int flags, int mode) {
     static int inside = 0;
     if (!__sync_lock_test_and_set(&inside, 1)) {
         try_install_additive_hook();
-        copy_template();
         __sync_lock_release(&inside);
     }
     return HOOK_CONTINUE(hook_open, int (*)(const char*, int, int), path, flags, mode);

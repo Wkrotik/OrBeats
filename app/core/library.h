@@ -52,7 +52,7 @@ struct Prepared {
     Entry entry;
     Bytes bundle, cover, preview, details, score;
 };
-Prepared prepareSong(const Files& files, const Converted& made, const Bytes& templateBundle, const Bytes& details, const std::string& mapHash);
+Prepared prepareSong(const Files& files, const Converted& made, const Bytes& details, const std::string& mapHash);
 void installSong(const Prepared& song, const std::string& replacesId);  // replacesId: an older version of the same map, or empty.
 size_t removeSongs(const std::vector<std::string>& ids);                // All or none. Returns how many bytes became free.
 

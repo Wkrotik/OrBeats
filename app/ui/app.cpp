@@ -319,7 +319,6 @@ void App::reloadSetup() {
         setup.problem = e.what();
     }
     setup.plugin.latest = latest, setup.latestApp = latestApp;
-    if (setup.justFinished) message("OrBeats is ready", "Everything is in place. Pick a map in Discover and install it, then start Beat Saber to play it.", false);
     if (!setupKnown && !setup.ready()) tab = SETTINGS;  // First start.
     setupKnown = true;
     dirty = true;
@@ -327,7 +326,7 @@ void App::reloadSetup() {
 
 void App::install(const MapCard& card) {
     if (!setup.ready()) {
-        dialog = Dialog{"Set up OrBeats first", {"Songs can be installed once the plugin and the song template are in place. It takes a few minutes and is only needed once."}, {},
+        dialog = Dialog{"Set up OrBeats first", {"Beat Saber needs the OrBeats plugin to show your songs. Installing it takes a moment."}, {},
                         {"Go to Setup", "Not now"}, [this](int choice) { if (!choice) openTab(SETTINGS); }};
         return;
     }
@@ -368,7 +367,7 @@ void App::save(std::shared_ptr<Pending> pending) {
     checks.pause = true;
     worker.run(
         [this, pending](Http&) {
-            Prepared song = prepareSong(pending->files, pending->made, readTemplate(), pending->card.details, pending->card.hash);
+            Prepared song = prepareSong(pending->files, pending->made, pending->card.details, pending->card.hash);
             installSong(song, pending->replaces);
             worker.post([this] {
                 step = Step::None, checks.pause = false, mapJustInstalled = true, mapFocus = 0;
@@ -419,11 +418,13 @@ void App::setUp() {
     worker.run(
         [this, state = setup](Http& http) mutable {
             installPlugin(&http, state);
-            if (state.songTemplate == Template::Missing) requestTemplate();
-            worker.post([this] {
+            worker.post([this, first = !setup.ready()] {
                 settingUp = false, focusOf[SETTINGS] = 0;
                 reloadSetup();
                 reloadLibrary();
+                if (!first || !setup.ready()) return;
+                openTab(DISCOVER);
+                message("OrBeats is ready", "Pick a map and install it, then start Beat Saber. Your songs are in the OrBeats pack. If the pack is missing there, turn on plugins in GoldHEN's settings.", false);
             });
         },
         [this](const std::string& error) {
@@ -461,9 +462,7 @@ std::vector<App::Action> App::mapActions() {
 }
 
 std::vector<App::Action> App::setupActions() {
-    if (!setup.pluginReady()) return {{setup.plugin.installed.empty() ? "Install the plugin" : "Update the plugin", [this] { setUp(); }, true}};
-    if (setup.songTemplate == Template::Missing) return {{"Prepare the song template", [this] { setUp(); }, true}};
-    return {{"Check again", [this] { reloadSetup(); }, true}};
+    return {{setup.plugin.installed.empty() ? "Install the plugin" : "Update the plugin", [this] { setUp(); }, true}};
 }
 
 std::vector<App::Row> App::settingRows() {
@@ -772,41 +771,12 @@ void App::drawMap(Canvas& c) {
 
 void App::drawSetup(Canvas& c) {
     const PluginState& p = setup.plugin;
-    const bool installed = setup.pluginReady();
     c.text(bold, 44, MARGIN, 208, "Set up OrBeats", INK);
-    c.text(medium, 29, MARGIN, 254, "Two steps, only needed once.", MUTED);
-
-    int y = 296;
-    auto row = [&](int number, bool done, bool active, const std::string& title, const std::vector<std::string>& lines) {
-        int height = 92 + int(lines.size()) * 40;
-        c.fill({MARGIN, y, WIDTH, height}, PANEL, 18);
-        float cx = MARGIN + 58, cy = float(y + 52);
-        if (done) {
-            c.ring(cx, cy, 24, 0, GREEN);
-            c.line(cx - 10, cy, cx - 3, cy + 8, 5, BACKGROUND), c.line(cx - 3, cy + 8, cx + 11, cy - 8, 5, BACKGROUND);
-        } else {
-            c.ring(cx, cy, 24, active ? 0 : 3, active ? BLUE : MUTED);
-            c.text(bold, 28, int(cx) - 8, int(cy) + 10, format("%d", number), active ? ON_BLUE : MUTED);
-        }
-        c.text(bold, 34, MARGIN + 112, y + 63, title, INK);
-        int ly = y + 107;
-        for (const std::string& line : lines) c.text(medium, 28, MARGIN + 112, ly, line, MUTED, WIDTH - 150), ly += 40;
-        y += height + 22;
-    };
-    std::string state = installed ? "Version " + p.installed + " is installed." :
-                        p.installed.empty() ? "Adds your songs to Beat Saber. It runs through GoldHEN's plugin loader." :
-                        p.fits ? "Version " + p.installed + " is installed but turned off, or listed together with an older part." :
-                        "Version " + p.installed + " is too old for this app. Your songs stay installed.";
-    row(1, installed, !installed, "The OrBeats plugin", {state});
-    if (setup.songTemplate == Template::Ready) row(2, true, false, "Song template", {"Copied from your own game."});
-    else if (setup.songTemplate == Template::Requested && installed)
-        row(2, false, true, "Open Beat Saber once",
-            {"New songs are built from a copy of one of the game's own songs, which only the game can open.", "1.  Close this app and start Beat Saber.",
-             "2.  Wait until the PS4 shows the message “OrBeats is ready”. It takes a few seconds.", "3.  Close Beat Saber and open OrBeats again.",
-             "No message? Check that plugins are turned on in GoldHEN's settings."});
-    else row(2, false, installed, "Open Beat Saber once", {"New songs are built from a copy of one of the game's own songs. The plugin makes it the next time Beat Saber starts."});
-
-    y += 12;
+    std::string state = p.installed.empty() ? "Beat Saber needs the OrBeats plugin to show your songs. GoldHEN loads it when the game starts." :
+                        p.fits ? "Version " + p.installed + " of the plugin is turned off, or listed together with an older part." :
+                        "Version " + p.installed + " of the plugin is too old for this app. Your songs stay installed.";
+    c.text(medium, 30, MARGIN, 262, state, MUTED, WIDTH);
+    int y = 316;
     if (settingUp) {
         drawSpinner(c, MARGIN + 28, float(y + 38), 22);
         c.text(bold, 32, MARGIN + 76, y + 49, "Installing", INK);

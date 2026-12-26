@@ -9,8 +9,6 @@ namespace orb {
 using namespace platform;
 
 static const std::string INI = "/data/GoldHEN/plugins.ini", PLUGINS = "/data/GoldHEN/plugins/", PLUGIN = PLUGINS + "orbeats.prx";
-// The plugin answers the request when Beat Saber starts: it copies one of the game's songs, or writes "failed".
-static const std::string REQUEST = GAME + "/template-request.txt", COPIED = GAME + "/template-source.bundle", TEMPLATE = BASE + "/template.bundle";
 static const char* const SECTION = "CUSA12878";
 static const char* const RELEASES = "https://github.com/Wkrotik/OrBeats/releases/";
 // Earlier names and parts of the plugin. Beat Saber must not load them next to the current one.
@@ -155,13 +153,6 @@ std::string PluginState::offer() const {
     return isNewer(best, installed) ? best : "";
 }
 
-static void finishTemplate() {
-    auto song = readFile(COPIED, 200'000'001);
-    if (!song) return;
-    replaceFile(TEMPLATE, slimTemplate(*song));
-    removeFile(COPIED), removeFile(REQUEST);
-}
-
 SetupState checkSetup() {
     SetupState state;
     PluginState& p = state.plugin;
@@ -174,15 +165,6 @@ SetupState checkSetup() {
     try {
         auto ini = readFile(INI, 1 << 20);
         p.enabled = ini && isEnabled(*ini);
-        if (exists(COPIED)) finishTemplate(), state.justFinished = p.fits && p.enabled;
-        if (exists(TEMPLATE) || !loadLibrary().empty()) state.songTemplate = Template::Ready;
-        else if (auto request = readFile(REQUEST, 64)) {
-            state.songTemplate = Template::Requested;
-            if (startsWith(*request, "failed")) {
-                state.songTemplate = Template::Missing;
-                state.problem = "Beat Saber could not copy its song. Check that the game is updated to version 2.04 and that the PS4 has free space, then try again.";
-            }
-        }
     } catch (const Refuse& e) {
         state.problem = e.what();
     }
@@ -226,24 +208,17 @@ void installPlugin(Http* http, SetupState& state) {
         saveSettings(settings);
     }
     for (const std::string& path : {FORMER[0], FORMER[1], health, PLUGINS + "orbeats-extras.log", GAME + "/bs_log.txt", BASE + "/companion-protocol.json",
-                                    GAME + "/game_data_requests.txt", GAME + "/game_data_status.txt"})
+                                    GAME + "/game_data_requests.txt", GAME + "/game_data_status.txt",
+                                    // Up to 0.8081 songs were built from a copy of one of the game's own.
+                                    GAME + "/template-request.txt", GAME + "/template-source.bundle", BASE + "/template.bundle"})
         removeFile(path);
 }
-
-void requestTemplate() { replaceFile(REQUEST, "copy\n"); }
 
 void fetchLatest(Http& http, SetupState& state) {
     Value manifest = parseJson(http.get(RELEASES + std::string("latest/download/release-manifest.json"), 16384));
     if (manifest.get("schema").is(1)) return;  // From before the PS4 app: nothing newer.
     if (!manifest.get("schema").is(2)) throw Refuse("The newest OrBeats release needs a newer app. Get it from github.com/Wkrotik/Orbeats.");
     state.latestApp = manifest.at("app").at("version").str(), state.plugin.latest = manifest.at("plugin").at("version").str();
-}
-
-Bytes readTemplate() {
-    if (auto file = readFile(TEMPLATE, 200'000'001)) return *file;
-    for (const Entry& song : loadLibrary())
-        if (auto file = readFile(song.bundlePath(), 200'000'001); file && sha256(*file) == song.sha256) return *file;
-    throw Refuse("The song template is missing. Open Settings to create it.");
 }
 
 }  // namespace orb
