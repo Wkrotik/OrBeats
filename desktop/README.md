@@ -132,7 +132,8 @@ cannot stop is not killed to satisfy a window-close deadline.
 - Windows build/runtime/signing and clean-machine Linux installer tests. Windows
   state locking code exists, but has not been validated on Windows.
 - Existing legacy lftp/game-data extraction paths are not silently made portable;
-  source desktop helpers refuse unsupported frozen task paths. No phone support.
+  source desktop helpers refuse unsupported frozen task paths. Phones use the opt-in
+  [local-network access](../docs/additive-companion.md#use-from-a-phone), not a separate app.
 
 Evidence is local/ignored under `temp/desktop-backend/`,
 `temp/desktop-frozen-02/`, `temp/desktop-next/` and

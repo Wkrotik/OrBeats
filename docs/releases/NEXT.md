@@ -1,8 +1,21 @@
 # Next release — unreleased changes
 
-The 0.1.21–0.1.23 development candidates are consolidated in
-[OrBeats 0.1.23](0.1.23.md): desktop 0.1.23, pipeline 0.5403, web interface 0.7.40,
-Main 0.8079 and Extras 0.0015. See its release notes for downloads, validation
-and known limits.
+Pipeline 0.5404 and web interface 0.7.41. Desktop, Main and Extras versions are unchanged.
 
-No additional unreleased changes are recorded here.
+- Fix many false import refusals of vanilla maps, including the maps in issue #6 that could be identified.
+- Ask before installing a map that cannot be converted 1:1, listing exactly what would change.
+- Use the companion from an Android phone or iPhone on the same network, with a layout made for it.
+- Redraw Chroma lighting with the light colours of the PS4, and restore colour boosts in V2 maps.
+- Fix ScoreSaber lookups for newly installed V4 maps.
+- Shipped importers moved to `orbeats/tools`; metadata rules and offline conversion each have
+  one implementation. See the [pipeline changelog](../../orbeats/CHANGELOG-PIPELINE.md) and
+  [web changelog](../../orbeats/webapp/CHANGELOG-WEBAPP.md).
+- Host tests that need user-owned inputs skip by name, and CI runs every test module.
+
+Before release:
+
+- Play a map with single-slice chains on PS4 (BeatSaver 53b1e or 536ce).
+- Install and play one map with agreed changes (BeatSaver 12b83 dims colours; 1818c removes one light event).
+- Compare a redrawn Chroma map with its PC original (BeatSaver 56ad9 and 200bd), and the boosts of 25b61.
+- Pair a real Android phone and iPhone, including through the Windows firewall prompt.
+- Rebuild and check the Windows installer, since packaged file locations changed.

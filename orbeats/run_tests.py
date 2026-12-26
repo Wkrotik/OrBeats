@@ -29,9 +29,6 @@ MODULE_MAP = {
     "pipeline-bugfixes": "test_pipeline_bugfixes.py",
     "hevag": "test_hevag_encoder.py",
     "lapped": "test_lapped_audio.py",
-    "inject": "test_inject_pack_bundle.py",
-    "patched": "test_patched_pack_bundle.py",
-    "replacement": "test_replacement_pack.py",
     "beatsaver": "test_download_beatsaver.py",
     "compatibility": "test_hevag_audio_compatibility.py",
 }

@@ -164,7 +164,7 @@ else if(path.startsWith('/api/orbis/updates/')&&options.method==='POST'){window.
 else if(path==='/api/ping')value={webapp_version:'0.7.15',pipeline_version:'0.5383',plugin_version:'v0.8071'};
 else if(path.startsWith('/api/orbis/search?'))value={docs:window.testSearchPages?.[new URL(path,location.href).searchParams.get('page')]||[map]};
 else if(path.startsWith('/api/jobs/lines?')){const p=window.testProgress,q=new URL(path,location.href).searchParams;value={...p,lines:p.lines.slice(q.get('job_id')===p.job?.id?Number(q.get('after')):0)}}
-else if(path==='/api/install-queue'){if(options.method==='POST'){const b=JSON.parse(options.body);window.testQueue.pending.push({id:'entry-'+b.map_id,map_id:b.map_id,title:b.title,status:'queued'});value={ok:true}}else value=window.testQueue}
+else if(path==='/api/install-queue'){if(options.method==='POST'){const b=JSON.parse(options.body);(window.testQueueRequests??=[]).push(b);window.testQueue.pending.push({id:'entry-'+b.map_id,map_id:b.map_id,title:b.title,status:'queued',...(b.changes?{changes:b.changes}:{})});value={ok:true}}else value=window.testQueue}
 else if(path==='/api/install-queue/clear'){window.testQueue.pending=[];window.testQueue.paused=true;value=window.testQueue}
 else if(path==='/api/install-queue/pause'){window.testQueue.paused=true;value=window.testQueue}
 else if(path==='/api/install-queue/start'){window.testQueue.paused=false;value=window.testQueue}
@@ -172,7 +172,8 @@ else if(path.startsWith('/api/install-queue/')&&options.method==='DELETE'){windo
 else if(path==='/api/jobs/status')value={running:false};
 else if(path==='/api/orbis/library'){window.testLibraryReads=(window.testLibraryReads||0)+1;value={songs:window.testSongs}}
 else if(path==='/api/orbis/library/remove'&&options.method==='POST'){const ids=JSON.parse(options.body).ids;(window.testBatchRequests??=[]).push(ids);window.testDeletes.push(...ids);if(window.testDeleteDelay)await new Promise(resolve=>{window.testResolveDelete=resolve});if(ids.includes(window.testDeleteError))return new Response(JSON.stringify({detail:'fixture removal failed'}),{status:503,headers:{'Content-Type':'application/json'}});window.testSongs=window.testSongs.filter(s=>!ids.includes(s.id));value={ok:true,removed:ids,cleanup_pending:[],count:window.testSongs.length}}
-else if(path.startsWith('/api/orbis/map/')&&path.endsWith('/walls')&&options.method==='POST')value={hash:window.testWallHash||map.versions[0].hash,blockers:window.testWallBlockers||[],message:'Wall archive checked; other compatibility checks still run.'};
+else if(path.startsWith('/api/orbis/map/')&&path.endsWith('/check')&&options.method==='POST'){if(window.testCheckDelay)await new Promise(resolve=>{window.testResolveCheck=resolve});const changes=window.testCheckChanges||[];value={hash:window.testCheckHash||map.versions[0].hash,blockers:window.testCheckBlockers||[],changes,approval:changes.length?'a'.repeat(24):'',message:'Fixture archive converted.'}}
+else if(path.startsWith('/api/orbis/phone')){const action=path.split('/')[4]||'';if(action)(window.testPhoneCalls??=[]).push(action);const p=window.testPhone??={enabled:false,url:'',error:'',code:'',expires_in:0,qr:'',phones:[]};if(action==='enable'||action==='code')Object.assign(p,{enabled:true,url:'http://192.168.1.20:8766',code:'ABCD-2345',expires_in:600,qr:'<svg viewBox="0 0 10 10"><rect width="9" height="9"/></svg>'});if(action==='disable')Object.assign(p,{enabled:false,url:'',code:'',qr:''});if(action==='forget')p.phones=p.phones.filter(x=>x.id!==JSON.parse(options.body).id);value=structuredClone(p)}
 else if(path.startsWith('/api/'))throw Error('Unexpected API during offline test: '+path);
 else return original(url,options);return new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});};})();`;
 function luminance(rgb) {
@@ -316,7 +317,7 @@ try {
   assert.equal(await evaluate("document.getElementById('sort').value"), 'Relevance');
   assert.deepEqual(await evaluate("[...document.getElementById('sort').options].map(o=>o.value)"), ['Relevance', 'Latest', 'Rating', 'Curated']);
   assert.deepEqual(await evaluate("[...document.getElementById('period').options].map(o=>o.value)"), ['all', 'week', 'month']);
-  assert.equal(await evaluate("[...document.querySelectorAll('link[href*=companion],script[src*=companion]')].every(e=>/\\?v=[0-9a-f]{20}/.test(e.href||e.src))"), true);
+  assert.equal(await evaluate("[...document.querySelectorAll('link[rel=stylesheet][href*=companion],script[src*=companion]')].every(e=>/\\?v=[0-9a-f]{20}/.test(e.href||e.src))"), true);
   assert.equal(await evaluate("(()=>{const r=document.querySelector('#open-downloads svg').getBoundingClientRect(),b=document.getElementById('open-downloads').getBoundingClientRect();return r.width===22&&r.height===22&&b.height<=56})()"), true);
 
   assert.equal(await evaluate("Boolean(document.querySelector('main header, .brand small'))"), false);
@@ -336,13 +337,13 @@ try {
   assert.equal(await evaluate("Boolean(document.querySelector('[data-install=badd]'))"), true);
   await evaluate("state.maps.pop();state.maps.push({id:'unknown',metadata:{songName:'Unknown'},versions:[{hash:'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'}]});document.getElementById('hide-incompatible').click()");
   assert.equal(await evaluate("document.querySelectorAll('#results .card').length===2"), true);
-  await evaluate("state.maps.pop();renderDiscovery();showDetails(0);window.testWallBlockers=['PS4 wall layer 3 unsupported'];document.getElementById('check-walls').click()");
-  await until("document.getElementById('wall-check-result').textContent.includes('layer 3')");
+  await evaluate("state.maps.pop();renderDiscovery();showDetails(0);window.testCheckBlockers=['PS4 wall layer 3 unsupported'];document.getElementById('check-map').click()");
+  await until("document.getElementById('map-check-result').textContent.includes('layer 3')");
   assert.equal(await evaluate("document.querySelectorAll('#results .card').length===0&&document.querySelector('#detail-content [data-install]').disabled"), true);
-  await evaluate("document.getElementById('close-details').click();state.wallChecks.clear();renderDiscovery();showDetails(0);window.testWallHash='cccccccccccccccccccccccccccccccccccccccc';document.getElementById('check-walls').click()");
-  await until("document.getElementById('wall-check-result').textContent.includes('updated')");
-  assert.equal(await evaluate("state.wallChecks.size"), 0);
-  await evaluate("document.getElementById('close-details').click();delete window.testWallHash;delete window.testWallBlockers;renderDiscovery()");
+  await evaluate("document.getElementById('close-details').click();state.archiveChecks.clear();renderDiscovery();showDetails(0);window.testCheckHash='cccccccccccccccccccccccccccccccccccccccc';document.getElementById('check-map').click()");
+  await until("document.getElementById('map-check-result').textContent.includes('updated')");
+  assert.equal(await evaluate("state.archiveChecks.size"), 0);
+  await evaluate("document.getElementById('close-details').click();delete window.testCheckHash;delete window.testCheckBlockers;renderDiscovery()");
 
   assert.equal(await evaluate("mediaURL('https://beatsaver.com.evil.test/track.mp3')"), null);
   await evaluate("document.querySelector('#results [data-preview]').click()");
@@ -350,8 +351,42 @@ try {
   assert.equal(await evaluate("document.getElementById('details').open"), false);
   await evaluate("document.querySelector('#results [data-preview]').click()");
   assert.equal(await evaluate('previewAudio.paused'), true);
+  // A map that is not convertible 1:1 asks first, lists every change as text, and Cancel adds nothing.
+  await evaluate("window.testCheckChanges=['Removes Chroma: custom light effects','<img src=x onerror=window.pwned=true>'];document.querySelector('#results [data-install]').click()");
+  await until("document.getElementById('confirm-action').open");
+  assert.equal(await evaluate("document.getElementById('confirm-title').textContent"), 'This map can\u2019t be converted 1:1');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#confirm-list li')].map(e=>e.textContent)"), ['Removes Chroma: custom light effects', '<img src=x onerror=window.pwned=true>']);
+  assert.equal(await evaluate("document.querySelectorAll('#confirm-list img').length"), 0);
+  assert.equal(await evaluate("document.getElementById('confirm-question').textContent.includes('Do you want to proceed?')"), true);
+  for (const [width,height] of [[1440,1100],[390,844]]) {
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<720});
+    const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+    await writeFile(output+'/approve-changes-'+width+'.png',Buffer.from(shot.data,'base64'));
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
+  await evaluate("document.querySelector('#confirm-action [value=cancel]').click()");
+  await until("!state.confirming&&state.adding.size===0");
+  assert.deepEqual(await evaluate("window.testQueueRequests||[]"), []);
+  assert.equal(await evaluate("document.querySelector('#results .compatibility').textContent.includes('Installs with changes')"), true);
+  // Agreeing sends the approval code and the exact text that was shown.
   await evaluate("document.querySelector('#results [data-install]').click()");
+  await until("document.getElementById('confirm-action').open");
+  await evaluate("document.getElementById('confirm-accept').click()");
   await until("document.getElementById('download-count').textContent==='1'");
+  assert.deepEqual(await evaluate("window.testQueueRequests"), [{map_id: fixture.id, title: fixture.metadata.songName, approval: 'a'.repeat(24), changes: ['Removes Chroma: custom light effects', '<img src=x onerror=window.pwned=true>']}]);
+  await evaluate("document.getElementById('open-downloads').click()");
+  assert.equal(await evaluate("document.getElementById('queue-list').textContent.includes('With changes')"), true);
+  await evaluate("document.getElementById('close-downloads').click();window.testQueue.pending=[];delete window.testCheckChanges;state.archiveChecks.clear();renderDiscovery()");
+  await until("document.getElementById('download-count').hidden");
+  // A refused archive explains why where the user is looking, and is not queued.
+  await evaluate("window.testCheckBlockers=['No difficulty can be installed'];document.querySelector('#results [data-install]').click()");
+  await until("!document.getElementById('notice').hidden&&document.getElementById('notice-message').textContent.includes('No difficulty can be installed')");
+  assert.equal(await evaluate("window.testQueueRequests.length"), 1);
+  await evaluate("document.getElementById('dismiss-notice').click();delete window.testCheckBlockers;state.archiveChecks.clear();renderDiscovery();window.testCheckDelay=true;document.querySelector('#results [data-install]').click()");
+  await until("!!window.testResolveCheck&&document.querySelector('#results [data-install]').textContent==='Checking\u2026'&&document.querySelector('#results [data-install]').disabled");
+  await evaluate("window.testCheckDelay=false;window.testResolveCheck()");
+  await until("document.getElementById('download-count').textContent==='1'");
+  assert.equal(await evaluate("'approval' in window.testQueueRequests[1]"), false);
   assert.equal(await evaluate("document.getElementById('downloads').open"), false);
   assert.equal(await evaluate("document.getElementById('notice').hidden"), true);
   assert.equal(await evaluate("document.querySelector('main #job')"), null);
@@ -509,7 +544,10 @@ try {
     assert(Math.abs(boxes.updates.top-boxes.connection.bottom-20)<1, 'Updates immediately below connection, not beneath the plugin column');
     assert(boxes.connection.height<500, 'Connection card must remain content-sized');
     assert.equal(boxes.overflow,false);
-    if (mobile) assert(boxes.plugins.top>=boxes.updates.bottom, 'Mobile columns stack without overlap');
+    if (mobile) {
+      assert(boxes.plugins.top>=boxes.updates.bottom, 'Mobile columns stack without overlap');
+      assert.equal(await evaluate("(()=>{const [a,b]=[...document.querySelectorAll('#connection button')].map(e=>e.getBoundingClientRect());return Math.abs(a.left-b.left)<1&&Math.abs(a.right-b.right)<1&&b.top-a.bottom>=8})()"),true,'Stacked buttons align with a gap');
+    }
     else {
       assert(boxes.plugins.left>boxes.connection.right);
       assert(Math.abs(boxes.plugins.top-boxes.connection.top)<1);
@@ -520,6 +558,29 @@ try {
     await writeFile(output+'/settings-'+(mobile?'mobile':'desktop')+'.png',Buffer.from(screenshot.data,'base64'));
   }
   await checkSettingsLayout(false);
+  // Phone access is off until asked for; the code and QR appear only while it is on.
+  assert.deepEqual(await evaluate("window.testPhoneCalls||[]"), []);
+  assert.equal(await evaluate("document.getElementById('phone-pairing').hidden&&document.getElementById('phone-qr').childElementCount===0"), true);
+  await evaluate("document.getElementById('phone-toggle').click()");
+  await until("document.getElementById('phone-code').textContent==='ABCD-2345'&&document.querySelector('#phone-qr svg')!==null");
+  assert.equal(await evaluate("document.getElementById('phone-toggle').textContent"), 'Turn off phone access');
+  for (const [width,height] of [[1440,1100],[390,844]]) {
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<720});
+    await evaluate("document.getElementById('dismiss-notice').click();document.getElementById('phone-settings').scrollIntoView({block:'start'})");
+    assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth+1&&document.getElementById('phone-qr').getBoundingClientRect().width>=150"), true);
+    const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+    await writeFile(output+'/phone-access-'+width+'.png',Buffer.from(shot.data,'base64'));
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
+  // A finished pairing shows up without touching the page, uses up the code, and can be signed out.
+  await evaluate("Object.assign(window.testPhone,{code:'',qr:'',phones:[{id:'p1',name:'<b>iPhone</b>',paired:Date.now()/1000}]})");
+  await until("document.querySelectorAll('#phone-list li').length===1&&document.getElementById('phone-code').textContent===''");
+  assert.equal(await evaluate("document.querySelectorAll('#phone-list b').length===0&&document.getElementById('phone-qr').childElementCount===0"), true);
+  await evaluate("document.querySelector('#phone-list button').click()");
+  await until("document.querySelectorAll('#phone-list li').length===0");
+  await evaluate("document.getElementById('phone-toggle').click()");
+  await until("document.getElementById('phone-pairing').hidden&&!document.getElementById('phone-toggle').disabled");
+  assert.deepEqual(await evaluate("window.testPhoneCalls"), ['enable', 'forget', 'disable']);
   await evaluate("document.getElementById('check-plugin-version').click()");
   await until("document.getElementById('plugin-version').textContent.includes('Installed: 0.8068')");
   assert.equal(await evaluate("document.getElementById('plugin-version').textContent.includes('8-song profile')"),true);
@@ -605,6 +666,9 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await evaluate("document.querySelector('[data-tab=discover]').click();scrollTo(0,0)");
   await until('document.documentElement.scrollWidth<=innerWidth');
+  // Four equal, thumb-sized tabs stay at the bottom edge while the page scrolls behind them.
+  assert.deepEqual(await evaluate("(()=>{const b=[...document.querySelectorAll('aside button')].filter(e=>e.offsetParent).map(e=>e.getBoundingClientRect()),a=document.querySelector('aside').getBoundingClientRect();return {count:b.length,row:b.every(r=>Math.abs(r.top-b[0].top)<1),size:b.every(r=>r.height>=48&&r.width>=80),bottom:Math.abs(a.bottom-innerHeight)<1}})()"), {count:4,row:true,size:true,bottom:true});
+  assert.equal(await evaluate("[...document.querySelectorAll('input:not([type=checkbox]),select')].every(e=>parseFloat(getComputedStyle(e).fontSize)>=16)"), true, 'iOS zooms into smaller fields');
   const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
   await writeFile(output + '/mobile-dark.png', Buffer.from(shot.data, 'base64'));
   await evaluate("document.getElementById('open-downloads').click()");

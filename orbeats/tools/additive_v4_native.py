@@ -118,7 +118,8 @@ def chart(data, maxbeat, base_njs=10):
         },
         # ArcItemConverter RVA0x9E57C0 copies signed tangent multipliers without clamping.
         "arcsData": {"m": (-100, 100, False), "tm": (-100, 100, False), "a": (0, 2, True)},
-        "chainsData": {"tx": (0, 3, True), "ty": (0, 2, True), "c": (2, 128, True), "s": (0.001, 100, False)},
+        # One slice is a documented chain head without links; zero is never valid.
+        "chainsData": {"tx": (0, 3, True), "ty": (0, 2, True), "c": (1, 128, True), "s": (0.001, 100, False)},
         "njsEventData": {"d": (-100, 100, False), "p": (0, 1, True), "e": (-1, 102, True)},
     }
     event_keys = ("colorNotes", "bombNotes", "obstacles", "arcs", "chains", "njsEvents")

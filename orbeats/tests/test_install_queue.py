@@ -344,3 +344,47 @@ def test_exit_marker_does_not_hide_specific_failure_reason():
     runner.jobs[0].exit_code = 2
     wait_for(lambda: queue.status()['paused'] and bool(queue.status()['history']))
     assert queue.status()['history'][0]['error'] == 'Import refused: specific fixture reason'
+
+
+def test_agreed_changes_travel_from_the_request_to_the_installer(monkeypatch):
+    runner = FakeRunner()
+    queue = InstallQueue(runner)
+    monkeypatch.setattr(server, "INSTALL_QUEUE", queue)
+    monkeypatch.setattr(server, "_require_config", lambda: None)
+    client = TestClient(server.app, base_url="http://127.0.0.1")
+    body = {"map_id": "ab12", "title": "Fixture", "approval": "a" * 24, "changes": ["Removes Chroma effects"]}
+    assert client.post("/api/install-queue", json=body).status_code == 200
+    assert client.post("/api/install-queue", json={"map_id": "cd34"}).status_code == 200
+    agreed, exact = queue.status()["pending"]
+    assert agreed["changes"] == body["changes"] and "approval" not in exact and "changes" not in exact
+    queue.start()
+    wait_for(lambda: len(runner.jobs) == 1)
+    position = runner.jobs[0].argv.index("--approve-changes")
+    assert runner.jobs[0].argv[position + 1] == "a" * 24
+    runner.jobs[0].exit_code = 0
+    wait_for(lambda: len(runner.jobs) == 2)
+    assert "--approve-changes" not in runner.jobs[1].argv
+    runner.jobs[1].exit_code = 0
+    wait_for(lambda: queue.status()["paused"])
+    finished = {entry["map_id"]: entry for entry in queue.status()["history"]}
+    assert finished["ab12"]["changes"] == body["changes"] and "changes" not in finished["cd34"]
+
+
+@pytest.mark.parametrize("approval,changes", [
+    ("a" * 24, None), ("a" * 24, []), ("", ["x"]), ("--config", ["x"]), ("A" * 24, ["x"]), ("a" * 23, ["x"]),
+    ("a" * 24, [""]), ("a" * 24, [1]), ("a" * 24, "x"), ("a" * 24, ["x"] * 201), (5, ["x"]),
+])
+def test_malformed_approvals_never_enter_the_queue(approval, changes):
+    queue = InstallQueue(FakeRunner())
+    with pytest.raises(ValueError, match="Invalid approval"):
+        queue.add("ab12", "", approval, changes)
+    assert not queue.has_work()
+
+
+def test_agreed_changes_survive_a_service_update():
+    queue = InstallQueue(FakeRunner())
+    queue.add("ab12", "Fixture", "b" * 24, ["Leaves out Expert"])
+    snapshot = queue.status()
+    restored = InstallQueue(FakeRunner())
+    restored.restore(snapshot)
+    assert restored.status()["pending"] == snapshot["pending"]

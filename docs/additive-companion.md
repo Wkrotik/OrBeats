@@ -40,10 +40,11 @@ cannot be checked. Do not launch the game during an active operation.
   for sampled maps. Rating shows the BeatSaver score **and total votes** (a small
   sample is labelled Few votes), not an invented approval/play count. Upload
   times are relative, with the exact timestamp in a tooltip.
-  Compatibility is a metadata hint: **✓ No known blockers**, **✕ Not compatible**,
-  or **? Needs validation**. Known blockers disable queueing; missing flags are
-  unknown. A check does not prove chart format/geometry/lighting/audio support;
-  the downloaded archive must still pass the unchanged strict importer checks.
+  Labels on search results are metadata hints: **✓ No known blockers**, **± Installs with
+  changes**, **✕ Not compatible** (no chart can be played without mods) or **? Needs
+  validation**. **Add to queue** downloads the archive and runs the real conversion first.
+  A map that converts 1:1 is queued directly. Otherwise a dialog lists every change and asks
+  whether to proceed; see [maps that need changes](native-map-expansion.md#maps-that-need-changes).
 - **Your library:** reads the PS4's installed manifest, not a computer-side song
   collection. Inspect a map or remove only its own entry and files. Selection is
   off by default: choose **Edit selection**, then click anywhere on a song card
@@ -84,6 +85,25 @@ CLI uses the same additive backend:
 
 Legacy replacement commands remain for regression/reference purposes; they are
 not this UI's import or removal path.
+
+## Use from a phone
+
+**Console & settings → Use on your phone** lets an Android phone or iPhone on the same network
+control this companion from its browser. Conversion and FTP stay on the computer, so OrBeats must
+keep running there. It is not a standalone phone app.
+
+1. Choose **Turn on phone access** and scan the QR code, or open the address and type the code.
+2. Optionally add the page to the home screen.
+
+- Off by default. It listens on one private address (port 8766, or a free one), never on a public
+  one. Your computer's firewall may ask you to allow it.
+- A code works once, for 10 minutes and at most 10 attempts. Until a phone is paired it can
+  only open the pairing page.
+- A paired phone stays signed in for 90 days. **Sign out** revokes it at once; **Turn off phone
+  access** closes the listener. Only hashes of sessions are saved.
+- Traffic is plain HTTP, like the FTP connection to the PS4. Use a home network you trust.
+- Phone access itself, local file paths and the older `/api` tools are available on the computer only.
+- If the computer gets another address, turn phone access off and on and open the new address.
 
 ## Format support and resource limits
 
@@ -187,7 +207,7 @@ do not scroll the page or disappear on a timer.
 For InfoV2, finite NJS <=0 (or omitted) requests the native difficulty default:
 Easy/Normal/Hard10, Expert12, ExpertPlus16. Positive authored speed is unchanged;
 missing jump offset is0. The importer reports default resolution. Mod-dependent
-charts remain unsupported; a mixed pack is not silently stripped of requirements.
+charts are left out only after you agree; a mixed pack is never stripped silently.
 
 Capacity comes from the exact matched console plugin/protocol, not queue size.
 The read-only check on2026-10-26 found active0.8068 with a matching ELF hash and no

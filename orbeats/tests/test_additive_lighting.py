@@ -17,7 +17,7 @@ import additive_library as lib
 import additive_lighting as lighting
 from test_additive_companion import decoder, synthetic  # noqa: F401 -- pytest fixture
 
-spec = importlib.util.spec_from_file_location("lighting_import", ROOT / "development/scripts/import_v3_additive.py")
+spec = importlib.util.spec_from_file_location("lighting_import", ROOT / "tools/import_v3_additive.py")
 imp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(imp)
 

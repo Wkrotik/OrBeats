@@ -198,7 +198,7 @@ def test_editor_metadata_never_allows_other_info_custom_fields(tmp_path, key):
     root, info = source(tmp_path)
     info["customData"] = {"_editors": {}, key: ["SyntheticUnsupportedMod"]}
     (root / "Info.dat").write_text(json.dumps(info))
-    with pytest.raises(ValueError, match="unsupported V4 Info custom metadata fields"):
+    with pytest.raises(ValueError, match="unsupported requirements/custom metadata"):
         v4.normalize(root, tmp_path / "refused", prepare.local_file)
     assert not (tmp_path / "refused").exists()
 
@@ -208,7 +208,7 @@ def test_info_custom_metadata_must_remain_an_object(tmp_path, metadata):
     root, info = source(tmp_path)
     info["customData"] = metadata
     (root / "Info.dat").write_text(json.dumps(info))
-    with pytest.raises(ValueError, match="unsupported V4 Info custom metadata fields"):
+    with pytest.raises(ValueError, match="unsupported requirements/custom metadata"):
         v4.normalize(root, tmp_path / "refused", prepare.local_file)
     assert not (tmp_path / "refused").exists()
 

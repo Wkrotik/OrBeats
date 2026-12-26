@@ -10,7 +10,7 @@ from PIL import Image
 import pytest
 
 ROOT=Path(__file__).resolve().parents[1]
-spec=importlib.util.spec_from_file_location('additive_media',ROOT/'development/scripts/prepare_additive_media.py')
+spec=importlib.util.spec_from_file_location('additive_media',ROOT/'tools/prepare_additive_media.py')
 media=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(media)
 

@@ -8,7 +8,7 @@ import wave
 
 import pytest
 ROOT=Path(__file__).resolve().parents[1]
-spec=importlib.util.spec_from_file_location('v3_import',ROOT/'development/scripts/import_v3_additive.py')
+spec=importlib.util.spec_from_file_location('v3_import',ROOT/'tools/import_v3_additive.py')
 imp=importlib.util.module_from_spec(spec);spec.loader.exec_module(imp)
 
 

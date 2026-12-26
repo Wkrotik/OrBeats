@@ -32,6 +32,24 @@ and keep private inputs out of the patch. Documentation-only PRs need no version
 | `desktop/` | Tauri shell, curated backend packaging and platform tooling |
 | `docs/` | Architecture, compatibility and release documentation |
 
+Map import runs in this order, all in `orbeats/tools/`:
+
+| Module | Responsibility |
+| --- | --- |
+| `additive_metadata.py` | The only list of accepted editor/custom metadata. Add new fields here. |
+| `import_v2_additive.py`, `import_v3_additive.py`, `import_v4_additive.py` | Read and normalize each map format |
+| `additive_convert.py` | Offline conversion shared by installation and the map check; asks for approval of changes |
+| `additive_adapt.py` | Works out what to remove or leave out when a map is not convertible 1:1 |
+| `additive_chroma.py` | Redraws Chroma lighting with ordinary light events |
+| `prepare_additive_bundle.py`, `prepare_additive_media.py` | Build and verify the song bundle, cover and preview |
+| `additive_companion.py` | Download, console checks, upload and library publication |
+
+Keep experiments in `orbeats/development/scripts/`; shipped code belongs in `tools/`.
+
+`orbeats/webapp/phone_access.py` is the only code that listens beyond this computer. A new
+companion route under `/api/orbis/` is reachable from a paired phone; put computer-only
+features elsewhere or refuse them with `phone_access.is_phone(request)`.
+
 Inherited console filenames in migration readers are intentional. Keep existing
 pack IDs, library formats and local recovery data compatible when changing the
 source layout. Upstream attribution and GPL notices must remain intact.
@@ -69,9 +87,10 @@ Run the complete local host suite:
 bash orbeats/development/scripts/run_additive_host_tests.sh
 ```
 
-[Source-only CI](../desktop/development/source-ci-tests.json) is a deliberately
-smaller subset. Tests relying on user-owned game inputs are not grounds for
-shipping those inputs. See [desktop packaging](../desktop/README.md) for frozen
+[Source-only CI](../desktop/development/source-ci-tests.json) runs every module.
+Tests needing user-owned or undistributed inputs skip by name; `orbeats/tests/conftest.py`
+lists them. They are not grounds for shipping those inputs, and a run with skips is
+not the complete owned-input suite. See [desktop packaging](../desktop/README.md) for frozen
 backend, native shell, installer and clean-userspace validation.
 
 ## Artwork

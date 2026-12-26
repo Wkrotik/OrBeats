@@ -36,6 +36,8 @@ orbeats/.coverage
 song_metadata.json
 ps4_backups/
 orbeats/webapp/webapp_state.json
+orbeats/webapp/phone-access.json
+orbeats/webapp/phone-access.tmp
 orbeats/webapp/batches/
 
 # M13: staged local songs (extracted map zips + the staging manifest) and

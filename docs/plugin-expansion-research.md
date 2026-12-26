@@ -158,6 +158,28 @@ VR warnings or auto-accept EULA/privacy/age screens. No skip implemented yet.
 
 ## Selected mod ports, without a general mod loader
 
+### Status of the first port attempt (pipeline 0.5404)
+
+**Done without native code: Chroma lighting.** It is converted into ordinary light events while
+importing, see [Chroma lighting](native-map-expansion.md#chroma-lighting). It needs no hook, so
+it cannot crash the game.
+
+**Still blocked: everything that hooks gameplay.** A hook needs the address, signature and
+code fingerprint of its function in the user's own 2.04 game. The repository only has verified
+fingerprints for the main menu, health and leaderboard screens. Mod sources give the PC names,
+not the PS4 addresses, and a guessed address can crash the game. The next step is an IL2CPP dump
+of an owned copy with `scripts/development/regen_il2cpp_dump.sh`. It stays outside Git.
+
+| Mod | What a port would hook | Assessment |
+| --- | --- | --- |
+| Hit Score Visualizer | The flying score text after a cut | Best first candidate: one place, cosmetic, no map data |
+| Counters+ style miss/accuracy display | Score controller events and one existing HUD text | Feasible after the first one |
+| Chroma note and wall colours | Note and wall spawning, plus a sidecar file with the colours | Feasible, needs new map data on the console |
+| Chroma single lamps and stage changes | Light manager and stage objects | Large; many stages differ from PC |
+| Mapping Extensions | Note, wall and arc placement | Changes gameplay; needs matching hitboxes and scoring |
+| Noodle Extensions | Object movement, animation, tracks and player position | Very large; not planned |
+| Cinema | Video decoding and a screen in the scene | Large; the maps play without it |
+
 PC Chroma and Noodle Extensions are not loadable PS4 DLLs. Their project files
 reference Harmony/IPA, CustomJSONData, Heck's tracks/events/animation machinery,
 Unity game assemblies and platform-specific presentation hooks. We would need

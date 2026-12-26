@@ -8,7 +8,7 @@ import wave
 import pytest
 
 ROOT=Path(__file__).resolve().parents[1]
-spec=importlib.util.spec_from_file_location('v2_import',ROOT/'development/scripts/import_v2_additive.py')
+spec=importlib.util.spec_from_file_location('v2_import',ROOT/'tools/import_v2_additive.py')
 imp=importlib.util.module_from_spec(spec);spec.loader.exec_module(imp)
 
 
@@ -172,7 +172,7 @@ def test_placeholder_missing_fields_is_not_a_sentinel():
 
 def test_primary_v3_import_route_reports_exact_legacy_placeholders(tmp_path):
     if not shutil.which('ffmpeg'):pytest.skip('ffmpeg required')
-    spec=importlib.util.spec_from_file_location('primary_import',ROOT/'development/scripts/import_v3_additive.py')
+    spec=importlib.util.spec_from_file_location('primary_import',ROOT/'tools/import_v3_additive.py')
     primary=importlib.util.module_from_spec(spec);spec.loader.exec_module(primary)
     folder=tmp_path/'source';primary.prepare.generate_probe(folder)
     info=json.loads((folder/'Info.dat').read_text())

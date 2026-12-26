@@ -89,9 +89,12 @@ def test_wall_archive_check_uses_selected_revision_without_console(tmp_path, mon
     (root / "beatsaver-metadata.json").write_text(json.dumps(metadata))
     monkeypatch.setattr(core, "download", lambda *args: root)
     monkeypatch.setattr(core, "FTP", lambda: pytest.fail("No console contact for public archive check"))
-    result = core.check_wall_layers("123ab")
+    result = core.check_map("123ab")
     assert result["hash"] == "b" * 40
-    assert bool(result["blockers"]) == (layer > 2)
+    # The only difficulty stays installable without the wall, so the user is asked instead of refused.
+    assert result["blockers"] == []
+    assert bool(result["changes"]) == bool(result["approval"]) == (layer > 2)
+    assert layer < 3 or "1 wall" in result["changes"][0]
 
 
 class BatchFTP(FTP):

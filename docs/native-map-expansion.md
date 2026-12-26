@@ -74,14 +74,51 @@ rotation events have their own native preservation path.
   song files and library-last publication remain in force. No permanent remote
   backup accumulation is reintroduced.
 
+## Maps that need changes
+
+The strict importer decides whether a map converts 1:1. If it refuses,
+`additive_adapt.py` works out which changes would make the map fit, on a copy. The
+strict importer must then accept that copy, so no gameplay or lighting check is relaxed.
+
+- **Removed:** data the unmodded game ignores (Chroma and Cinema effects, editor fields),
+  objects outside the song and walls the game cannot place.
+- **Redrawn:** Chroma lighting in V2 and V3 charts, described below.
+- **Adjusted:** too-bright custom colours are dimmed. A difficulty whose stage differs from
+  the song's plays on the song's stage.
+- **Left out:** difficulties that *require* any mod other than Chroma or Cinema, use an
+  unavailable characteristic such as Lawless, or still fail the strict importer.
+- **Refused:** maps with no installable difficulty left.
+
+### Chroma lighting
+
+Chroma colours every lamp separately. The game has six light colours per difficulty (left,
+right, white and a boosted set) with free brightness, flashes, fades and transitions.
+`additive_chroma.py` works out what each lane of lamps shows as a whole, picks the six colours
+that fit the difficulty best and writes ordinary light events. No plugin change is needed.
+
+- Lamps of one lane can no longer differ: a running light becomes a steady, dimmer glow.
+- It is used only if a simulation shows clearly less difference from the original than
+  removing the mod data. Otherwise the map's normal light events stay.
+- Ring and laser movement, note colours and custom stages are not converted. V4 charts and
+  charts with group lights keep their normal events.
+
+A separate simulation of the finished charts, on nine Chroma maps from BeatSaver, left 1–22% of the
+lighting difference that removal leaves. That compares light levels per lane; how it looks in the
+headset is untested.
+
+### Agreement
+
+Nothing changes without agreement. The companion lists every change before the map joins the
+queue. The approval code covers the exact map files and that exact list, so a new map version
+needs a new answer. The command line prints the code when it refuses; repeat the command with
+`--approve-changes CODE`. Agreed changes are saved with the installed song's information.
+
 ## Deliberate remaining restrictions
 
 - No Chroma, Noodle Extensions, Mapping Extensions, Cinema, custom Unity
-  environments or unknown runtime requirements. Do not silently strip their
-  gameplay/visual behaviours.
-- One environment per song. Distinct per-difficulty environments refuse.
-- One palette per difficulty rank within a song; conflicting palettes for the
-  same difficulty across characteristics refuse instead of picking one silently.
+  environments or unknown runtime requirements. See
+  [maps that need changes](#maps-that-need-changes) for what happens instead.
+- One environment per song, and one palette per difficulty rank within a song.
 - No unsupported future V4 fields such as separate spawn-rotation arrays. No
   geometry beyond the validated vanilla bounds and no nonempty V2/V3 waypoints.
 - Native advanced difficulties share one verified sample/BPM timeline. Different

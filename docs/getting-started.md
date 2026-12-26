@@ -124,6 +124,11 @@ When installation finishes, launch Beat Saber and select **OrBeats**. Stock and
 DLC songs remain in place. Use **Your library** with the game closed to remove
 custom songs individually or in a selection.
 
+If a map cannot be converted 1:1, a dialog lists what would be removed or left out and asks
+whether to proceed. **Cancel** adds nothing.
+
+To browse and queue from a phone, see [use from a phone](additive-companion.md#use-from-a-phone).
+
 ## Optional Extras and updates
 
 Install/check the main plugin first, then use **Install Extras** in Console &

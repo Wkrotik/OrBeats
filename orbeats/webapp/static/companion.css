@@ -144,7 +144,7 @@ nav {
 nav button {
 	text-align: left;
 	border: 0;
-	font-size: 21px;
+	font-size: 14px;
 	padding: 14px;
 	background: transparent;
 	display: flex;
@@ -178,7 +178,7 @@ main {
 	margin: auto;
 }
 .eyebrow {
-	font-size: 10px;
+	font-size: 11px;
 	letter-spacing: 2.1px;
 	font-weight: 750;
 	color: var(--muted);
@@ -259,13 +259,13 @@ p {
 	gap: 10px;
 }
 .filters label {
-	font-size: 10px;
+	font-size: 12px;
 	color: var(--muted);
 	gap: 3px;
 }
 .filters select {
 	padding: 9px;
-	font-size: 12px;
+	font-size: 13px;
 }
 .filters .filter-toggle {
 	display: flex;
@@ -348,7 +348,7 @@ p {
 	text-overflow: ellipsis;
 }
 .mapper {
-	font-size: 11px;
+	font-size: 12px;
 	margin: 8px 2px;
 	color: var(--muted);
 }
@@ -357,7 +357,7 @@ p {
 	gap: 7px;
 	flex-wrap: wrap;
 	color: var(--muted);
-	font-size: 10px;
+	font-size: 12px;
 	margin: 9px 2px;
 }
 .badge {
@@ -365,7 +365,7 @@ p {
 	color: var(--accent);
 	padding: 5px 7px;
 	border-radius: 6px;
-	font-size: 10px;
+	font-size: 11px;
 	display: inline-block;
 }
 .diffs {
@@ -392,8 +392,8 @@ p {
 }
 .card-bottom button {
 	flex: 1;
-	padding: 9px;
-	font-size: 11px;
+	padding: 10px;
+	font-size: 13px;
 }
 .pagination {
 	display: flex;
@@ -486,7 +486,7 @@ pre {
 	margin-top: 12px;
 }
 .log-actions button {
-	font-size: 11px;
+	font-size: 13px;
 }
 /* Manual popover stays above open dialogs without focus or scroll changes. */
 #notice {
@@ -534,7 +534,7 @@ footer {
 	border-top: 1px solid var(--line);
 	margin-top: 45px;
 	padding: 24px 0;
-	font-size: 10px;
+	font-size: 12px;
 	color: var(--muted);
 }
 /* Modal content scrolls independently; reaching its edge never moves the page. */
@@ -592,7 +592,7 @@ dialog::backdrop {
 }
 .stats small {
 	color: var(--muted);
-	font-size: 10px;
+	font-size: 11px;
 }
 .description {
 	white-space: pre-wrap;
@@ -660,31 +660,6 @@ th {
 	.shell {
 		display: block;
 	}
-	aside {
-		height: auto;
-		position: static;
-		padding: 18px;
-		border-right: 0;
-		border-bottom: 1px solid var(--line);
-	}
-	.brand {
-		font-size: 21px;
-	}
-	nav {
-		display: flex;
-		margin: 18px 0 0;
-		gap: 5px;
-	}
-	nav button {
-		font-size: 15px;
-		padding: 10px;
-		flex: 1;
-		justify-content: center;
-		gap: 6px;
-	}
-	nav span {
-		font-size: 11px;
-	}
 	main {
 		padding: 24px 18px;
 	}
@@ -698,9 +673,6 @@ th {
 	.hero h1 {
 		font-size: 44px;
 	}
-	.hero p {
-		font-size: 12px;
-	}
 	.section-head {
 		align-items: flex-start;
 		flex-wrap: wrap;
@@ -712,12 +684,11 @@ th {
 		gap: 7px;
 	}
 	.search button {
-		font-size: 11px;
+		font-size: 14px;
 		padding: 12px;
 	}
 	.search input {
 		padding: 14px;
-		font-size: 12px;
 	}
 	.grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -752,14 +723,8 @@ th {
 	.panel {
 		padding: 20px;
 	}
-	.meta {
-		font-size: 9px;
-	}
 	.pagination {
 		gap: 14px;
-	}
-	.pagination button {
-		font-size: 11px;
 	}
 	.filters {
 		width: 100%;
@@ -811,7 +776,6 @@ th {
 .installed-art { display: block; width: 100%; }
 @keyframes download-pulse { 50% { transform: translateY(3px); opacity: .5; } }
 @media (prefers-reduced-motion: reduce) { .downloads-button.is-active svg { animation: none; } }
-@media (max-width: 760px) { .downloads-button { width: auto; margin-top: 0; padding: 9px; gap: 6px; } .downloads-button > span:first-of-type { display: none; } #downloads { padding: 20px; } #downloads .job .section-head { align-items: flex-start; } }
 
 /* Selection stays in the library, separate from installation activity. */
 .library-selection, .library-guard { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 16px; margin: 16px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
@@ -856,3 +820,89 @@ th {
 #setup-progress { height: 12px; margin: 18px 0 12px; }
 #setup-activity-hint { margin-bottom: 0; color: var(--ink); }
 @media (max-width: 600px) { .setup-activity { padding: 18px; } }
+
+.panel button + button { margin-left: 10px; }
+.narrow { display: none; }
+.compatibility-changes { color: #77501b; background: #fff6db; }
+[data-theme="dark"] .compatibility-changes { color: #f0d28e; background: #3b321e; }
+.change-list { margin: 14px 0; padding: 0 0 0 20px; display: grid; gap: 8px; font-size: 14px; line-height: 1.55; max-height: 40dvh; overflow-y: auto; overflow-wrap: anywhere; }
+.change-list::marker, .change-list li::marker { color: var(--accent); }
+#confirm-question { color: var(--ink); font-weight: 600; }
+#confirm-action:has(#confirm-list:not([hidden])) { width: min(560px, 94vw); }
+
+.phone-pairing { display: grid; grid-template-columns: 190px 1fr; gap: 22px; align-items: center; margin: 22px 0; }
+.phone-pairing.no-code { grid-template-columns: 1fr; }
+.phone-pairing.no-code .phone-qr, .phone-pairing.no-code .phone-code { display: none; }
+.phone-qr { background: #fff; border-radius: 14px; padding: 6px; }
+.phone-qr svg { display: block; width: 100%; height: auto; }
+.phone-code { margin: 8px 0; color: var(--ink); font: 700 26px/1.3 ui-monospace, monospace; letter-spacing: 2px; }
+#phone-url { color: var(--ink); overflow-wrap: anywhere; }
+.phone-list { list-style: none; margin: 18px 0; padding: 0; }
+.phone-list:empty { display: none; }
+.phone-list li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.phone-list button { padding: 8px 12px; font-size: 13px; }
+
+/* Phones: a thumb-reachable tab bar, full-width sheets and no zoom when typing. */
+@media (max-width: 720px) {
+	.wide, .brand { display: none; }
+	.narrow { display: inline; }
+	aside {
+		position: fixed;
+		inset: auto 0 0;
+		z-index: 20;
+		height: auto;
+		display: grid;
+		grid-template-columns: 3fr 1fr;
+		gap: 4px;
+		padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+		border: 0;
+		border-top: 1px solid var(--line);
+	}
+	nav { margin: 0; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+	nav button, .downloads-button {
+		position: relative;
+		flex-direction: column;
+		justify-content: center;
+		gap: 3px;
+		width: 100%;
+		min-height: 54px;
+		margin: 0;
+		padding: 6px 2px;
+		font-size: 12px;
+		text-align: center;
+	}
+	nav span { font-size: 12px; }
+	button:hover:not(:disabled) { transform: none; }
+	aside button:hover:not(:disabled):not([aria-current="page"]) { background: transparent; } /* A tap leaves hover behind. */
+	.download-count, .download-activity { position: absolute; top: 3px; left: calc(50% + 10px); }
+	.download-count { min-width: 20px; padding: 1px 6px; color: var(--surface); background: var(--accent); }
+	.download-activity { top: 5px; left: calc(50% - 20px); }
+	main { padding: calc(18px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(92px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+	h1 { font-size: 34px; margin: 12px 0; }
+	.hero { min-height: 0; padding: 22px; border-radius: 20px; }
+	.hero h1 { font-size: 34px; margin: 12px 0; }
+	.hero p { margin: 0; }
+	input, select, .search input, .filters select { font-size: 16px; }
+	.card h3 { font-size: 14px; }
+	.section-head .filters { gap: 10px 12px; }
+	.panel form > button, .panel > button, .panel button + button { margin: 10px 0 0; }
+	.panel form > button, .panel > button { width: 100%; }
+	.phone-pairing { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+	.phone-qr { width: 210px; }
+	#notice { bottom: calc(76px + env(safe-area-inset-bottom)); }
+	dialog #notice { bottom: calc(16px + env(safe-area-inset-bottom)); }
+	dialog, #downloads, #confirm-action, #confirm-action:has(#confirm-list:not([hidden])) {
+		width: 100%;
+		max-width: none;
+		max-height: 90dvh;
+		margin: auto 0 0;
+		padding: 22px 18px calc(18px + env(safe-area-inset-bottom));
+		border-width: 1px 0 0;
+		border-radius: 22px 22px 0 0;
+	}
+	.dialog-actions button { flex: 1; min-height: 48px; }
+	#downloads .job .section-head { align-items: flex-start; }
+	.queue-controls { width: 100%; }
+	.queue-controls button { flex: 1; min-height: 44px; }
+}
+@media (max-width: 340px) { .grid { grid-template-columns: 1fr; } }

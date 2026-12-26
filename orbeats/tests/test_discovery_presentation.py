@@ -19,14 +19,18 @@ def test_discovery_metadata_helpers():
 const vm=require('vm'),assert=require('assert');
 const ctx=vm.createContext({});vm.runInContext(JSON.parse(process.argv[1]),ctx);
 vm.runInContext(`
-const state={wallChecks:new Map()};
+const state={archiveChecks:new Map()};
 const chart={characteristic:'Standard',difficulty:'Expert',ne:false,me:false,chroma:false,cinema:false};
 const map=(diffs)=>({versions:[{diffs}]});
 if(compatibility(map([chart])).status!=='likely')throw Error('Expected vanilla metadata hint');
-for(const flag of ['ne','me','chroma','cinema']){
- if(compatibility(map([{...chart,[flag]:true}])).status!=='unsupported')throw Error(flag);
+for(const [flag,status] of [['ne','unsupported'],['me','unsupported'],['chroma','changes'],['cinema','changes']]){
+ if(compatibility(map([{...chart,[flag]:true}])).status!==status)throw Error(flag);
 }
-if(compatibility(map([chart,{...chart,ne:true}])).status!=='unsupported')throw Error('Mixed pack must fail');
+const mixed=compatibility(map([chart,{...chart,ne:true}]));
+if(mixed.status!=='changes'||!mixed.reason.includes('left out'))throw Error('Playable charts of a mixed pack stay installable');
+if(compatibility(map([{...chart,characteristic:'Lawless'}])).status!=='unsupported')throw Error('Lawless only');
+if(compatibility(map([chart,{...chart,characteristic:'Lawless'}])).status!=='changes')throw Error('Lawless beside Standard');
+if(compatibility(map([{...chart,requirements:['Chroma']}])).status==='unsupported')throw Error('Chroma requirement is cosmetic');
 if(compatibility(map([{...chart,characteristic:'OneSaber'}])).status!=='likely')throw Error('OneSaber');
 if(compatibility(map([{...chart,characteristic:'360Degree'}])).status!=='likely')throw Error('Rotation');
 if(compatibility(map([{...chart,requirements:['Unknown mod']}])).status!=='unsupported')throw Error('Requirements');
@@ -35,8 +39,12 @@ for(const data of [{},map([]),map([{}]),map([null]),map([{...chart,ne:undefined}
 }
 if(!compatibility(map([chart])).reason.includes('not a compatibility guarantee'))throw Error('Overclaim');
 const checked={versions:[{hash:'revision1',diffs:[chart]}]};
-state.wallChecks.set('revision1',{blockers:['Unsupported wall layer3']});
+state.archiveChecks.set('revision1',{blockers:['Unsupported wall layer3']});
 if(compatibility(checked).status!=='unsupported')throw Error('Archive blocker ignored');
+state.archiveChecks.set('revision1',{blockers:[],changes:['Removes x']});
+if(compatibility(checked).status!=='changes')throw Error('Archive changes ignored');
+state.archiveChecks.set('revision1',{blockers:[],changes:[]});
+if(compatibility(checked).label!=='Converts 1:1')throw Error('Checked archive ignored');
 checked.versions[0].hash='revision2';
 if(compatibility(checked).status!=='likely')throw Error('Stale revision blocker reused');
 const malicious=compatibilityBadge(map([{...chart,characteristic:'<img src=x>'}]));

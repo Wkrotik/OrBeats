@@ -1,3 +1,21 @@
+## 0.7.41 — Ask before changing a map, phone access and mobile layout
+
+- **Add to queue** checks the real archive first. A map that cannot be converted 1:1 opens a
+  dialog listing every change and asks whether to proceed. Agreed changes are shown in Downloads
+  and in the installed song's details.
+- Add opt-in **Use on your phone**: pair with a QR code or one-time code and control the companion
+  from a phone on the same network. Off by default; see the companion guide for its limits.
+- Rework small screens: bottom tab bar, sheet dialogs, larger text and touch targets, safe-area
+  spacing and home-screen icons.
+- Labels distinguish maps that install with changes. The search filter now hides only maps without
+  any chart that is playable without mods.
+- Copy buttons also work where the browser offers no clipboard API.
+- Replace the wall-only check in Details with **Check this map**. It downloads the exact
+  BeatSaver version and runs the same conversion as an installation, without contacting the
+  PS4, so it reports metadata, chart, lighting and audio blockers as well as walls.
+- List difficulties that would not be installed. Results stay tied to the checked revision.
+- `POST /api/orbis/map/{key}/check` replaces `/walls`.
+
 ## 0.7.40 — Existing-profile startup and aligned checkbox
 
 - Completed local import history avoids unnecessary first-setup navigation for

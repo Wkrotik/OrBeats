@@ -8,7 +8,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
-    "keyword_bundle_prepare", ROOT / "development/scripts/prepare_additive_bundle.py"
+    "keyword_bundle_prepare", ROOT / "tools/prepare_additive_bundle.py"
 )
 prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
@@ -65,5 +65,5 @@ def test_real_preparer_completes_every_generated_difficulty(tmp_path, table):
 def test_same_native_completion_is_used_after_preserved_v3_validation():
     # Branch must first verify authored chart/lightshow equality, then complete
     # chart and regenerate its matching lightshow; V4 must remain untouched.
-    source = (ROOT / "development/scripts/prepare_additive_bundle.py").read_text()
+    source = (ROOT / "tools/prepare_additive_bundle.py").read_text()
     assert "if native_light != lightshow_preserved(data): raise ValueError('native V3 lightshow mismatch')\n                    complete_v3_keywords(data)\n                    native_light = lightshow_preserved(data)" in source

@@ -45,13 +45,15 @@ You need **Beat Saber CUSA12878, patch 2.04**, on a PS4 with **GoldHEN plugin su
 3. Find a map, add it to Downloads and start the queue.
 4. Once installation finishes, launch Beat Saber and open the **OrBeats** pack.
 
+**On your phone:** turn on **Console & settings → Use on your phone**, then scan the QR code with an Android phone or iPhone on the same Wi-Fi. The phone controls OrBeats on your computer, which must stay on.
+
 **Fully close Beat Saber before installing, removing songs or updating plugins.** OrBeats checks that the title is closed before writing console files.
 
 ## Map support
 
-OrBeats imports supported vanilla **V2, V3 and V4** maps, including supported arcs, chains and lighting. It preserves authored gameplay rather than silently dropping unsupported features.
+OrBeats imports supported vanilla **V2, V3 and V4** maps, including supported arcs, chains and lighting. Maps that fit are converted 1:1. If a map contains something the PS4 cannot do, OrBeats lists exactly what it would remove or leave out and asks before adding it to the queue.
 
-The library supports **up to 64 custom songs**. Chroma, Noodle Extensions and custom environments are not supported. See the [compatibility guide](docs/native-map-expansion.md) for precise requirements and limits.
+The library supports **up to 64 custom songs**. Chroma lighting is redrawn with the lights the PS4 has, and other Chroma and Cinema effects can be removed so the map still plays; difficulties that need Noodle Extensions or Mapping Extensions are left out. See the [compatibility guide](docs/native-map-expansion.md) for precise requirements and limits.
 
 ## Documentation
 

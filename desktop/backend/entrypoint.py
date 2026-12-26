@@ -41,7 +41,6 @@ def runtime_path(root):
     sys.path[:0] = [
         str(root / "webapp"),
         str(root / "tools"),
-        str(root / "development/scripts"),
     ]
     os.environ["ORBEATS_RUNTIME_ROOT"] = str(root)
     from media_codecs import activate
@@ -114,6 +113,7 @@ async def serve(root, state):
     origin = "http://127.0.0.1:" + str(listener.getsockname()[1])
     session = Session(origin)
     web.app.middleware("http")(session.guard)
+    web.phone_access.ACCESS.resume(web.app, web.phone_access.console_address())
     stopped = threading.Event()
     emitted = False
 

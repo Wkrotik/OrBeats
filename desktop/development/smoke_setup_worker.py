@@ -40,7 +40,7 @@ def check(helper, env, root, runtime=None):
     shutil.copytree(runtime, fixture)
     server = fixture / "webapp/server.py"
     server.write_text(server.read_text(encoding="utf-8") + ROUTE, encoding="utf-8")
-    worker = fixture / "development/scripts/validate_setup_template.py"
+    worker = fixture / "tools/validate_setup_template.py"
     gate = root / "release-worker"
     marker = '    phase("Loading conversion helpers in isolated worker")'
     content = worker.read_text(encoding="utf-8")

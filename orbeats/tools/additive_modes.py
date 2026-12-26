@@ -6,7 +6,10 @@ DIFFS = ("Easy", "Normal", "Hard", "Expert", "ExpertPlus")
 
 def key(mode, difficulty):
     if mode not in MODES or difficulty not in DIFFS:
-        raise ValueError("unsupported vanilla characteristic/difficulty")
+        raise ValueError(
+            f"unsupported vanilla characteristic/difficulty: {str(mode)[:80]} {str(difficulty)[:80]}; "
+            "the whole pack is refused rather than stripping charts"
+        )
     return difficulty if mode == "Standard" else mode + "/" + difficulty
 
 

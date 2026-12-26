@@ -30,7 +30,10 @@ DIFFS = ("Easy", "Normal", "Hard", "Expert", "ExpertPlus")
 
 def scalar(value, low, high):
     if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
-        raise ValueError("invalid authored presentation scalar")
+        raise ValueError(
+            f"invalid authored presentation scalar: {str(value)[:40]}; supported range is {low}..{high}. "
+            "Overdriven colours above 1 are not clamped"
+        )
     return value
 
 
@@ -56,11 +59,14 @@ def v4_difficulty_custom(value):
     Never treat the presence of colors as permission to discard requirements or
     other custom behaviour. Validate the entire dictionary before returning it.
     """
+    from additive_metadata import COMMON, check
+
     names = {legacy[1:]: legacy for legacy in LEGACY}
-    if not isinstance(value, dict) or set(value) - names.keys() - {"difficultyLabel"}:
-        raise ValueError("unsupported mod-dependent InfoV4 difficulty metadata")
+    check(value, names.keys() | {"difficultyLabel"})
     result = {}
     for name, item in value.items():
+        if name.removeprefix("_") in COMMON:
+            continue
         if name == "difficultyLabel":
             if not isinstance(item, str) or len(item) > 200:
                 raise ValueError("invalid InfoV4 difficulty label")

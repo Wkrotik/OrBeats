@@ -12,7 +12,112 @@ import pytest
 
 # Make sure the tools/ directory is importable
 TOOLS_DIR = os.path.join(os.path.dirname(__file__), '..', 'tools')
-sys.path.insert(0, os.path.abspath(TOOLS_DIR))
+WEBAPP_DIR = os.path.join(os.path.dirname(__file__), '..', 'webapp')
+# Every module must also pass alone, not only after another one extended sys.path.
+sys.path[:0] = [os.path.abspath(TOOLS_DIR), os.path.abspath(WEBAPP_DIR)]
+
+# User-owned inputs are never distributed (SOURCE_ORIGIN.md). A test that cannot open one
+# skips by name; every other missing file, and every other error, still fails.
+PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+OWNED_INPUTS = tuple(os.path.join(PROJECT_DIR, *parts) + os.sep
+                     for parts in (('development', 'fixtures'), ('custom_songs',)))
+
+
+REPOSITORY = os.path.dirname(PROJECT_DIR)
+
+
+def _has_stock_catalog():
+    with open(os.path.join(PROJECT_DIR, 'beat_saber_song_ids.json'), encoding='utf-8') as stream:
+        return bool(json.load(stream).get('albums'))
+
+
+# Published snapshots omit these inputs. Listed tests skip only while the input is absent;
+# an unlisted or renamed test fails visibly instead of being hidden.
+OPTIONAL_INPUTS = (
+    ('a user-owned stock song catalog', _has_stock_catalog, (
+        'test_game_data.py::TestManifestComputation::test_pack_manifest_includes_templates_bundle_and_catalog',
+        'test_game_data.py::TestManifestComputation::test_slot_manifest_includes_its_pack_bundle',
+        'test_game_data.py::TestManifestComputation::test_full_five_pack_manifest_shape',
+        'test_game_data.py::TestRequestGameData::test_request_writes_manifest_and_pushes',
+        'test_game_data.py::TestFreshConsoleBootstrap::test_request_calls_bootstrap_before_put',
+        'test_pack_mode_bundles.py::TestRequestedPackUnion::test_entries_include_requested_pack_not_in_state',
+        'test_pack_mode_bundles.py::TestRequestedPackUnion::test_state_discovery_without_request_unchanged',
+        'test_pack_mode_bundles.py::TestClearSongNoGhostPacks::test_clear_song_scope_is_target_pack_only',
+        'test_pipeline_bugfixes.py::TestManageSongMetadata::test_both_values_provided',
+        'test_pipeline_bugfixes.py::TestManageSongMetadata::test_none_artist_not_saved',
+        'test_pipeline_bugfixes.py::TestManageSongMetadata::test_passthrough_resolved_from_info_dat',
+        'test_pipeline_bugfixes.py::TestManageSongMetadata::test_cli_args_override_info_dat',
+        'test_pipeline_bugfixes.py::TestManageSongMetadata::test_empty_string_not_falsy_over_info_dat',
+        'test_pipeline_bugfixes.py::TestManageSongMetadata::test_existing_metadata_preserved',
+        'test_pipeline_bugfixes.py::TestMetadataUnicodeHandling::test_song_metadata_written_as_raw_utf8',
+        'test_pipeline_bugfixes.py::TestChainedPackRedirectAccumulation::',
+        'test_webapp_loadout.py::TestRealCatalog::test_real_catalog_loads',
+        'test_webapp_server.py::TestCatalogEndpoint::test_catalog_shape',
+        'test_webapp_server.py::TestLoadoutEndpoints::test_packs_list_offline_capable',
+        'test_webapp_server.py::TestLoadoutEndpoints::test_loadout_happy_path_shape',
+    )),
+    ('the undistributed docs/example-scripts',
+     lambda: os.path.isdir(os.path.join(REPOSITORY, 'docs', 'example-scripts')), (
+        'test_song_previews.py::TestDeployOnlyRefreshesRedirects::test_batch_dirs_cover_zip_layout',
+        'test_webapp_batch.py::TestExampleParsing::test_all_34_packs_parse',
+        'test_webapp_batch.py::TestExampleParsing::test_rolling_stones_entries_shape',
+        'test_webapp_batch.py::TestExampleParsing::test_endpoint_matches_parser',
+        'test_webapp_batch.py::TestBatchJobEndpoint::test_batch_starts_script_job',
+        'test_webapp_batch.py::TestMultiPackBatch::test_multi_pack_merge_and_run',
+        'test_webapp_batch.py::TestMultiPackBatch::test_multi_pack_counts_match_scripts',
+        'test_webapp_batch.py::TestReleaseLayoutParsing::',
+        'test_webapp_batch.py::TestExampleDirsBothLayouts::test_at_least_one_dir_exists_in_repo',
+    )),
+    ('the retired plugin-build.yml workflow',
+     lambda: os.path.isfile(os.path.join(REPOSITORY, '.github', 'workflows', 'plugin-build.yml')), (
+        'test_release_workflow.py::TestFeaturesJsonSingleSource::test_generated_from_default_features',
+        'test_release_workflow.py::TestFeaturesJsonSingleSource::test_no_hardcoded_flag_template',
+        'test_release_workflow.py::TestFeaturesJsonSingleSource::test_generation_runs_after_the_dependency_install',
+        'test_release_workflow.py::TestReleaseZipInvariants::test_coverage_report_ships',
+        'test_release_workflow.py::TestReleaseZipInvariants::test_all_feature_docs_bundle',
+    )),
+)
+
+
+def pytest_collection_modifyitems(items):
+    for reason, available, names in OPTIONAL_INPUTS:
+        if available():
+            continue
+        for item in items:
+            if item.nodeid.rsplit('/', 1)[-1].startswith(names):
+                item.add_marker(pytest.mark.skip(reason='needs ' + reason))
+
+
+@pytest.fixture
+def console_config(tmp_path):
+    """A disposable configuration; tests must never depend on a developer's real console."""
+    path = tmp_path / 'ps4_config.json'
+    shutil.copyfile(os.path.join(PROJECT_DIR, 'ps4_config.example.json'), path)
+    return path
+
+
+def _skip_missing_owned_input(error):
+    name = os.path.abspath(os.fspath(error.filename)) if isinstance(error.filename, (str, os.PathLike)) else ''
+    if name.startswith(OWNED_INPUTS) and not os.path.exists(name):
+        pytest.skip('needs a user-owned input: ' + os.path.relpath(name, PROJECT_DIR))
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item):
+    try:
+        return (yield)
+    except FileNotFoundError as error:
+        _skip_missing_owned_input(error)
+        raise
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    try:
+        return (yield)
+    except FileNotFoundError as error:
+        _skip_missing_owned_input(error)
+        raise
 
 
 # ---------------------------------------------------------------------------

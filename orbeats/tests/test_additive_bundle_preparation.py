@@ -8,7 +8,7 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / 'development/scripts/prepare_additive_bundle.py'
+SCRIPT = ROOT / 'tools/prepare_additive_bundle.py'
 spec = importlib.util.spec_from_file_location('additive_bundle_prepare', SCRIPT)
 prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)

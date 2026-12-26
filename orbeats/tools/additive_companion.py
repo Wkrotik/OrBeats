@@ -7,7 +7,7 @@ Existing stock packs/catalog/redirects/flags/plugin are NEVER edited here.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
+import importlib
 import io
 import json
 import re
@@ -25,13 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def helper(name):
-    p = ROOT / "development/scripts" / name
-    spec = importlib.util.spec_from_file_location(name, p)
-    if spec is None or spec.loader is None:
-        raise ImportError("Cannot load additive preparation tool: " + str(p))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    """Resolve a sibling conversion module by file name; one shared instance per process."""
+    return importlib.import_module(Path(name).stem)
 
 
 def optional_directory(ftp, path):
@@ -214,11 +209,6 @@ def download(map_id, destination):
     if not versions:
         raise ValueError("BeatSaver map has no version")
     version = versions[0]
-    for d in version.get("diffs", []):
-        if d.get("ne") or d.get("me") or d.get("chroma"):
-            raise ValueError("Map requires unsupported extensions: " + ", ".join(
-                label for key, label in (("ne", "Noodle Extensions"), ("me", "Mapping Extensions"), ("chroma", "Chroma")) if d.get(key)
-            ) + " in " + str(d.get("difficulty", "unknown difficulty")) + ". Mod-dependent maps cannot be installed safely.")
     url = version["downloadURL"]
     u = urllib.parse.urlparse(url)
     if u.scheme != "https" or not u.hostname or not u.hostname.endswith(".beatsaver.com"):
@@ -262,39 +252,31 @@ def download(map_id, destination):
     return folder
 
 
-def check_wall_layers(map_id):
-    """Public archive inspection only, not a conversion or a console operation."""
-    with tempfile.TemporaryDirectory(prefix="orbeats-walls-") as tmp:
-        source = download(map_id, Path(tmp) / "source")
-        importer = helper("import_v4_additive.py")
-        prepare = helper("prepare_additive_bundle.py")
-        info = json.loads(next(p for p in source.iterdir() if p.name.lower() == "info.dat").read_text(encoding="utf-8-sig"))
+def check_map(map_id):
+    """Run the installer's own conversion on a public archive. Never contacts a console.
+
+    `changes` lists what installing would have to alter; `approval` agrees to exactly that list.
+    """
+    from additive_convert import NeedsApproval, convert
+
+    with tempfile.TemporaryDirectory(prefix="orbeats-check-") as tmp:
+        source = download(map_id, Path(tmp) / "download")
         metadata = json.loads((source / "beatsaver-metadata.json").read_bytes())
-        blockers = set()
-        for name in dict.fromkeys(importer.references(info)):
-            data = json.loads(prepare.local_file(source, name).read_text(encoding="utf-8-sig"))
-            for table in ("obstaclesData", "obstacles"):
-                walls = data.get(table, [])
-                if not isinstance(walls, list) or len(walls) > 200000:
-                    raise ValueError("Invalid bounded wall data")
-                for wall in walls:
-                    if not isinstance(wall, dict):
-                        raise ValueError("Invalid wall record")
-                    layer = wall.get("y", 0)
-                    if type(layer) is not int or layer < 0:
-                        raise ValueError("Invalid wall layer; archive still needs validation")
-                    if layer > 2:
-                        blockers.add(f"PS4 wall layer {layer} is unsupported (layers 0..2 only)")
-                    x, width, height = wall.get("x", 0), wall.get("w", 1), wall.get("h", 5)
-                    if any(type(v) is not int for v in (x, width, height)):
-                        raise ValueError("Invalid wall dimensions")
-                    if not (-4 <= x <= 7 and 1 <= width <= 4 and x + width <= 8 and 1 <= height <= 5):
-                        blockers.add("Wall dimensions exceed the reviewed PS4 geometry bounds")
-        return {"hash": metadata["versions"][0]["hash"], "blockers": sorted(blockers),
-                "message": "Wall layers and dimensions checked from the verified archive. Other compatibility checks still run during installation."}
+        result = {"blockers": [], "notices": [], "changes": [], "approval": ""}
+        try:
+            result["notices"] = convert(source, Path(tmp)).notices
+        except NeedsApproval as exc:
+            result.update(changes=exc.changes, approval=exc.approval)
+        except ValueError as exc:
+            result["blockers"].append(str(exc))
+        return {**result, "hash": metadata["versions"][0]["hash"],
+                "message": "This exact version passed the same chart, lighting and audio conversion used for installation. "
+                           "The final song bundle is still built and verified while installing."}
 
 
-def install(config, map_id="", song_dir="", report_dir=None):
+def install(config, map_id="", song_dir="", report_dir=None, approval=""):
+    from additive_convert import convert, read_info
+
     if config.get("title", {}).get("id") != "CUSA12878":
         raise ValueError("only CUSA12878 2.04 supported")
     address = config["ps4"]
@@ -338,10 +320,7 @@ def install(config, map_id="", song_dir="", report_dir=None):
             tmp = Path(tmp)
             source = Path(song_dir).resolve() if song_dir else download(map_id, tmp / "download")
             source_metadata = source / "beatsaver-metadata.json"
-            infos = [p for p in source.iterdir() if p.name.lower() == "info.dat"]
-            if len(infos) != 1:
-                raise ValueError("one Info.dat required")
-            info = json.loads(infos[0].read_text(encoding="utf-8-sig"))
+            info = read_info(source)
             if not song_dir and old is not None and source_metadata.is_file():
                 print("[additive] Checking whether this BeatSaver version is already installed...", flush=True)
                 title = info.get("_songName")
@@ -374,23 +353,10 @@ def install(config, map_id="", song_dir="", report_dir=None):
             elif songs:
                 print("[additive] Reading one verified conversion template...", flush=True)
                 template_seed = checked_bundle(ftp, songs[0])
-            importer = helper("import_v3_additive.py")
             prepare = helper("prepare_additive_bundle.py")
             media = helper("prepare_additive_media.py")
-            if not str(info.get("_version", "")).startswith("2."):
-                print("[additive] Converting supported InfoV4/V4 charts to the PS4 format...", flush=True)
-                v4_source = tmp / "v4-source"
-                helper("import_v4_additive.py").normalize(source, v4_source, prepare.local_file)
-                source = v4_source
-            print("[additive] Validating and converting map/audio...", flush=True)
-            normalized = tmp / "normalized"
-            import_report = importer.import_song(source, normalized)
-            for difficulty, count in import_report.get("ignored_v2_wall_placeholders", {}).items():
-                print(f"[additive] Ignored {count} all-zero legacy wall placeholders in {difficulty}; playable walls retained.", flush=True)
-            for difficulty, speed in import_report.get("default_njs", {}).items():
-                print(f"[additive] Using native default note jump speed: {difficulty} {speed}.", flush=True)
-            for skipped in import_report.get("skipped_difficulties", []):
-                print("[additive] Not installed: " + skipped, flush=True)
+            converted = convert(source, tmp, log=lambda message: print("[additive] " + message, flush=True), approval=approval)
+            downloaded, source, normalized = source, converted.source, converted.folder
             template = tmp / "template.bundle"
             seed = template_seed if template_seed is not None else read(ftp, BASE + "/template.bundle", 200000001, missing=True)
             if seed is None:
@@ -404,8 +370,7 @@ def install(config, map_id="", song_dir="", report_dir=None):
                     raise ValueError("Conversion template exceeds size bound")
             template.write_bytes(seed)
             out = tmp / "prepared"
-            source_info = next(p for p in source.iterdir() if p.name.lower() == "info.dat")
-            original_audio = prepare.local_file(source, json.loads(source_info.read_text(encoding="utf-8-sig"))["_songFilename"])
+            original_audio = prepare.local_file(source, read_info(source)["_songFilename"])
             manifest = prepare.prepare(normalized, template, out, original_audio=original_audio)
             if manifest.get('characteristics') and cap.get('library_format',1)<4:
                 raise ValueError('Update the OrBeats plugin in Settings for native characteristics.')
@@ -448,7 +413,9 @@ def install(config, map_id="", song_dir="", report_dir=None):
             # Decode rounds floats exactly as the native reader; canonical equality.
             song = decode(encode([song]))[0]
             import score_source
-            source_sha1 = score_source.original_hash(source, helper("import_v4_additive.py").references, prepare.local_file)
+            # Leaderboards are keyed by the published files, never by a converted or adapted copy.
+            references = helper("import_v4_additive.py").references
+            source_sha1 = score_source.original_hash(downloaded, references, prepare.local_file)
             # Compression has its own immutable ID; reimport must not create a
             # duplicate or replace an existing PCM entry for identical input.
             same = next((s for s in songs if s["id"] == song["id"]), None)
@@ -460,7 +427,10 @@ def install(config, map_id="", song_dir="", report_dir=None):
                 print(
                     "[additive] Song already listed; initializing library if needed, without duplication or repair.", flush=True
                 )
-                score_source.publish(ftp, __import__(__name__), same, source_sha1, run)
+                # Releases up to pipeline 0.5403 recorded the converted hash for V4 maps. That record is
+                # harmless and never overwritten, so it must not make a repeated import fail.
+                superseded = score_source.original_hash(source, references, prepare.local_file)
+                score_source.publish(ftp, __import__(__name__), same, source_sha1, run, superseded=superseded)
                 if old is None:
                     commit_library(ftp, songs, old, run, report_dir)
                 return {
@@ -506,6 +476,8 @@ def install(config, map_id="", song_dir="", report_dir=None):
             metadata = source_metadata
             if metadata.is_file():
                 raw = metadata.read_bytes()
+                if converted.changes:
+                    raw = json.dumps(dict(json.loads(raw), orbeatsChanges=converted.changes)).encode()
                 if len(raw) > 2000000:
                     raise ValueError("Oversized map metadata")
                 path = BASE + "/" + song["id"] + "-media/map-info.json"
@@ -528,7 +500,8 @@ def install(config, map_id="", song_dir="", report_dir=None):
                 "restart_required": True,
                 "stock_changed": False,
                 "plugin_changed": False,
-                "limitations": "Validated vanilla V2/V3/V4, native arcs/chains/NJS and lighting, stock environments and supported characteristics; runtime extensions require OrBeats 0.8075. Mod-required effects are refused, not stripped.",
+                "changes": converted.changes,
+                "limitations": "Validated vanilla V2/V3/V4, native arcs/chains/NJS and lighting, stock environments and supported characteristics; runtime extensions require OrBeats 0.8075. Anything else is only changed after the listed changes were approved.",
             }
             (report_dir / ("install-" + run + ".json")).write_text(json.dumps(result, indent=2) + "\n")
             return result

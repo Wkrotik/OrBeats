@@ -11,8 +11,9 @@ import extras_manager as extras
 import first_setup
 import release_updates
 from adapters import beatsaver, config, paths
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
+from phone_access import is_phone
 
 router = APIRouter(prefix="/api/orbis")
 
@@ -31,7 +32,7 @@ def guarded(fn, *args):
 
 
 @router.get("/settings")
-def read_settings():
+def read_settings(request: Request):
     cfg = settings()
     a = cfg.get("ps4", {})
     return {
@@ -40,7 +41,8 @@ def read_settings():
         "port": a.get("ftp_port", 2121),
         "user": a.get("ftp_user", "anonymous"),
         "password_set": bool(a.get("ftp_password")),
-        "template": cfg.get("additive_template", ""),
+        "phone": is_phone(request),
+        "template": "" if is_phone(request) else cfg.get("additive_template", ""),
         "updates": {
             "state": "not_checked",
             "message": "Check official GitHub releases for app and plugin updates.",
@@ -66,7 +68,9 @@ def test_connection(body: dict):
 
 
 @router.post("/settings")
-def save_settings(body: dict):
+def save_settings(body: dict, request: Request):
+    if is_phone(request) and "template" in body:
+        raise HTTPException(403, "The conversion seed is a file on the computer. Change it there.")
     try:
         ip = connection_address(body)
         cfg = settings()
@@ -123,9 +127,9 @@ def search(q: str = "", sort: str = "Latest", period: str = "all", page: int = 0
         raise HTTPException(502, str(e))
 
 
-@router.post("/map/{key}/walls")
-def check_walls(key: str):
-    return guarded(library.core.check_wall_layers, key)
+@router.post("/map/{key}/check")
+def check_map(key: str):
+    return guarded(library.core.check_map, key)
 
 
 @router.post("/library/remove")

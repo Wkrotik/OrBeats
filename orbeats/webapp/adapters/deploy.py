@@ -26,7 +26,7 @@ _VALUE_FLAGS = {
     "--target", "--song-dir", "--audio", "--song-name", "--artist",
     "--enable-modes", "--one-saber-min-gap", "--rotation-cycle-beats",
     "--fallback-mode-map", "--download-beat-saver-song", "--config",
-    "--clear-target-song", "--set-feature", "--beatsaver-api-base",
+    "--clear-target-song", "--set-feature", "--beatsaver-api-base", "--approve-changes",
 }
 
 
@@ -36,6 +36,7 @@ class DeployOptions:
 
     additive: bool = False      # Explicit in companion routes; legacy builder retained.
     map_id: str = ""            # BeatSaver map key (e.g. '1d6c7c2')
+    approval: str = ""          # Agreed list of changes for a map that is not convertible 1:1
     target: str = ""            # slot name from beat_saber_song_ids.json
     # M13: local song-folder deploys (--song-dir) — the Beat Sage + local-
     # folder sections stage a validated folder and hand it to the pipeline
@@ -77,7 +78,8 @@ class DeployOptions:
             if self.audio!='pcm16' or self.pad_fsb5 or self.enable_modes or self.song_name or self.artist:
                 raise ValueError('Additive install supports original metadata, Standard maps and full PCM16 only.')
             source=['--song-dir',self.song_dir] if self.song_dir else ['--download-beat-saver-song',self.map_id]
-            return ['--additive-install',*source,'--config',str(paths.CONFIG_PATH)]
+            agreed = ['--approve-changes', self.approval] if self.approval else []
+            return ['--additive-install', *source, *agreed, '--config', str(paths.CONFIG_PATH)]
         # M13: local folder wins over the BeatSaver download (the pipeline's
         # own precedence — see the class docstring)
         if self.song_dir:

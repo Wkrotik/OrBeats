@@ -794,9 +794,6 @@ python3 run_tests.py --module pipeline
 | `pipeline-bugfixes` | Recent bug fixes               | Info.dat case handling, metadata passthrough, note counting                  |
 | `hevag`             | `hevag_encoder.py`             | HEVAG encoding, FSB5 building, audio I/O, tone generation                    |
 | `lapped`            | `lapped_audio.py`              | BPM loading, V2 detection, lapped song detection                             |
-| `inject`            | `inject_pack_bundle.py`        | UTF-8 strings, characteristic path IDs, BeatmapLevelSO blobs                 |
-| `patched`           | `build_patched_pack_bundle.py` | UTF-8 strings, blob building                                                 |
-| `replacement`       | `build_replacement_pack.py`    | UTF-16LE encoding, Unity strings, PPtrs                                      |
 | `beatsaver`         | `download_beatsaver_songs.py`  | BeatSaver API calls, download flow                                           |
 
 ### Test Harness Options

@@ -120,37 +120,37 @@ class TestFlagsEndpoints:
         r = client.post("/api/jobs/flags-apply", json={"flags": {"enable_plugin": False}})
         assert r.status_code == 400
 
-    def test_flags_apply_rejects_unknown_flag(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", PROJECT / "ps4_config.json")
+    def test_flags_apply_rejects_unknown_flag(self, tmp_path, monkeypatch, console_config):
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", console_config)
         monkeypatch.setattr(server.ps4, "read_features",
                             lambda: ps4_adapter.ReadResult(ok=True, data=dict(LIVE_FLAGS)))
         r = client.post("/api/jobs/flags-apply",
                         json={"flags": {"destroy_everything": True}})
         assert r.status_code == 400
 
-    def test_flags_apply_blind_refused_when_ps4_unreadable(self, tmp_path, monkeypatch):
+    def test_flags_apply_blind_refused_when_ps4_unreadable(self, tmp_path, monkeypatch, console_config):
         """PS4 flags unreadable → 502, never apply blind (anti-wipe posture)."""
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", PROJECT / "ps4_config.json")
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", console_config)
         monkeypatch.setattr(server.ps4, "read_features",
                             lambda: ps4_adapter.ReadResult(ok=False, error="no route"))
         r = client.post("/api/jobs/flags-apply",
                         json={"flags": {"enable_plugin": False}})
         assert r.status_code == 502
 
-    def test_flags_apply_noop_when_unchanged(self, monkeypatch):
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", PROJECT / "ps4_config.json")
+    def test_flags_apply_noop_when_unchanged(self, monkeypatch, console_config):
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", console_config)
         monkeypatch.setattr(server.ps4, "read_features",
                             lambda: ps4_adapter.ReadResult(ok=True, data=dict(LIVE_FLAGS)))
         r = client.post("/api/jobs/flags-apply", json={"flags": dict(LIVE_FLAGS)})
         j = r.json()
         assert j["changed"] == 0 and j["job_id"] is None
 
-    def test_flags_apply_diffs_only_changes(self, monkeypatch, started_jobs):
+    def test_flags_apply_diffs_only_changes(self, monkeypatch, started_jobs, console_config):
         """Only CHANGED flags go into argv — unchanged ones are not re-pushed.
         (Exp 248: this test previously started a REAL --features-only
         subprocess that pushed the stale local features.json over the live
         PS4 — it must run against the MOCKED runner and assert the argv.)"""
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", PROJECT / "ps4_config.json")
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", console_config)
         monkeypatch.setattr(server.ps4, "read_features",
                             lambda: ps4_adapter.ReadResult(ok=True, data=dict(LIVE_FLAGS)))
         wanted = dict(LIVE_FLAGS)
@@ -168,12 +168,12 @@ class TestFlagsEndpoints:
         assert "enable_song_metadata_modification=false" in argv
         assert not any("enable_plugin" in tok for tok in argv)
 
-    def test_flags_apply_never_pushes_stale_local_file(self, monkeypatch, started_jobs):
+    def test_flags_apply_never_pushes_stale_local_file(self, monkeypatch, started_jobs, console_config):
         """Exp 248 regression pin: a flags-apply job carries ONLY the
         user-requested diffs as --set-feature tokens — it must never
         transport a local features.json wholesale (the stale-local-file
         push was the mechanism that turned the user's metadata flag off)."""
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", PROJECT / "ps4_config.json")
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", console_config)
         monkeypatch.setattr(server.ps4, "read_features",
                             lambda: ps4_adapter.ReadResult(ok=True, data=dict(LIVE_FLAGS)))
         r = client.post("/api/jobs/flags-apply",
@@ -349,7 +349,8 @@ class TestPluginOnlyDeploy:
     deploy it BEFORE any song data exists (the Deploy tab card + the Get
     Started step-5 button → POST /api/jobs/deploy-plugin)."""
 
-    def test_deploy_plugin_argv(self, no_real_jobs):
+    def test_deploy_plugin_argv(self, no_real_jobs, monkeypatch, console_config):
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", console_config)
         started = no_real_jobs
         r = client.post("/api/jobs/deploy-plugin", json={"debug": False})
         assert r.status_code == 200
@@ -359,7 +360,8 @@ class TestPluginOnlyDeploy:
             f"expected plugin-only argv, got {started[0][1]}"
         assert "--debug-logging" not in started[0][1]
 
-    def test_deploy_plugin_debug_build(self, no_real_jobs):
+    def test_deploy_plugin_debug_build(self, no_real_jobs, monkeypatch, console_config):
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", console_config)
         started = no_real_jobs
         r = client.post("/api/jobs/deploy-plugin", json={"debug": True})
         assert r.status_code == 200

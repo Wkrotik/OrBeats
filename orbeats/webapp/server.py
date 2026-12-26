@@ -31,7 +31,9 @@ from fastapi.staticfiles import StaticFiles
 
 app = FastAPI(title="OrBeats")
 from companion_api import router as companion_router
+import phone_access
 import first_setup
+app.include_router(phone_access.router)  # Before the companion's own /api/orbis routes.
 app.include_router(companion_router)
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
@@ -906,7 +908,8 @@ def queue_status():
 def queue_add(body: dict):
     _require_config()
     try:
-        return INSTALL_QUEUE.add(body.get("map_id", ""), body.get("title", ""))
+        return INSTALL_QUEUE.add(body.get("map_id", ""), body.get("title", ""),
+                                 body.get("approval", ""), body.get("changes"))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -1023,6 +1026,7 @@ def main() -> None:
         threading.Timer(1.0, lambda: webbrowser.open(
             f"http://{args.host}:{port}")).start()
     import uvicorn
+    phone_access.ACCESS.resume(app, phone_access.console_address())
     uvicorn.run(app, host=args.host, port=port, log_level="warning")
 
 

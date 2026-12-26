@@ -316,7 +316,7 @@ def _validate_seed(blob):
         os.chmod(template, 0o600)
         phase("Starting isolated template validation worker", force=True)
         argv = command(
-            paths.PROJECT_DIR / "development/scripts/validate_setup_template.py",
+            paths.PROJECT_DIR / "tools/validate_setup_template.py",
             ["--input", str(template), "--output", str(output)],
         )
         process = subprocess.Popen(

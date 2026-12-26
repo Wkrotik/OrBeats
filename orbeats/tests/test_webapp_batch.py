@@ -166,17 +166,17 @@ class TestBatchJobEndpoint:
         r = client.post("/api/jobs/batch", json={"songs": [{"map_id": "a", "target": "b"}]})
         assert r.status_code == 400
 
-    def test_batch_validates_before_starting(self, monkeypatch, started_jobs):
+    def test_batch_validates_before_starting(self, monkeypatch, started_jobs, console_config):
         """A bad entry aborts with 400 and starts NOTHING."""
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", PROJECT / "ps4_config.json")
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", console_config)
         r = client.post("/api/jobs/batch", json={
             "songs": [{"map_id": "a", "target": "b"},
                       {"map_id": "", "target": "x"}]})
         assert r.status_code == 400
         assert started_jobs == []
 
-    def test_batch_starts_script_job(self, monkeypatch, started_jobs):
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", PROJECT / "ps4_config.json")
+    def test_batch_starts_script_job(self, monkeypatch, started_jobs, console_config):
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", console_config)
         r = client.post("/api/jobs/batch", json={
             "songs": [{"map_id": "c213", "target": "Angry"},
                       {"map_id": "6d63", "audio": "pcm16"}]})
@@ -195,11 +195,11 @@ class TestMultiPackBatch:
     order shown) into ONE /api/jobs/batch call. Server-side contract: the
     merged payload is a plain songs list — pinned here end-to-end."""
 
-    def test_multi_pack_merge_and_run(self, monkeypatch, started_jobs):
+    def test_multi_pack_merge_and_run(self, monkeypatch, started_jobs, console_config):
         """Selecting the user's standard loadout (rolling stones, billie
         eilish, britney spears, lizzo, camellia) merges to the same songs
         the chained example scripts would deploy — in pack order."""
-        monkeypatch.setattr(server.paths, "CONFIG_PATH", PROJECT / "ps4_config.json")
+        monkeypatch.setattr(server.paths, "CONFIG_PATH", console_config)
         packs = batch.parse_example_scripts()
         wanted = ["Rolling Stones", "Billie Eilish", "Britney Spears",
                   "Lizzo", "Camelia"]

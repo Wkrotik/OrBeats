@@ -5527,6 +5527,8 @@ Examples:
                              'Example: --metadata-only --target "...Baby One More Time" '
                              '--song-name "Take On Me" --artist "A-ha" --deploy')
 
+    parser.add_argument('--approve-changes', default='', metavar='CODE',
+                        help='With --additive-install: agree to the listed changes of a map that cannot be converted 1:1')
     parser.add_argument('--additive-install', action='store_true',
                         help='Append independent custom entry; closed game; no stock slot or plugin rebuild.')
     args = parser.parse_args()
@@ -5538,9 +5540,12 @@ Examples:
             additive_config=json.load(file)
         if args.target_ip:additive_config['ps4']['ip']=args.target_ip
         try:
-            result=install(additive_config,map_id=args.download_beat_saver_song or '',song_dir=args.song_dir or '')
+            result=install(additive_config,map_id=args.download_beat_saver_song or '',song_dir=args.song_dir or '',
+                           approval=args.approve_changes)
         except ValueError as exc:
             print(f'[additive] Import refused: {exc}',file=sys.stderr,flush=True)
+            if getattr(exc, 'approval', ''):
+                print(f'[additive] To agree, run the same command with --approve-changes {exc.approval}',file=sys.stderr,flush=True)
             raise SystemExit(2)
         print(json.dumps(result,indent=2),flush=True)
         return

@@ -30,6 +30,7 @@ EXTENSIONS = {
     ".lock",
     ".json",
     ".svg",
+    ".webmanifest",
     ".png",
     ".ico",
     ".yml",
@@ -104,7 +105,7 @@ def eligible(relative):
         return p.as_posix() in GITHUB_SOURCE_FILES
     if str(p) in {"docs/overnight-audit.md", "docs/installation-failure-audit.md"}:
         return False
-    if p.name in {"ps4_config.json", "webapp_state.json", "queue.json", "runtime-state.json"} or p.name.startswith(
+    if p.name in {"ps4_config.json", "webapp_state.json", "phone-access.json", "queue.json", "runtime-state.json"} or p.name.startswith(
         ("catalog_", "redirects_", "experiment_log")
     ):
         return False

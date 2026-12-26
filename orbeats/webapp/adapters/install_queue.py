@@ -14,6 +14,16 @@ from collections import deque
 from . import deploy
 
 
+def agreed_changes(approval, changes):
+    """An approval code and the exact text the user agreed to; both or neither."""
+    if not approval and not changes:
+        return {}
+    if (not isinstance(approval, str) or not re.fullmatch(r"[0-9a-f]{24}", approval) or not isinstance(changes, list)
+            or not 1 <= len(changes) <= 200 or any(not isinstance(c, str) or not 0 < len(c) <= 1000 for c in changes)):
+        raise ValueError("Invalid approval of map changes; check the map again.")
+    return {"approval": approval, "changes": list(changes)}
+
+
 class InstallQueue:
     MAX_PENDING = 64
 
@@ -65,6 +75,7 @@ class InstallQueue:
                 "map_id": entry["map_id"],
                 "title": str(entry.get("title", ""))[:200],
                 "status": entry["status"],
+                **agreed_changes(entry.get("approval"), entry.get("changes")),
             }
             if not waiting:
                 for key in ("job_id", "exit_code", "error"):
@@ -88,8 +99,9 @@ class InstallQueue:
         with self._lock:
             return bool(self._pending or self._active)
 
-    def add(self, map_id, title=""):
+    def add(self, map_id, title="", approval="", changes=None):
         key = str(map_id).strip().lower()
+        agreed = agreed_changes(approval, changes)
         if not re.fullmatch(r"[0-9a-f]{1,12}", key):
             raise ValueError("A valid BeatSaver map key is required.")
         with self._lock:
@@ -102,6 +114,7 @@ class InstallQueue:
                 "map_id": key,
                 "title": str(title).strip()[:200] or "Map " + key,
                 "status": "queued",
+                **agreed,
             }
             self._pending.append(entry)
             return dict(entry)
@@ -152,7 +165,8 @@ class InstallQueue:
                     return
                 entry = self._pending[0]
                 try:
-                    argv = deploy.DeployOptions(additive=True, map_id=entry["map_id"]).build_argv()
+                    argv = deploy.DeployOptions(
+                        additive=True, map_id=entry["map_id"], approval=entry.get("approval", "")).build_argv()
                     job = self.runner.start(argv, label="Install " + entry["title"])
                 except Exception as exc:
                     self._error = True

@@ -10,7 +10,7 @@ const escapeHTML = (v) =>
 const state = {
 	page: 0,
 	maps: [],
-	wallChecks: new Map(),
+	archiveChecks: new Map(),
 	songs: [],
 	selectedSongs: new Set(),
 	editingSelection: false,
@@ -118,7 +118,19 @@ $("dismiss-notice").onclick = () => {
 	notice.hidden = true;
 	$("notice-message").textContent = "";
 };
-function confirmAction(title, message, action) {
+// Other browsers and plain-HTTP phone sessions have no asynchronous clipboard.
+async function copyText(text) {
+	if (navigator.clipboard) return navigator.clipboard.writeText(text);
+	const area = document.createElement("textarea");
+	area.value = text;
+	area.className = "sr-only";
+	([...document.querySelectorAll("dialog[open]")].at(-1) || document.body).append(area);
+	area.select();
+	const copied = document.execCommand("copy");
+	area.remove();
+	if (!copied) throw Error("Copying is not available in this browser.");
+}
+function confirmAction(title, message, action, {items = [], question = ""} = {}) {
 	const dialog = $("confirm-action");
 	// close is queued by the browser. Do not reopen before its previous close
 	// event resolves, or a cancelled prompt can inherit the next returnValue.
@@ -127,6 +139,10 @@ function confirmAction(title, message, action) {
 	$("confirm-title").textContent = title;
 	$("confirm-message").textContent = message;
 	$("confirm-accept").textContent = action;
+	$("confirm-list").hidden = !items.length;
+	$("confirm-list").replaceChildren(...items.map(text => Object.assign(document.createElement("li"), {textContent: text})));
+	$("confirm-question").hidden = !question;
+	$("confirm-question").textContent = question;
 	dialog.returnValue = "";
 	return new Promise((resolve) => {
 		const closed = () => {
@@ -157,6 +173,7 @@ async function api(path, options = {}) {
 	} catch {
 		throw Error(`Server returned ${r.status}`);
 	}
+	if (r.status === 401) location.replace("/"); // This phone was signed out: show the pairing page.
 	if (!r.ok)
 		throw Error(
 			typeof data.detail === "string"
@@ -185,10 +202,14 @@ function setTab(name) {
 	if (name === "library" && !state.songs.length)
 		loadLibrary().catch((e) => notify(e.message));
 }
+function themeColour() {
+	document.querySelector('meta[name="theme-color"]').content = document.documentElement.dataset.theme === "dark" ? "#101714" : "#f5f5f1";
+}
 function theme() {
 	const current = document.documentElement.dataset.theme;
 	document.documentElement.dataset.theme =
 		current === "dark" ? "light" : "dark";
+	themeColour();
 	try {
 		localStorage.setItem("orbis-theme", document.documentElement.dataset.theme);
 	} catch {}
@@ -216,31 +237,41 @@ function mapData(map) {
 		diffs: v.diffs || [],
 	};
 }
-// These flags can reveal blockers, not prove that an archive will convert.
-// Keep this aligned with the fail-closed whole-pack import policy.
+// These flags can reveal problems, not prove that an archive will convert. The archive check
+// before queueing decides; keep these hints aligned with tools/additive_adapt.py.
 function compatibility(map) {
 	const diffs = map.versions?.[0]?.diffs;
-	const wallBlockers = state.wallChecks.get(map.versions?.[0]?.hash)?.blockers || [];
-	if (wallBlockers.length) return {status: "unsupported", label: "Not compatible", reason: wallBlockers.join("; ")};
+	const checked = state.archiveChecks.get(map.versions?.[0]?.hash);
+	if (checked?.blockers.length) return {status: "unsupported", label: "Not compatible", reason: checked.blockers.join("; ")};
+	if (checked?.changes?.length) return {status: "changes", label: "Installs with changes", reason: checked.changes.join("; ")};
+	if (checked) return {status: "likely", label: "Converts 1:1", reason: "This exact version was converted without changes. The final song bundle is still verified while installing."};
 	if (!Array.isArray(diffs) || !diffs.length) return {status: "unknown", label: "Needs validation", reason: "Chart metadata is missing. The archive will be validated before installation."};
-	const reasons = new Set();
-	let incomplete = false;
-	const mods = {ne: "Noodle Extensions", me: "Mapping Extensions", chroma: "Chroma", cinema: "Cinema"};
+	const blocked = new Set(), cosmetic = new Set();
+	let incomplete = false, playable = 0;
+	const gameplayMods = {ne: "Noodle Extensions", me: "Mapping Extensions"}, visualMods = {chroma: "Chroma", cinema: "Cinema"};
 	for (const d of diffs) {
 		if (!d || typeof d !== "object") { incomplete = true; continue; }
-		if (d.characteristic && !["Standard", "OneSaber", "NoArrows", "90Degree", "360Degree"].includes(d.characteristic)) reasons.add(`${d.characteristic} charts are unsupported`);
+		const problems = [];
+		if (d.characteristic && !["Standard", "OneSaber", "NoArrows", "90Degree", "360Degree"].includes(d.characteristic)) problems.push(`${d.characteristic} charts are not available on PS4`);
 		if (!d.characteristic || !["Easy", "Normal", "Hard", "Expert", "ExpertPlus"].includes(d.difficulty)) incomplete = true;
-		for (const [key, label] of Object.entries(mods)) {
-			if (d[key] === true) reasons.add(label);
+		for (const [key, label] of Object.entries(gameplayMods)) {
+			if (d[key] === true) problems.push(`${label} charts need that mod to be playable`);
 			else if (d[key] !== false) incomplete = true;
 		}
-		if (Array.isArray(d.requirements) && d.requirements.length) reasons.add("Declared mod requirements");
+		if (Array.isArray(d.requirements) && d.requirements.some(name => !Object.values(visualMods).includes(name))) problems.push("Some charts require other mods");
+		if (problems.length) { problems.forEach(text => blocked.add(text)); continue; }
+		playable++;
+		for (const [key, label] of Object.entries(visualMods)) {
+			if (d[key] === true) cosmetic.add(key === "chroma" ? "Chroma lights would be redrawn with PS4 colours where possible, and other Chroma effects removed" : `${label} effects would be removed`);
+			else if (d[key] !== false) incomplete = true;
+		}
 	}
-	if (reasons.size) return {status: "unsupported", label: "Not compatible", reason: [...reasons].join("; ") + ". OrBeats refuses the whole pack rather than stripping unsupported charts/effects."};
-	return incomplete ? {status: "unknown", label: "Needs validation", reason: "Some compatibility flags are missing. The archive will be validated before installation."} : {status: "likely", label: "No known blockers", reason: "Metadata check only, not a compatibility guarantee. Chart format, geometry, lighting and audio are validated from the downloaded archive before installation."};
+	if (blocked.size && !playable) return {status: "unsupported", label: "Not compatible", reason: [...blocked].join("; ") + ". No chart of this map can be played without mods."};
+	if (blocked.size || cosmetic.size) return {status: "changes", label: "Installs with changes", reason: [...[...blocked].map(text => text + " and would be left out"), ...cosmetic].join("; ") + ". You see the exact list before anything is queued."};
+	return incomplete ? {status: "unknown", label: "Needs validation", reason: "Some compatibility flags are missing. The archive will be validated before installation."} : {status: "likely", label: "No known blockers", reason: "Metadata check only, not a compatibility guarantee. The downloaded archive is checked before it is queued."};
 }
 function compatibilityBadge(map) {
-	const c = compatibility(map), icon = c.status === "unsupported" ? "✕" : c.status === "likely" ? "✓" : "?";
+	const c = compatibility(map), icon = {unsupported: "✕", likely: "✓", changes: "±"}[c.status] || "?";
 	return `<span class="compatibility compatibility-${c.status}" title="${escapeHTML(c.reason)}">${icon} ${c.label}</span>`;
 }
 function votes(stats) {
@@ -290,11 +321,20 @@ function renderDiscovery() {
 		return card(map, index);
 	}).join("");
 	$("results").innerHTML = cards || `<div class="empty">${maps.length ? "No maps shown. Try another page or turn off the incompatibility filter." : "No maps found. Try another search."}</div>`;
-	$("compatibility-summary").textContent = `${hidden} known incompatible maps hidden on this page. Unknown maps stay visible; wall layers require an archive check in Details.`;
+	$("compatibility-summary").textContent = hidden ? `${hidden} ${hidden === 1 ? "map" : "maps"} hidden on this page because no chart can be played without mods.` : "";
 	$("page-number").textContent = "Page " + (state.page + 1);
 	$("previous").disabled = state.page === 0;
 	$("next").disabled = maps.length < 20;
 	updateQueueButtons();
+}
+async function checkArchive(key, hash = null) {
+	const known = hash && state.archiveChecks.get(hash);
+	if (known) return known;
+	const result = await api(`/api/orbis/map/${encodeURIComponent(key)}/check`, {method: "POST"});
+	if (hash && result.hash !== hash) throw Error("The map was updated. Search again before checking this version.");
+	state.archiveChecks.set(result.hash, result);
+	renderDiscovery();
+	return result;
 }
 function showDetails(index, installedId = null) {
 	const map = state.maps[index];
@@ -304,26 +344,23 @@ function showDetails(index, installedId = null) {
 	const bool = (v) => (v ? "Yes" : "No");
 	const c = compatibility(map);
 	$("detail-content").innerHTML =
-		`<div class="detail-top">${installedId ? installedArtwork(title, installedId) : artwork(title, imageURL(v.coverURL), mediaURL(v.previewURL))}<div><span class="eyebrow">BEATSAVER ${escapeHTML(map.id)}</span><h2>${escapeHTML(title)}</h2><p>${escapeHTML(artist)}<br>Mapped by ${escapeHTML(mapper)}</p><div class="diffs">${diffBadges(diffs)}</div>${installedId ? `<button class="danger" data-remove="${escapeHTML(installedId)}">Remove from PS4</button>` : `<button class="primary" data-install="${escapeHTML(map.id)}" data-unsupported="${c.status === "unsupported"}" title="${escapeHTML(c.reason)}">Add to queue ＋</button>`}</div></div><div class="stats"><div><strong>${duration(meta.duration)}</strong><small>DURATION</small></div><div><strong>${number(meta.bpm)}</strong><small>BPM</small></div><div>${rating(stats)}<small>BEATSAVER SCORE</small></div><div><strong>${number(stats.upvotes)} / ${number(stats.downvotes)}</strong><small>UP / DOWN VOTES</small></div></div><p>${compatibilityBadge(map)}</p><p class="hint">${escapeHTML(c.reason)}</p><button type="button" id="check-walls">Check wall layers (downloads archive)</button><p id="wall-check-result" class="hint" aria-live="polite">${escapeHTML(state.wallChecks.get(v.hash)?.message || "BeatSaver metadata does not contain wall layers. This check does not install anything.")}</p><p title="${escapeHTML(map.uploaded || v.createdAt || "")}">Uploaded ${escapeHTML(relativeDate(map.uploaded || v.createdAt))}<br>Curated: ${bool(map.curatedAt)} · Ranked: ${bool(map.ranked || map.blRanked)} · Tags: ${escapeHTML((map.tags || []).join(", "))}</p><p class="description">${escapeHTML(map.description || "No mapper description supplied.")}</p><div class="table-wrap"><table><thead><tr><th>Chart</th><th>Notes / bombs / walls</th><th>NPS</th><th>NJS</th><th>Stars</th><th>Requirements</th></tr></thead><tbody>${diffs.map((d) => `<tr><td>${escapeHTML(d.characteristic)} ${escapeHTML(d.difficulty)}</td><td>${number(d.notes)} / ${number(d.bombs)} / ${number(d.obstacles)}</td><td>${number(d.nps)}</td><td>${number(d.njs)}</td><td>${number(d.stars || d.blStars)}</td><td>${escapeHTML([d.ne && "Noodle Extensions", d.me && "Mapping Extensions", d.chroma && "Chroma", d.cinema && "Cinema"].filter(Boolean).join(", ") || "Vanilla")}</td></tr>`).join("")}</tbody></table></div><p class="hint">Support: validated vanilla V2/V3/V4, arcs, chains, native V4 NJS/lighting, available stock environments, Standard, One Saber, No Arrows and 90°/360° characteristics. Expanded features require OrBeats 0.8075; hardware validation is pending. Mod-dependent effects remain unsupported. Unsupported formats and requirements are explicitly refused, not silently removed. Original maps are downloaded and converted in temporary storage, not kept as a local song library.</p><details><summary>Complete BeatSaver API data</summary><pre>${escapeHTML(JSON.stringify(map, null, 2))}</pre></details><p><a href="https://beatsaver.com/maps/${escapeHTML(map.id)}" target="_blank" rel="noopener noreferrer">Open on BeatSaver ↗</a></p>`;
+		`<div class="detail-top">${installedId ? installedArtwork(title, installedId) : artwork(title, imageURL(v.coverURL), mediaURL(v.previewURL))}<div><span class="eyebrow">BEATSAVER ${escapeHTML(map.id)}</span><h2>${escapeHTML(title)}</h2><p>${escapeHTML(artist)}<br>Mapped by ${escapeHTML(mapper)}</p><div class="diffs">${diffBadges(diffs)}</div>${installedId ? `<button class="danger" data-remove="${escapeHTML(installedId)}">Remove from PS4</button>` : `<button class="primary" data-install="${escapeHTML(map.id)}" data-unsupported="${c.status === "unsupported"}" title="${escapeHTML(c.reason)}">Add to queue ＋</button>`}</div></div><div class="stats"><div><strong>${duration(meta.duration)}</strong><small>DURATION</small></div><div><strong>${number(meta.bpm)}</strong><small>BPM</small></div><div>${rating(stats)}<small>BEATSAVER SCORE</small></div><div><strong>${number(stats.upvotes)} / ${number(stats.downvotes)}</strong><small>UP / DOWN VOTES</small></div></div>${map.orbeatsChanges?.length ? `<h3>Changed when it was installed</h3><ul class="change-list">${map.orbeatsChanges.map(text => `<li>${escapeHTML(text)}</li>`).join("")}</ul>` : installedId ? "" : `<p>${compatibilityBadge(map)}</p><p class="hint">${escapeHTML(c.reason)}</p>`}<button type="button" id="check-map">Check this map (downloads archive)</button><p id="map-check-result" class="hint" aria-live="polite">${escapeHTML(state.archiveChecks.get(v.hash)?.message || "Runs the same conversion as an installation, without contacting your PS4 or installing anything.")}</p><p title="${escapeHTML(map.uploaded || v.createdAt || "")}">Uploaded ${escapeHTML(relativeDate(map.uploaded || v.createdAt))}<br>Curated: ${bool(map.curatedAt)} · Ranked: ${bool(map.ranked || map.blRanked)} · Tags: ${escapeHTML((map.tags || []).join(", "))}</p><p class="description">${escapeHTML(map.description || "No mapper description supplied.")}</p><div class="table-wrap"><table><thead><tr><th>Chart</th><th>Notes / bombs / walls</th><th>NPS</th><th>NJS</th><th>Stars</th><th>Requirements</th></tr></thead><tbody>${diffs.map((d) => `<tr><td>${escapeHTML(d.characteristic)} ${escapeHTML(d.difficulty)}</td><td>${number(d.notes)} / ${number(d.bombs)} / ${number(d.obstacles)}</td><td>${number(d.nps)}</td><td>${number(d.njs)}</td><td>${number(d.stars || d.blStars)}</td><td>${escapeHTML([d.ne && "Noodle Extensions", d.me && "Mapping Extensions", d.chroma && "Chroma", d.cinema && "Cinema"].filter(Boolean).join(", ") || "Vanilla")}</td></tr>`).join("")}</tbody></table></div><p class="hint">Notes, arcs, chains, walls, lighting and jump speeds from map formats 2, 3 and 4 are converted 1:1 for Standard, One Saber, No Arrows, 90° and 360° charts. Anything that cannot be converted is listed for your approval first.</p><details><summary>Complete BeatSaver API data</summary><pre>${escapeHTML(JSON.stringify(map, null, 2))}</pre></details><p><a href="https://beatsaver.com/maps/${escapeHTML(map.id)}" target="_blank" rel="noopener noreferrer">Open on BeatSaver ↗</a></p>`;
 	updateQueueButtons();
-	$("check-walls").onclick = safely(async () => {
-		const button = $("check-walls");
+	$("check-map").onclick = safely(async () => {
+		const button = $("check-map");
 		button.disabled = true;
-		$("wall-check-result").textContent = "Downloading and checking the exact archive…";
+		$("map-check-result").textContent = "Downloading and converting the exact archive…";
 		try {
-			const result = await api(`/api/orbis/map/${encodeURIComponent(map.id)}/walls`, {method: "POST"});
-			if (result.hash !== v.hash) throw Error("The map was updated. Search again before checking this version.");
-			state.wallChecks.set(result.hash, result);
-			renderDiscovery();
+			const result = await checkArchive(map.id, v.hash);
 			if (state.selected !== map || !button.isConnected) return;
-			$("wall-check-result").textContent = result.blockers.length ? result.blockers.join("; ") : result.message;
+			$("map-check-result").textContent = result.blockers.length ? result.blockers.join("; ") : result.changes?.length ? "Can be installed with these changes: " + result.changes.join("; ") : [result.message, ...(result.notices || [])].join(" ");
 			for (const install of $("detail-content").querySelectorAll("[data-install]")) {
 				install.dataset.unsupported = String(compatibility(map).status === "unsupported");
 				install.title = compatibility(map).reason;
 			}
 			updateQueueButtons();
 		} catch (e) {
-			if (button.isConnected) $("wall-check-result").textContent = `Not checked: ${e.message}`;
+			if (button.isConnected) $("map-check-result").textContent = `Not checked: ${e.message}`;
 		} finally { button.disabled = false; }
 	});
 	$("details").showModal();
@@ -370,12 +407,12 @@ function updateQueueButtons() {
 	const queued = new Set([...state.queue.pending, ...(state.queue.active ? [state.queue.active] : [])].map(e => e.map_id));
 	for (const button of document.querySelectorAll("[data-install]")) {
 		button.disabled = button.dataset.unsupported === "true" || state.removing || queued.has(button.dataset.install) || state.adding.has(button.dataset.install);
-		button.textContent = queued.has(button.dataset.install) ? "Queued ✓" : button.dataset.unsupported === "true" ? "Not supported" : "Add to queue ＋";
+		button.textContent = queued.has(button.dataset.install) ? "Queued ✓" : state.adding.has(button.dataset.install) ? "Checking…" : button.dataset.unsupported === "true" ? "Not supported" : "Add to queue ＋";
 	}
 	for (const button of document.querySelectorAll("[data-retry-map]")) {
 		const key = button.dataset.retryMap;
 		button.disabled = state.removing || queued.has(key) || state.adding.has(key);
-		button.textContent = queued.has(key) ? "Queued ✓" : "Retry";
+		button.textContent = queued.has(key) ? "Queued ✓" : state.adding.has(key) ? "Checking…" : "Retry";
 	}
 }
 function renderQueue(queue) {
@@ -397,8 +434,8 @@ function renderQueue(queue) {
 	const signature = JSON.stringify([queue.pending, queue.history]);
 	if (state.queueSignature !== signature) {
 		state.queueSignature = signature;
-		$("queue-list").innerHTML = queue.pending.length ? queue.pending.map((entry, i) => `<li><span class="queue-number">${i + 1}</span><div><strong>${escapeHTML(entry.title)}</strong><small>BeatSaver ${escapeHTML(entry.map_id)} · Waiting</small></div><button data-queue-remove="${escapeHTML(entry.id)}" aria-label="Remove ${escapeHTML(entry.title)} from queue">×</button></li>`).join("") : '<li class="queue-empty">Your next beat starts in Discover.</li>';
-		$("queue-history").innerHTML = queue.history.length ? queue.history.map(entry => `<li><span class="queue-result ${escapeHTML(entry.status)}">${entry.status === "complete" ? "✓" : "!"}</span><div><strong>${escapeHTML(entry.title)}</strong><small>${escapeHTML(entry.status)}${entry.error ? ` · ${escapeHTML(entry.error)}` : ""}</small></div>${["failed", "cancelled"].includes(entry.status) ? `<button type="button" data-queue-retry="${escapeHTML(entry.id)}" data-retry-map="${escapeHTML(entry.map_id)}" aria-label="Retry ${escapeHTML(entry.title)}">Retry</button>` : ""}</li>`).join("") : '<li class="queue-empty">Completed installations will appear here.</li>';
+		$("queue-list").innerHTML = queue.pending.length ? queue.pending.map((entry, i) => `<li><span class="queue-number">${i + 1}</span><div><strong>${escapeHTML(entry.title)}</strong><small>BeatSaver ${escapeHTML(entry.map_id)} · Waiting${entry.changes ? " · With changes" : ""}</small></div><button data-queue-remove="${escapeHTML(entry.id)}" aria-label="Remove ${escapeHTML(entry.title)} from queue">×</button></li>`).join("") : '<li class="queue-empty">Your next beat starts in Discover.</li>';
+		$("queue-history").innerHTML = queue.history.length ? queue.history.map(entry => `<li><span class="queue-result ${escapeHTML(entry.status)}">${entry.status === "complete" ? "✓" : "!"}</span><div><strong>${escapeHTML(entry.title)}</strong><small>${escapeHTML(entry.status)}${entry.changes ? " · With changes" : ""}${entry.error ? ` · ${escapeHTML(entry.error)}` : ""}</small></div>${["failed", "cancelled"].includes(entry.status) ? `<button type="button" data-queue-retry="${escapeHTML(entry.id)}" data-retry-map="${escapeHTML(entry.map_id)}" aria-label="Retry ${escapeHTML(entry.title)}">Retry</button>` : ""}</li>`).join("") : '<li class="queue-empty">Completed installations will appear here.</li>';
 	}
 	updateQueueButtons();
 	updateLibraryControls();
@@ -410,13 +447,21 @@ async function install(key, retryTitle = null) {
 	updateQueueButtons();
 	try {
 		const map = state.maps.find(m => m.id === key) || (state.selected?.id === key ? state.selected : null);
+		const title = retryTitle ?? (map ? mapData(map).title : key);
 		if (map && compatibility(map).status === "unsupported") throw Error(compatibility(map).reason);
-		await api("/api/install-queue", { method: "POST", body: JSON.stringify({ map_id: key, title: retryTitle ?? (map ? mapData(map).title : key) }) });
+		const check = await checkArchive(key, map ? mapData(map).v.hash : null);
+		if (check.blockers.length) throw Error(`${title} cannot be installed. ${check.blockers.join("; ")}`);
+		const changes = check.changes || [];
+		// Another map may be asking already. Wait for that answer instead of dropping this one.
+		while (changes.length && (state.confirming || $("confirm-action").open)) await new Promise(resolve => setTimeout(resolve, 150));
+		if (changes.length && !await confirmAction("This map can’t be converted 1:1",
+			`To install ${title}, OrBeats has to change it:`, "Add with changes",
+			{items: changes, question: "Everything else stays as the mapper made it. Do you want to proceed?"})) return;
+		await api("/api/install-queue", { method: "POST", body: JSON.stringify({ map_id: key, title, ...(changes.length ? {approval: check.approval, changes} : {}) }) });
 		state.queueError = "";
 		renderQueue(await api("/api/install-queue"));
 	} catch (e) {
-		state.queueError = e.message;
-		renderQueue(state.queue);
+		notify(e.message);
 	} finally {
 		state.adding.delete(key);
 		updateQueueButtons();
@@ -467,7 +512,7 @@ async function pollActivity() {
 		state.queueError = "Connection interrupted. Refresh or wait to reconnect; do not retry installations blindly.";
 		renderQueue(state.queue);
 	} finally {
-		setTimeout(pollActivity, 900);
+		setTimeout(pollActivity, document.hidden ? 5000 : 900);
 	}
 }
 function removalBlockReason() {
@@ -609,6 +654,40 @@ async function loadSettings() {
 	$("ip").value = s.ip;
 	$("template").value = s.template;
 	$("updates").textContent = s.updates.message;
+	// Phone access and local file paths are managed on the computer itself.
+	$("phone-settings").hidden = $("seed-settings").hidden = Boolean(s.phone);
+	if (!s.phone) await phoneRequest();
+}
+let phoneRequests = 0;
+async function phoneRequest(action = "", body = null) {
+	const request = ++phoneRequests;
+	const status = await api("/api/orbis/phone" + (action && "/" + action), action ? {method: "POST", body: JSON.stringify(body || {})} : {});
+	if (request === phoneRequests) renderPhone(status); // A slower earlier answer must not undo this one.
+}
+function renderPhone(status) {
+	state.phone = status;
+	$("phone-toggle").textContent = status.enabled ? "Turn off phone access" : "Turn on phone access";
+	$("phone-toggle").classList.toggle("primary", !status.enabled);
+	$("phone-pairing").hidden = !status.enabled;
+	$("phone-pairing").classList.toggle("no-code", !status.code);
+	$("phone-url").textContent = status.url;
+	$("phone-code").textContent = status.code;
+	if ($("phone-qr").dataset.code !== status.code) {
+		$("phone-qr").dataset.code = status.code;
+		$("phone-qr").innerHTML = status.qr; // SVG generated by this computer's own backend.
+	}
+	$("phone-expiry").textContent = status.code ? `Works once, for the next ${Math.max(1, Math.ceil(status.expires_in / 60))} min.` : "No active code. Show a new one to pair another phone.";
+	$("phone-list").replaceChildren(...status.phones.map(phone => {
+		const row = document.createElement("li"), label = document.createElement("span"), button = document.createElement("button");
+		label.textContent = `${phone.name} · paired ${relativeDate(new Date(phone.paired * 1000).toISOString()).toLowerCase()}`;
+		button.type = "button";
+		button.textContent = "Sign out";
+		button.setAttribute("aria-label", `Sign out ${phone.name}`);
+		button.onclick = safely(() => phoneRequest("forget", {id: phone.id}));
+		row.append(label, button);
+		return row;
+	}));
+	if (status.error) $("phone-expiry").textContent = status.error;
 }
 function initialTab(setup, queue, hash) {
 	// Import history avoids re-onboarding older profiles; it is not template-validation proof.
@@ -624,6 +703,7 @@ async function initialize() {
 	} catch {
 		document.documentElement.dataset.theme = "light";
 	}
+	themeColour();
 	for (const b of document.querySelectorAll("nav button"))
 		b.addEventListener("click", () => setTab(b.dataset.tab));
 	$("setup-settings").onclick = () => setTab("settings");
@@ -849,7 +929,17 @@ async function initialize() {
         const r = await api("/api/orbis/updates");
         $("updates").textContent = r.message + (r.versions ? " " + Object.entries(r.versions).map(([k,v]) => `${k}: bundled ${v.current || "unknown"}, latest ${v.latest}${v.update_available ? " (update available)" : ""}`).join(" · ") : "");
     });
-    $("copy-release-link").onclick = safely(async () => { await navigator.clipboard.writeText("https://github.com/Wkrotik/OrBeats/releases/latest"); notify("Official download link copied."); });
+    $("phone-toggle").onclick = safely(async () => {
+        $("phone-toggle").disabled = true;
+        try { await phoneRequest(state.phone?.enabled ? "disable" : "enable"); }
+        finally { $("phone-toggle").disabled = false; }
+    });
+    $("phone-code-new").onclick = safely(() => phoneRequest("code"));
+    // Notice a finished pairing while its code is on screen.
+    setInterval(() => {
+        if (state.phone?.code && !$("settings").hidden && !document.hidden) phoneRequest().catch(() => {});
+    }, 2000);
+    $("copy-release-link").onclick = safely(async () => { await copyText("https://github.com/Wkrotik/OrBeats/releases/latest"); notify("Official download link copied."); });
     for (const kind of ["main", "extras"]) $("release-" + kind).onclick = safely(async () => {
         if (state.busy) throw Error("Wait for the active job.");
         if (!await confirmAction("Install latest " + kind + "?", "Download from the official GitHub release, verify its SHA-256, then install with readback and local recovery. Beat Saber must be fully closed.", "Download and install")) return;
@@ -875,7 +965,7 @@ async function initialize() {
 	});
 	updateLogControls();
 	$("copy-log").onclick = safely(async () => {
-		await navigator.clipboard.writeText(state.rawLog);
+		await copyText(state.rawLog);
 		$("log-feedback").textContent = "Copied full diagnostic log.";
 	});
 	$("save-log").onclick = () => {

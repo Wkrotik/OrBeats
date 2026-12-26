@@ -447,12 +447,18 @@ def test_optional_read_proves_absent_parent_but_refuses_denied_listing():
     assert not f.writes
 
 
-@pytest.mark.parametrize('flag,label',[('ne','Noodle Extensions'),('me','Mapping Extensions'),('chroma','Chroma')])
-def test_extension_refusal_names_requirement_and_difficulty(monkeypatch,tmp_path,flag,label):
+@pytest.mark.parametrize('flag',['ne','me','chroma'])
+def test_declared_mods_reach_the_archive_check_instead_of_stopping_the_download(monkeypatch,tmp_path,flag):
+    # One modded difficulty must not hide the others; the archive decides what can be installed.
     import urllib.request
+    asked=[]
     class Response(io.BytesIO):
         def geturl(self):return 'https://api.beatsaver.com/maps/id/a'
-    monkeypatch.setattr(urllib.request,'urlopen',lambda *a,**kw:Response(json.dumps({'versions':[{'diffs':[{'difficulty':'Expert',flag:True}]}]}).encode()))
-    with pytest.raises(ValueError,match=label+' in Expert'):
+    def urlopen(request,*args,**kwargs):
+        asked.append(getattr(request,'full_url',request))
+        if len(asked)>1:raise OSError('archive requested')
+        return Response(json.dumps({'versions':[{'hash':'a'*40,'downloadURL':'https://r2cdn.beatsaver.com/'+'a'*40+'.zip','diffs':[{'difficulty':'Expert',flag:True}]}]}).encode())
+    monkeypatch.setattr(urllib.request,'urlopen',urlopen)
+    with pytest.raises(OSError,match='archive requested'):
         app.download('a',tmp_path/'download')
-    assert not (tmp_path/'download').exists()
+    assert len(asked)==2

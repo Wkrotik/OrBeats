@@ -1,3 +1,36 @@
+## 0.5404 — Agreed changes, one metadata policy and one conversion path
+
+- Offer maps that cannot be converted 1:1 with an exact list of changes instead of refusing the
+  whole pack. Nothing changes without approval, which is bound to the map files and that list.
+  CLI: `--approve-changes CODE`. In the same sample, 17 of the 18 refused vanilla maps and 29 of
+  62 maps that use mods can now be installed this way. Note counts of kept difficulties are equal.
+- Redraw Chroma lighting with the game's own six light colours instead of only removing it. See
+  [map compatibility](../docs/native-map-expansion.md#chroma-lighting) for its limits.
+- Fix lost colour boosts in V2 maps. They were stored as ordinary light events, which the game
+  ignores. Remove and reinstall an affected song, such as BeatSaver 25b61, to get them.
+- Fix ScoreSaber lookups for V4 maps. The recorded hash described the converted copy, so scores
+  could never match. It now matches BeatSaver's published hash (checked on 183 maps, 5 of them V4).
+  Songs that are already installed keep their old record; remove and reinstall them to update it.
+- Remove 62 unused scripts, sources and tests of the replaced-slot era.
+- Fix false refusals of vanilla maps (issue #6). In a sample of 121 maps that BeatSaver
+  lists without mod requirements, clean imports rose from 72 to 103; 70 of the 72 that
+  already worked convert to identical content, and the other two gain their colour boosts.
+- Declare descriptive editor metadata once in `additive_metadata.py` for InfoV2, InfoV4 and
+  charts, in either spelling. Accept editor name/settings, song description/metadata, tool
+  provenance, characteristic icons and SongCore display messages. Declared requirements or
+  suggestions, enabled editor mods and unknown fields still refuse, now naming the field.
+- Accept a chain slice count of 1, which the map format documents as a head without links.
+  Zero still refuses. Not yet observed on PS4 hardware.
+- Accept an empty V2 keyword filter, fast V4 BPM regions already accepted for V3, and inert
+  chart-level index defaults on maps that need native chains.
+- Report an empty placeholder difficulty as not installed instead of refusing the pack when
+  another difficulty needs native data.
+- Name the unsupported characteristic and explain out-of-range colours.
+- Move the shipped importers from `development/scripts` to `tools` and import them normally;
+  they were separately loaded by path several times per process.
+- Split offline conversion into `additive_convert.convert()`, shared by installation and the
+  companion's map check. Malformed maps and undecodable audio now refuse with a reason.
+
 ## 0.5403 — Legacy editor metadata and actionable refusals
 
 - Normalize only validated V3 legacy editor cursor/bookmark aliases; reject

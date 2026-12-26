@@ -92,9 +92,9 @@ Sources/dumps/audio/bundles remain private ignored, only text metadata/tests sta
 ### Full vanilla V2 source import (offline, explicit experimental opt-in)
 
 ```sh
-.venv/bin/python orbeats/development/scripts/import_v2_additive.py \
+.venv/bin/python orbeats/tools/import_v2_additive.py \
   --experimental --source path/to/extracted/map --output temp/new-normalized-map
-.venv/bin/python orbeats/development/scripts/prepare_additive_bundle.py \
+.venv/bin/python orbeats/tools/prepare_additive_bundle.py \
   --experimental --song-dir temp/new-normalized-map \
   --template orbeats/custom_songs/quick_test.bundle \
   --output temp/new-prepared-map
@@ -125,15 +125,15 @@ From `/home/neo/Projects/beat-saber-deluxe-additive`, using the project venv:
 
 ```sh
 # Choose NEW, nonexistent output directories each time; no overwrite option.
-.venv/bin/python orbeats/development/scripts/prepare_additive_bundle.py \
+.venv/bin/python orbeats/tools/prepare_additive_bundle.py \
   --experimental --generate-probe temp/my-additive-source
 
-.venv/bin/python orbeats/development/scripts/prepare_additive_bundle.py \
+.venv/bin/python orbeats/tools/prepare_additive_bundle.py \
   --experimental --song-dir temp/my-additive-source \
   --template orbeats/custom_songs/quick_test.bundle \
   --output temp/my-additive-candidate
 
-.venv/bin/python orbeats/development/scripts/prepare_additive_bundle.py \
+.venv/bin/python orbeats/tools/prepare_additive_bundle.py \
   --experimental --verify temp/my-additive-candidate
 ```
 

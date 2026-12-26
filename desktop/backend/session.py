@@ -76,6 +76,10 @@ class Session:
                     self._mutations -= 1
 
     async def guard(self, request, call_next):
+        # Phone requests come from the companion's own gate, which already checked host, origin
+        # and pairing. They still count as work, so closing the app waits for or refuses them.
+        if request.scope.get("orbeats.phone"):
+            return await self._forward(request, call_next)
         if request.headers.get("host") != self.host:
             return JSONResponse({"detail": "Invalid desktop host"}, status_code=403)
         # A single-use bootstrap exchanges the pipe secret for an HttpOnly cookie.
@@ -109,10 +113,14 @@ class Session:
                 return JSONResponse(
                     {"detail": "Invalid desktop origin"}, status_code=403
                 )
-            with self.mutation() as accepted:
-                if not accepted:
-                    return JSONResponse(
-                        {"detail": "Finishing work before closing"}, status_code=423
-                    )
-                return await call_next(request)
-        return await call_next(request)
+        return await self._forward(request, call_next)
+
+    async def _forward(self, request, call_next):
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return await call_next(request)
+        with self.mutation() as accepted:
+            if not accepted:
+                return JSONResponse(
+                    {"detail": "Finishing work before closing"}, status_code=423
+                )
+            return await call_next(request)

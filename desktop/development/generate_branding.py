@@ -25,8 +25,15 @@ def main():
     image = Image.open(io.BytesIO(value)).convert("RGBA")
     image.save(ROOT / "desktop/src-tauri/icons/icon.png", optimize=True)
     subprocess.run([sys.executable, str(ROOT / "desktop/development/make_windows_icon.py")], check=True)
+    # Phone home-screen icons need an opaque background and room for the system's own mask.
+    for size in (180, 192, 512):
+        inner = round(size * 0.68)
+        logo = image.resize((inner, inner), Image.Resampling.LANCZOS)
+        tile = Image.new("RGBA", (size, size), "#101714")
+        tile.alpha_composite(logo, ((size - inner) // 2,) * 2)
+        tile.convert("RGB").save(ROOT / f"orbeats/webapp/static/orbeats-{size}.png", optimize=True)
     subprocess.run([sys.executable, str(ROOT / "orbeats/development/scripts/generate_plugin_branding.py")], check=True)
-    print("Generated SVG copies, transparent desktop PNG/ICO and embedded plugin logo")
+    print("Generated SVG copies, phone icons, transparent desktop PNG/ICO and embedded plugin logo")
 
 
 if __name__ == "__main__":

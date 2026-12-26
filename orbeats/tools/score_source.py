@@ -44,7 +44,7 @@ def encode(song, source_sha1):
     return payload + checksum(payload)
 
 
-def publish(ftp, api, song, source_sha1, run):
+def publish(ftp, api, song, source_sha1, run, superseded=None):
     # Closed-title only, immutable stage/readback/rename. Never overwrite a
     # conflicting identity, and never alter a descriptor or library to repair it.
     content = encode(song, source_sha1)
@@ -52,7 +52,7 @@ def publish(ftp, api, song, source_sha1, run):
     api.closed(ftp)
     existing = api.read(ftp, path, SIZE + 1, missing=True)
     if existing is not None:
-        if existing != content:
+        if existing != content and (superseded is None or existing != encode(song, superseded)):
             raise ValueError("conflicting original score identity; refusing overwrite. Automatic replacement of a retained score record is not supported; existing score data was preserved")
         return
     staged = api.stage(ftp, path, content, run)

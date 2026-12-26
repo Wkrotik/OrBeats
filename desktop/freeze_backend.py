@@ -82,8 +82,6 @@ def main():
         str(ROOT / "orbeats/webapp"),
         "--paths",
         str(ROOT / "orbeats/tools"),
-        "--paths",
-        str(ROOT / "orbeats/development/scripts"),
         "--add-data",
         str(output / "runtime") + ":runtime",
     ]
@@ -93,6 +91,7 @@ def main():
     modules = [
         "server",
         "companion_api",
+        "phone_access",
         "library_manager",
         "extras_manager",
         "release_updates",
@@ -113,6 +112,10 @@ def main():
         "additive_library",
         "additive_lighting",
         "additive_modes",
+        "additive_metadata",
+        "additive_adapt",
+        "additive_chroma",
+        "additive_convert",
         "additive_presentation",
         "additive_v3_native",
         "additive_v4_native",
@@ -121,6 +124,7 @@ def main():
         "import_v4_additive",
         "prepare_additive_bundle",
         "prepare_additive_media",
+        "validate_setup_template",
         "download_beatsaver_songs",
     ]
     for module in modules:
@@ -139,6 +143,7 @@ def main():
         "soundfile",
         "UnityPy",
         "fsb5",
+        "segno",
         "lz4",
     ]:
         command += ["--collect-all", package]

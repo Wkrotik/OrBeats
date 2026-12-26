@@ -183,6 +183,11 @@ def test_sidecar_publication_is_immutable_closed_title_and_readback():
     assert api.renames == 1
     with pytest.raises(ValueError, match="conflicting.*not supported.*preserved"):
         module.publish(api, api, song, "d" * 40, "run")
+    # The wrong hash that older releases stored for V4 maps is kept, but no longer blocks a repeated import.
+    module.publish(api, api, song, "d" * 40, "run", superseded="c" * 40)
+    assert api.renames == 1 and api.files == {"/additive/" + song["id"] + "-score-source.bin": module.encode(song, "c" * 40)}
+    with pytest.raises(ValueError, match="conflicting"):
+        module.publish(api, api, song, "d" * 40, "run", superseded="e" * 40)
     api = API()
     api.corrupt = True
     with pytest.raises(ValueError, match="readback"):
@@ -211,7 +216,7 @@ def test_source_exchange_is_packaged_and_library_is_published_last():
     assert '"tools/score_source.py"' in resources
     text = (ROOT / "orbeats/tools/additive_companion.py").read_text()
     assert text.index("score_source.publish(ftp", text.index("metadata = source_metadata")) < text.index("commit_library(ftp, candidate")
-    assert "source_sha1 = score_source.original_hash(source" in text
+    assert "source_sha1 = score_source.original_hash(downloaded" in text
 
 
 def test_withdrawn_offset_is_not_built_or_initialized():
