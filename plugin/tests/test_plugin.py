@@ -1,0 +1,157 @@
+"""The plugin's code on this computer, against stand-ins for the console and for the game's objects. No console, no network."""
+import copy
+import hashlib
+import json
+import re
+import struct
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from conftest import NATIVE, PLUGIN
+
+DATA = Path(__file__).parent / "data"
+
+
+# ---- Songs -------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["additive_menu_files", "additive_menu_media", "additive_module_symbols", "additive_song_packs", "bundle_check", "routes"])
+def test_songs(run, name):
+    assert b"pass" in run(name).stdout
+
+
+def test_a_pack_must_be_published_as_an_object_and_not_as_a_pointer_to_it(tmp_path):
+    """This mistake once crashed the real game. The stand-in must refuse it."""
+    good = "a.field_set_value(model, mf[i], prepared[i]);"
+    for header in (PLUGIN / "include").glob("additive_*.h"):
+        text = header.read_text()
+        assert header.name != "additive_song_packs.h" or text.count(good) == 1
+        (tmp_path / header.name).write_text(text.replace(good, good.replace("prepared", "&prepared")))
+    subprocess.run(["clang++", "-std=c++17", "-I" + str(tmp_path), "-I" + str(NATIVE), NATIVE / "additive_song_packs_test.cpp", "-o", tmp_path / "test"], check=True)
+    result = subprocess.run(["sh", "-c", "ulimit -c 0; exec ./test"], cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode and "reference field requires managed object" in result.stderr
+
+
+def fnv(data):
+    value = 14695981039346656037
+    for byte in data:
+        value = ((value ^ byte) * 1099511628211) & ((1 << 64) - 1)
+    return value
+
+
+def test_song_list(run, tmp_path):
+    raw = (DATA / "library.bin").read_bytes()
+    run("library_load", DATA / "library.bin")
+
+    def read(data, valid):
+        (tmp_path / "library.bin").write_bytes(data)
+        return run("read_library", tmp_path / "library.bin", "1" if valid else "0").stdout.decode()
+
+    text = read(raw, True)
+    assert text.count(".bundle") == 3 and "Café 🎵" in text and "environment=TimbalandEnvironment" in text and "modes=" in text
+    for bad in (raw[:-1], raw + b"x", raw[:16] + b"BAD!" + raw[20:], bytes(30), raw[:8]):
+        read(bad, False)
+
+    def resealed(body):
+        return raw[:8] + struct.pack("<IQ", len(body), fnv(body)) + body
+
+    read(resealed(raw[20:]), True)
+    read(resealed(struct.pack("<I", 9) + raw[24:]), False)  # Right checksum, wrong content.
+    read(resealed(raw[20:].replace("Café".encode(), b"Caf\xc0\x80")), False)
+
+
+# ---- Start, settings and the song template --------------------------------------------------------------
+@pytest.mark.parametrize("scenario", ["settings", "copy", "copy-from-app0", "not-asked", "failed-before", "no-song", "no-space"])
+def test_start(run, tmp_path, scenario):
+    run("start", scenario, tmp_path)
+
+
+def test_logo(run):
+    run("logo", run.folder / "logo.png", run.folder / "logo.png.new")
+    header = (PLUGIN / "include/orbeats_branding.h").read_text()
+    png = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", header))
+    assert png.startswith(b"\x89PNG\r\n\x1a\n") and png.endswith(b"IEND\xaeB`\x82")
+
+
+def test_version_is_in_the_changelog():
+    version = re.search(r'PLUGIN_VERSION "v([0-9.]+)"', (PLUGIN / "src/main.cpp").read_text())[1]
+    assert re.search(r"^## \[?v?" + re.escape(version), (PLUGIN / "CHANGELOG.md").read_text(), re.M)
+
+
+# ---- Extras ---------------------------------------------------------------------------------------------
+SCENARIOS = {
+    "extras_startup": "late immediate timeout duplicate list-error count-bound info-error name-invalid segments-zero segments-bound rx sleep-error "
+    "create-error cancel join-error health-guard health-callback health-callback-disabled health-callback-class health-callback-coroutine "
+    "promo-only promo-refused all-off only-promo only-scores",
+    "extras_promo": "normal repeat shared wrong-view wrong-banner derived-button cyclic-button wrong-button null-banner null-button field-missing "
+    "field-offset menu-alias bad-gameobject getter-missing getter-throws setter-missing setter-throws null-class null-name root-1 root-2 root-3 "
+    "root-4 root-5 root-6 profile-range profile-overflow",
+    "extras_worker": "latest cancel stop ttl rate missing bound",
+    "extras_transport": "normal modules-present send-error ssl-error diagnostic-error no-logger unsupported-retry tls-policy-error "
+    "resolve-timeout-error ten fifty empty chunks faults identity cancel-before cancel-read cancel-second send-deadline read-deadline "
+    "time-backwards 404 429 redirect 500 oversize json changed invalid-count",
+}
+
+
+@pytest.mark.parametrize("name,scenario", [(name, s) for name, all in SCENARIOS.items() for s in all.split()])
+def test_extras(run, name, scenario):
+    run(name, scenario)
+
+
+@pytest.mark.parametrize("name", ["extras_health_activation", "extras_ui", "extras_lifecycle", "health_guard"])
+def test_extras_with_the_games_objects(run, name):
+    run(name)
+
+
+def test_score_identity(run):
+    run("score_source", DATA / "score-source.bin")
+
+
+# ---- ScoreSaber's answers are untrusted input --------------------------------------------------------------
+def page():
+    row = {"modifiedScore": 99999, "fullCombo": True, "leaderboardPlayerInfo": {"name": "<b>Player</b>\u202e\n\t"}}
+    return {"metadata": {"total": 108, "page": 1, "itemsPerPage": 12}, "scores": [{"rank": n + 1, **copy.deepcopy(row)} for n in range(12)]}
+
+
+def decode(run, value, *mode):
+    return run("extras_scores", *mode, input=value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode()).stdout
+
+
+def test_scores(run):
+    decode(run, page())
+    for name, expected in (("日本語 🎵", "日本語 🎵"), ("🙂" * 100, "🙂" * 64), ("\u2066\u202e\n", "Unknown player")):
+        value = page()
+        value["scores"][0]["leaderboardPlayerInfo"]["name"] = name
+        assert decode(run, value, "name").decode().rstrip("\n") == expected
+
+
+@pytest.mark.parametrize("where,key,value", [
+    ("metadata", "page", 2), ("metadata", "itemsPerPage", 100), ("metadata", "total", -1), ("metadata", "total", True), ("metadata", "total", 11),
+    ("row", "rank", 2), ("row", "modifiedScore", -1), ("row", "modifiedScore", 2**31), ("row", "modifiedScore", 1.5), ("row", "modifiedScore", True),
+    ("row", "modifiedScore", "99999"), ("row", "fullCombo", 1), ("player", "name", None), ("player", "name", {}), ("player", "name", "x" * 4097),
+    ("rows", "add", None), ("rows", "remove", None),
+])
+def test_unexpected_scores_are_refused(run, where, key, value):
+    data = page()
+    rows = data["scores"]
+    if where == "rows":
+        rows.append(copy.deepcopy(rows[0])) if key == "add" else rows.pop()
+    else:
+        {"metadata": data["metadata"], "row": rows[0], "player": rows[0]["leaderboardPlayerInfo"]}[where][key] = value
+    decode(run, data, "bad")
+
+
+@pytest.mark.parametrize("change", [
+    lambda raw: raw[:-4], lambda raw: raw + b"evil", lambda raw: raw.replace(b'"rank": 1,', b'"rank": 1,"rank": 1,', 1),
+    lambda raw: raw.replace(b"Player", b"\xff", 1), lambda raw: raw.replace(b"Player", b"\x00", 1), lambda raw: raw + b" " * (512 * 1024),
+    lambda raw: b"[" * 32 + b"0" + b"]" * 32, lambda raw: b"", lambda raw: raw.replace(b"Player", b"\\ud800", 1),
+    lambda raw: raw.replace(b'"rank"', b'"rank\\u0000extra"', 1), lambda raw: raw.replace(b"Player", b"Pla\\u0000yer", 1),
+], ids=["truncated", "trailing", "duplicate-key", "invalid-utf8", "nul", "oversized", "deep", "empty", "surrogate", "nul-key", "nul-name"])
+def test_damaged_answers_are_refused(run, change):
+    decode(run, change(json.dumps(page()).encode()), "bad")
+
+
+def test_third_party_json_parser_is_unmodified():
+    vendor = PLUGIN / "third_party/cjson"
+    for name, checksum in json.loads((vendor / "source.json").read_text())["files"].items():
+        assert hashlib.sha256((vendor / name).read_bytes()).hexdigest() == checksum

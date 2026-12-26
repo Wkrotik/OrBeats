@@ -1,0 +1,59 @@
+// The installed songs: the plugin's library file and the files next to it.
+#pragma once
+#include "bundle.h"
+#include "importer.h"
+
+namespace orb {
+
+inline const std::string GAME = "/data/GoldHEN/AFR/CUSA12878", BASE = GAME + "/additive";
+inline constexpr size_t MAX_SONGS = 64;
+
+struct FileCheck {
+    uint32_t bytes = 0;
+    uint64_t fnv = 0;
+};
+struct Stats {
+    uint32_t notes = 0, bombs = 0, walls = 0;
+    float njs = 0, offset = 0;
+};
+struct ModeStats {
+    uint32_t mask = 0;
+    std::array<Stats, 5> rows{};
+};
+struct Entry {
+    std::string id, title, author, sha256, stage;  // An empty stage is the standard one.
+    FileCheck bundle, cover, preview;
+    float bpm = 0, duration = 0, previewSeconds = 0;
+    std::array<ModeStats, 5> modes{};  // Standard first.
+    float lufs = -14, offset = 0;
+    std::array<std::array<std::optional<std::array<float, 4>>, 9>, 5> palettes{};
+
+    std::string bundlePath() const { return BASE + "/" + id + ".bundle"; }
+    std::string mediaFolder() const { return BASE + "/" + id + "-media"; }
+    bool hasPalettes() const;
+};
+Bytes encodeLibrary(const std::vector<Entry>& songs);
+std::vector<Entry> decodeLibrary(const Bytes& data);
+Bytes scoreRecord(const Entry& song, const std::string& mapHash);
+
+struct Installed {
+    Entry entry;
+    std::string mapId, mapHash;        // Empty for songs that did not come from BeatSaver.
+    std::string mapper;
+    std::vector<std::string> changes;  // What was changed to install it.
+};
+
+// Everything here reads and writes through platform.h. Failed writes leave the previous library in place.
+void replaceFile(const std::string& path, const Bytes& data);  // Staged, read back, then renamed.
+std::vector<Entry> loadLibrary();
+std::vector<Installed> loadInstalled();
+
+struct Prepared {
+    Entry entry;
+    Bytes bundle, cover, preview, details, score;
+};
+Prepared prepareSong(const Files& files, const Converted& made, const Bytes& templateBundle, const Bytes& details, const std::string& mapHash);
+void installSong(const Prepared& song, const std::string& replacesId);  // replacesId: an older version of the same map, or empty.
+size_t removeSongs(const std::vector<std::string>& ids);                // All or none. Returns how many bytes became free.
+
+}  // namespace orb

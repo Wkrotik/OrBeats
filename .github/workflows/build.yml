@@ -1,0 +1,40 @@
+name: Build and test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm zstd python3-pytest
+          ./setup-tools.sh
+      - name: Plugin
+        run: make -C plugin -j4 && make -C plugin check
+      - name: App, and its tests without game files
+        run: |
+          make -s -C app -j4 host pkg build/run_ps4_program
+          python3 -m pytest -q -p no:cacheprovider app/tests/test_app.py
+      # Unsigned test build. A release is made by hand after testing on a console.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OrBeats
+          path: |
+            app/build/OrBeats-*.pkg
+            app/build/release-manifest.json
+            plugin/orbeats.prx
+          retention-days: 14
+          if-no-files-found: error

@@ -1,0 +1,150 @@
+// The app's screens. The same code runs on the PS4 and, for tests, on a computer.
+#pragma once
+#include "beatsaver.h"
+#include "library.h"
+#include "settings.h"
+#include "setup.h"
+#include "worker.h"
+
+namespace orb {
+
+enum Button : uint32_t { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, CROSS = 16, CIRCLE = 32, SQUARE = 64, TRIANGLE = 128, L1 = 256, R1 = 512 };
+
+class App {
+public:
+    App();
+    ~App();
+    void update(uint32_t held, double seconds);  // Every frame, with the buttons that are down.
+    bool draw(Canvas& canvas);                   // False when the picture on screen is still right.
+    bool working();                              // Something is loading or being installed.
+
+    // The system keyboard belongs to the platform: open it when this is set, then call typed().
+    struct Keyboard {
+        std::string title, text;
+    };
+    std::optional<Keyboard> keyboard;
+    void typed(const std::optional<std::string>& text);
+    void useMove(bool on) { dirty |= on != moveInUse, moveInUse = on; }  // Which controller the hints are for.
+    void message(const std::string& title, const std::string& text, bool warning = true);
+
+private:
+    enum Tab { DISCOVER, LIBRARY, SETTINGS };  // The last one is "Setup" until everything is in place.
+    struct Dialog {
+        std::string title;
+        std::vector<std::string> paragraphs, points;  // Points are drawn as a list.
+        std::vector<std::string> buttons;             // The first one is focused.
+        std::function<void(int)> chosen;              // Circle chooses the last button.
+        bool warning = false;
+        int focus = 0, scroll = 0;
+    };
+    struct Pending {  // A converted map that waits for the player's agreement or for saving.
+        MapCard card;
+        Files files;
+        Converted made;
+        std::string replaces;
+    };
+    enum class Step { None, Downloading, Converting, Saving, Removing };
+    struct Action {
+        std::string label;
+        std::function<void()> run;
+        bool main = false;
+    };
+
+    // Moving around
+    void press(uint32_t button);
+    void openTab(int next);
+    void openMap(const MapCard& card);
+    void moveInGrid(uint32_t button, int count);
+    int& focus() { return focusOf[tab]; }
+    std::vector<Action> mapActions();
+    std::vector<Action> setupActions();
+    struct Row {  // Of the Settings page.
+        std::string group, title, text;
+        bool Settings::*field = nullptr;  // A switch, or
+        Action action;                    // a button.
+    };
+    std::vector<Row> settingRows();
+    void flip(bool Settings::*field);
+
+    // Compatibility
+    Verdict verdictOf(const MapCard& card);
+    void refreshShown();
+
+    // Work
+    void startSearch();
+    void loadMore();
+    void reloadLibrary();
+    void reloadSetup();
+    void install(const MapCard& card);
+    void save(std::shared_ptr<Pending> pending);
+    void remove(const std::vector<Installed>& chosen);
+    void setUp();
+    void checkUpdates();
+    const Installed* installedMap(const std::string& mapId) const;
+
+    // Drawing
+    void drawHeader(Canvas& c);
+    void drawDiscover(Canvas& c);
+    void drawLibrary(Canvas& c);
+    void drawSetup(Canvas& c);
+    void drawSettings(Canvas& c);
+    void drawBadge(Canvas& c, float x, float y, float radius, Fit fit);
+    void drawMap(Canvas& c);
+    void drawDialog(Canvas& c);
+    struct Card {
+        std::string title, line, cover;
+        bool installed = false;
+        Fit fit = Fit::Unknown;
+        std::optional<bool> marked;  // While songs are being selected.
+    };
+    void drawGrid(Canvas& c, Rect area, const std::vector<Card>& cards);
+    void drawCover(Canvas& c, const std::string& address, int x, int y, int size);
+    int drawButton(Canvas& c, int x, int y, const std::string& label, bool focused, bool main);
+    void drawHints(Canvas& c, const std::vector<std::pair<Button, std::string>>& hints);
+    int drawKey(Canvas& c, Button button, int x, int y);
+    void drawSpinner(Canvas& c, float x, float y, float radius);
+    void drawEmpty(Canvas& c, const std::string& title, const std::string& text);
+
+    Font medium, bold;
+    Picture headerLogo;
+    Worker worker;
+    Covers covers;
+    Checks checks;
+
+    double now = 0, repeatAt = 0;
+    uint32_t before = 0;
+    bool dirty = true, moveInUse = false;
+
+    Tab tab = DISCOVER;
+    int focusOf[3] = {};
+    double scrollOf[3] = {};  // Follows the focus smoothly.
+    std::optional<Dialog> dialog;
+
+    Search query;
+    std::vector<MapCard> found;
+    std::vector<size_t> shown;  // The ones on the page: without maps that are hidden.
+    int nextPage = 0, searchNumber = 0;
+    bool searching = false, searchEnded = false;
+    std::string searchError;
+
+    std::vector<Installed> songs;
+    std::string libraryError;
+    bool selecting = false;
+    std::vector<std::string> marked;  // Ids of the selected songs.
+    size_t removing = 0;
+
+    std::optional<MapCard> map;  // The open map page.
+    bool mapFromLibrary = false, mapJustInstalled = false;
+    std::string newerHash;       // BeatSaver has another version of the open, installed map.
+    int mapFocus = 0;
+    Step step = Step::None;
+
+    std::vector<MapCard> cards;  // For songs in the library, in the same order.
+
+    Settings settings;
+    SetupState setup;
+    bool setupKnown = false, settingUp = false, checkingUpdates = false, updatesChecked = false;
+    std::string updateError;
+};
+
+}  // namespace orb

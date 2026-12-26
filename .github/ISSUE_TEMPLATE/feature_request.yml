@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a focused improvement to the companion or plugins.
+description: Suggest a focused improvement to the app or the plugin.
 title: "[Feature]: "
 body:
   - type: markdown
@@ -12,12 +12,11 @@ body:
     attributes:
       label: Area
       options:
-        - Companion app / library management
-        - Main plugin / map support
-        - Extras plugin
-        - Installation / recovery / compatibility
-        - Documentation / developer tooling
-        - Other
+        - The app
+        - Map support
+        - Something in the game (plugin)
+        - Documentation
+        - Something else
     validations:
       required: true
   - type: textarea
@@ -38,7 +37,7 @@ body:
     id: alternatives
     attributes:
       label: Alternatives and compatibility considerations
-      description: Include existing workarounds and any impact on stock songs/DLC, custom libraries, recovery, supported game builds or older installations. Leave unknowns explicit.
+      description: Include existing workarounds and any impact on stock songs/DLC, or installed songs. Leave unknowns explicit.
   - type: textarea
     id: references
     attributes:

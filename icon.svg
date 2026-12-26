@@ -1,13 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <title>Green audio waveform icon</title>
-  <g fill="none" stroke="#ABE28F" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="128" cy="128" r="99.5"/>
-  </g>
-  <g fill="#ABE28F">
-    <rect x="66" y="110" width="14" height="37" rx="7"/>
-    <rect x="94" y="93" width="14" height="71" rx="7"/>
-    <rect x="122" y="74" width="14" height="109" rx="7"/>
-    <rect x="150" y="93" width="14" height="71" rx="7"/>
-    <rect x="178" y="110" width="14" height="37" rx="7"/>
-  </g>
+  <title>OrBeats</title>
+  <path fill="#FF4154" d="M62.21 223.96A106 106 0 0 1 168.21 40.36L137.21 94.06A44 44 0 0 0 93.21 170.27Z"/>
+  <path fill="#2D8CFF" d="M87.79 215.64A106 106 0 0 0 193.79 32.04L162.79 85.73A44 44 0 0 1 118.79 161.94Z"/>
 </svg>

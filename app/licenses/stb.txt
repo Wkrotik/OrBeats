@@ -1,0 +1,3 @@
+stb_image, stb_truetype and stb_vorbis by Sean Barrett and contributors (https://github.com/nothings/stb)
+are in the public domain (www.unlicense.org) and are also offered under the MIT licence. The full text is at
+the end of each file in third_party/.

@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search existing issues and check the [installation guide](https://github.com/Wkrotik/OrBeats/blob/main/docs/getting-started.md) first.
+        Search existing issues and check the [README](https://github.com/Wkrotik/OrBeats#readme) first.
         Issues are PUBLIC. Redact IP addresses, usernames, personal paths, account IDs, tokens and other private data from logs and screenshots. Do not upload game files, songs, saves, console dumps or complete backups.
         Suspected security vulnerabilities should be discussed privately with the maintainer, not posted with exploit details here.
   - type: dropdown
@@ -13,38 +13,27 @@ body:
     attributes:
       label: Affected area
       options:
-        - Installation / update / removal / recovery
-        - Song import / conversion / library
-        - Main plugin / in-game behavior
-        - Extras plugin / leaderboards
-        - Desktop app / UI / connection
-        - Other / not sure
+        - Setup or update
+        - Searching, installing or removing maps
+        - A map looks or plays wrong
+        - Beat Saber crashes or the OrBeats pack is missing
+        - ScoreSaber scores and other extras in the game
+        - Something else
     validations:
       required: true
   - type: input
     id: versions
     attributes:
-      label: OrBeats versions and installation source
-      description: Give the app, main plugin and Extras versions if known; distinguish bundled and installed versions. Include the release tag or source commit.
-      placeholder: "App 0.1.13; main 0.8079; Extras 0.0009; GitHub release EXE"
-    validations:
-      required: true
-  - type: dropdown
-    id: platform
-    attributes:
-      label: Companion platform
-      options:
-        - Windows x64
-        - Linux x64
-        - Running from source
-        - Not applicable / other
+      label: OrBeats versions
+      description: The app shows both on its Settings page, under Updates.
+      placeholder: "OrBeats 0.2.0, plugin 0.8081"
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
       label: Environment
-      description: OS version/distro; PS4 model, firmware, GoldHEN version and Beat Saber title ID/patch when relevant. The currently supported game is CUSA12878 patch 2.04. Unknown values are fine; no console IP is needed.
+      description: PS4 model, firmware and GoldHEN version, and the title ID and version of Beat Saber. Only CUSA12878 version 2.04 is supported.
   - type: textarea
     id: reproduce
     attributes:
@@ -57,15 +46,10 @@ body:
     validations:
       required: true
   - type: textarea
-    id: recovery
-    attributes:
-      label: Installation / recovery details, if relevant
-      description: Which step failed? Was Beat Saber fully closed and GoldHEN FTP enabled? Was this a first install or an existing library (approximately how many songs)? What did the app report about rollback/recovery, and what was preserved or changed? Report only what you observed; do not repeat a destructive action just for this issue.
-  - type: textarea
     id: evidence
     attributes:
       label: Sanitized error messages, logs or screenshots
-      description: Include the exact error and nearby relevant lines. Review/redact before attaching; do not attach complete backups, game data or credentials.
+      description: The app writes /data/orbeats/log.txt, the plugin /data/GoldHEN/AFR/CUSA12878/log.txt. Review/redact before attaching; do not attach complete backups, game data or credentials.
   - type: checkboxes
     id: privacy
     attributes:

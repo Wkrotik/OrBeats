@@ -1,16 +1,14 @@
-# Source origin and privacy boundary
+# Where the source comes from
 
-OrBeats builds on Beat Saber Deluxe / BeatSaberPcCustomSongToPs4InstallConverter:
+The plugin builds on Beat Saber Deluxe / BeatSaberPcCustomSongToPs4InstallConverter by Chris Primeish and contributors:
 https://github.com/free5ty1e/BeatSaberPcCustomSongToPs4InstallConverter
-Inherited baseline commit: `60ca3a42d337c8c702e6b6f7872ac2c832f8c602`. GPL/upstream notices remain intact.
+Inherited baseline commit: `60ca3a42d337c8c702e6b6f7872ac2c832f8c602`. GPL and upstream notices remain intact.
 
-This repository starts with a reviewed source-only snapshot. Inherited Git history
-contained game-derived assets and personal development evidence and was deliberately
-not imported. The original local checkout/history remains intact.
+This repository started with a reviewed source-only snapshot. The inherited Git history contained game files and personal development notes and was
+deliberately not imported.
 
-No game bundles, metadata dumps, source songs, personal configuration, console
-backups, agent conversations, tool caches or locally built binaries are included.
-The stock-song catalog is empty: legacy replacement features requiring it need
-user-owned extraction. Additive setup obtains its template from the user's console.
-Tests needing owned inputs skip explicitly. Current CI artifacts are private testing
-candidates, not public releases or proof of PS4 playback/installer readiness.
+The app is written for OrBeats. `app/ps4/link.ld`, `app/ps4/startup.cpp` and `app/ps4/elf_check.py` are based on OpenOrbis. Third-party parts:
+mbedTLS (Apache-2.0), miniz (MIT), stb (public domain), dlmalloc (MIT-0), musl through OpenOrbis (MIT), cJSON (MIT) and the Archivo font (OFL-1.1).
+Their licences are in `app/licenses/` and `plugin/third_party/`.
+
+No game files, songs, personal settings, console backups or compiled programs are included. The song template comes from the user's own game.

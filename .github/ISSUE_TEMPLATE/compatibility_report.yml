@@ -22,21 +22,21 @@ body:
     id: versions
     attributes:
       label: Exact builds tested
-      description: App, installed main/Extras versions and release tag or commit. If testing a development build, identify it explicitly.
+      description: App and plugin version from the Settings page, and the commit for a build of your own. If testing a development build, identify it explicitly.
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
       label: Hardware and software setup
-      description: OS version/distro and packaging format; PS4 model/firmware, GoldHEN version and Beat Saber title ID/patch for console tests. Say which fields are unknown or not applicable. No console IP is needed.
+      description: PS4 model and firmware, GoldHEN version, and the title ID and version of Beat Saber.
     validations:
       required: true
   - type: textarea
     id: coverage
     attributes:
       label: Tests performed and observed results
-      description: Distinguish installation/readback, game startup, library browsing, previews, gameplay and Extras. For each tested step, state what actually happened; mark untested steps explicitly. For map tests, use public BeatSaver keys/difficulties rather than files.
+      description: For example setup, installing, starting the game, previews, playing, scores, PS Move. For each tested step, state what actually happened; mark untested steps explicitly. For map tests, use public BeatSaver keys/difficulties rather than files.
     validations:
       required: true
   - type: textarea

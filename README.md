@@ -1,72 +1,63 @@
 <div align="center">
 
-<img src="icon.svg" width="112" height="112" alt="OrBeats logo">
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/orbeats-logo-dark.svg"><img src="docs/images/orbeats-logo-light.svg" width="420" alt="OrBeats"></picture></h1>
 
-# OrBeats
+**Custom songs for Beat Saber on PS4, installed on the PS4 itself.**
 
-**Custom songs for Beat Saber on PS4.**
-
-Browse BeatSaver, build your library, and play without replacing the original soundtrack or DLC.
-
-[![Get started](https://img.shields.io/badge/Get_started-ABE28F?style=for-the-badge&logoColor=101813)](docs/installation.md)
-[![Builds](https://img.shields.io/badge/Windows_%26_Linux-Builds-26382C?style=for-the-badge)](https://github.com/Wkrotik/OrBeats/actions/workflows/private-build.yml)
-[![License](https://img.shields.io/badge/License-GPL--3.0-26382C?style=for-the-badge)](LICENSE)
-
-[Downloads](https://github.com/Wkrotik/OrBeats/releases/latest) · [Installation](docs/installation.md) · [Map support](docs/native-map-expansion.md) · [Development](docs/development.md)
+[Download](https://github.com/Wkrotik/OrBeats/releases/latest) · [Which maps work](docs/maps.md) · [Build it yourself](docs/development.md) · [Report a problem](https://github.com/Wkrotik/OrBeats/issues/new/choose)
 
 </div>
 
-## Your next session, made simple
-
-- **Discover maps** with BeatSaver search, previews, filters and difficulty details.
-- **Install from your computer** with a Windows or Linux companion—no rebuilding the plugin for each song.
-- **Manage your library** with queued imports, installation logs and individual or bulk removal.
-- **Keep the originals**: custom songs live in their own **OrBeats** pack alongside stock songs and DLC.
-- **Add optional Extras** for health-warning auto-dismiss and a read-only top-ten
-  ScoreSaber leaderboard on supported custom maps.
-- **Check for updates** to the companion and both plugins from the official repository.
-- **Make it yours** with light and dark themes.
+OrBeats is a PS4 app. It finds maps on [BeatSaver](https://beatsaver.com), converts them and adds them to Beat Saber as a pack of their own.
+You don't need a computer, and the game's own songs and DLC stay as they are.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/companion-dark.png" alt="OrBeats Discover page in dark mode"><br><sub>Discover · dark theme</sub></td>
-<td width="50%"><img src="docs/images/companion-light.png" alt="OrBeats custom-song library in light mode"><br><sub>Your library · light theme</sub></td>
+<td width="50%"><img src="docs/images/library.png" alt="Selecting songs in the library"><br><sub>Library, with invented sample songs</sub></td>
+<td width="50%"><img src="docs/images/settings.png" alt="The Settings page with its switches"><br><sub>Settings</sub></td>
 </tr>
 </table>
 
-<sub>Screenshots show the companion with illustrative sample maps, not an active console session.</sub>
+## What you need
 
-## Get started
+- A PS4 with [GoldHEN](https://github.com/GoldHEN/GoldHEN) and its plugins turned on
+- Beat Saber **CUSA12878, version 2.04**. Other regions and versions don't work.
+- An internet connection on the PS4
 
-You need **Beat Saber CUSA12878, patch 2.04**, on a PS4 with **GoldHEN plugin support and FTP enabled**, plus a Windows x64 or Linux x64 computer. Other game builds are not supported.
+## Install
 
-1. Open the companion and enter your PS4's IP address in **Console & settings**.
-2. Follow the [first-time setup guide](docs/installation.md) for the plugin **and conversion template**. FTP connection alone is not enough; a fresh setup needs data from your own game. The guided first-time setup is included in 0.1.20; existing validated templates are reused without another extraction.
-3. Find a map, add it to Downloads and start the queue.
-4. Once installation finishes, launch Beat Saber and open the **OrBeats** pack.
+1. Download `OrBeats-<version>.pkg` from the [latest release](https://github.com/Wkrotik/OrBeats/releases/latest) and install it like any other package.
+2. Open OrBeats and choose **Install the plugin**.
+3. Close the app and start Beat Saber once. Wait for the message **“OrBeats is ready”**, then close the game. New songs are built from a copy of
+   one of the game's own songs, and only the game can open it.
+4. Open OrBeats again, pick a map and install it. It is in the **OrBeats** pack the next time you start Beat Saber.
 
-**On your phone:** turn on **Console & settings → Use on your phone**, then scan the QR code with an Android phone or iPhone on the same Wi-Fi. The phone controls OrBeats on your computer, which must stay on.
+Coming from the desktop app? Install the package and choose **Update the plugin**. Your songs stay installed, and the separate Extras plugin is
+replaced: it is part of the main plugin now.
 
-**Fully close Beat Saber before installing, removing songs or updating plugins.** OrBeats checks that the title is closed before writing console files.
+## Use
 
-## Map support
+Every map in **Discover** gets a badge:
 
-OrBeats imports supported vanilla **V2, V3 and V4** maps, including supported arcs, chains and lighting. Maps that fit are converted 1:1. If a map contains something the PS4 cannot do, OrBeats lists exactly what it would remove or leave out and asks before adding it to the queue.
+| Badge | Meaning |
+|---|---|
+| Green check | **Plays fully.** The map is converted 1:1. |
+| Amber i | **Plays with changes.** Something is left out, for example custom light effects. OrBeats lists every change and asks before it installs the map. |
+| Grey bar | **Not supported.** The map needs mods that the PS4 can't run. These maps are hidden unless you show them in Settings. |
 
-The library supports **up to 64 custom songs**. Chroma lighting is redrawn with the lights the PS4 has, and other Chroma and Cinema effects can be removed so the map still plays; difficulties that need Noodle Extensions or Mapping Extensions are left out. See the [compatibility guide](docs/native-map-expansion.md) for precise requirements and limits.
+- **Search** by song, artist, mapper or BeatSaver ID.
+- **Library** shows your songs. Press Square to select several or all of them and remove them together. There is room for 64 songs.
+- **Settings** has switches for what the plugin does in the game: your songs, ScoreSaber scores, skipping the health warning and hiding the shop
+  banner. Changes apply the next time the game starts.
+- **PS Move:** hold the Move button and turn your wrist to browse, and pull the trigger to select. Select and Start change the page.
 
-## Documentation
-
-- [Installation and everyday use](docs/installation.md)
-- [Map compatibility](docs/native-map-expansion.md)
-- [Building and contributing](docs/development.md)
-- [Report a bug, request a feature or share a compatibility test](https://github.com/Wkrotik/OrBeats/issues/new/choose)
-- [CLI, file formats and recovery](docs/additive-companion.md)
-- [Desktop packaging](desktop/README.md)
-- [Plugin changelog](orbeats/CHANGELOG-PLUGIN.md) · [Companion changelog](orbeats/webapp/CHANGELOG-WEBAPP.md)
+If something goes wrong, `/data/orbeats/log.txt` (the app) and `/data/GoldHEN/AFR/CUSA12878/log.txt` (the plugin) say what happened. After a plugin
+update, the one before it is kept as `/data/orbeats/previous-orbeats.prx`.
 
 ## Credits and license
 
-Developed by **Wkrotik**, building on [Beat Saber Deluxe by Chris Primeish and contributors](https://github.com/free5ty1e/BeatSaberPcCustomSongToPs4InstallConverter). OrBeats retains and modifies upstream code under [GPL-3.0](LICENSE).
+Developed by **Wkrotik**, building on [Beat Saber Deluxe by Chris Primeish and contributors](https://github.com/free5ty1e/BeatSaberPcCustomSongToPs4InstallConverter).
+OrBeats retains and modifies upstream code under [GPL-3.0](LICENSE). See also [where the source comes from](SOURCE_ORIGIN.md).
 
-Thanks to the GoldHEN, OpenOrbis, BeatSaver and UnityPy projects. OrBeats is not affiliated with Beat Games, Meta or Sony. Game files, music and DLC are not distributed; song creators retain the rights to their work.
+Thanks to the GoldHEN, OpenOrbis and BeatSaver projects. OrBeats is not affiliated with Beat Games, Meta or Sony. Game files, music and DLC are not
+distributed; song creators retain the rights to their work.

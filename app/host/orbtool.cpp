@@ -1,0 +1,248 @@
+// Runs the PS4 app's own code on this computer, for comparisons and memory checks.
+#include <dirent.h>
+#include <sys/stat.h>
+
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+
+#include "app.h"
+#include "beatsaver.h"
+#include "check.h"
+#include "image.h"
+#include "library.h"
+#include "platform.h"
+#include "setup.h"
+
+using namespace orb;
+
+static Bytes readLocal(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw Refuse("cannot read " + path);
+    return Bytes(std::istreambuf_iterator<char>(in), {});
+}
+static void writeLocal(const std::string& path, const Bytes& data) { std::ofstream(path, std::ios::binary) << data; }
+static void addFolder(Files& out, const std::string& path, const std::string& prefix) {
+    DIR* dir = opendir(path.c_str());
+    if (!dir) throw Refuse("cannot open " + path);
+    while (dirent* e = readdir(dir)) {
+        std::string name = e->d_name, full = path + "/" + name;
+        struct stat s;
+        if (name == "." || name == ".." || stat(full.c_str(), &s)) continue;
+        if (S_ISDIR(s.st_mode)) addFolder(out, full, prefix + name + "/");
+        else out[prefix + name] = readLocal(full);
+    }
+    closedir(dir);
+}
+static Files loadMap(const std::string& path) {
+    struct stat s;
+    if (!stat(path.c_str(), &s) && S_ISREG(s.st_mode)) return unzip(readLocal(path));
+    Files out;
+    addFolder(out, path, "");
+    return out;
+}
+static Value texts(const std::vector<std::string>& list) {
+    Array out;
+    for (auto& s : list) out.push_back(s);
+    return out;
+}
+
+// Prints one JSON line per map: what was refused, changed or written.
+static void convert(const std::string& path, const std::string& templatePath, const std::string& outFolder) {
+    std::string id = path.substr(path.find_last_of('/') + 1);
+    Value report(Object{{"map", id}});
+    try {
+        Files files = loadMap(path);
+        Converted made = convertMap(files);
+        const Song& song = made.song;
+        report.set("fingerprint", song.fingerprint), report.set("title", song.title), report.set("author", song.author), report.set("bpm", song.bpm), report.set("stage", song.stage);
+        report.set("changes", texts(made.changes)), report.set("notices", texts(song.notices));
+        report.set("original_audio", made.audio.original), report.set("frames", made.audio.frames), report.set("rate", made.audio.rate);
+        report.set("fsb", sha256(made.audio.fsb));
+        Value stats(Object{});
+        for (const Level& l : song.levels)
+            stats.set(mapKey(MODES[l.mode], DIFFS[l.difficulty]), Object{{"notes", l.notes}, {"bombs", l.bombs}, {"obstacles", l.walls}, {"njs", l.njs}, {"jump_offset", l.offset}});
+        report.set("stats", stats);
+        if (song.presentation) {
+            Array palettes;
+            for (const Palette& p : song.presentation->palettes) {
+                Value one(Object{});
+                for (size_t i = 0; i < 9; ++i)
+                    if (p.colors[i]) one.set(COLORS[i], Array(p.colors[i]->begin(), p.colors[i]->end()));
+                palettes.push_back(one);
+            }
+            report.set("presentation", Object{{"lufs", song.presentation->lufs}, {"offset", song.presentation->offset}, {"colors", palettes}});
+        }
+        if (!templatePath.empty()) {
+            BundleSong b;
+            b.id = "bsd_additive_" + sha256(song.fingerprint + sha256(made.audio.fsb)).substr(0, 24);
+            b.cabSeed = song.fingerprint, b.fsb = &made.audio.fsb, b.rate = made.audio.rate, b.frames = made.audio.frames, b.vorbis = made.audio.original;
+            b.audioData = song.audioData;
+            for (const Level& l : song.levels) b.levels.push_back({l.mode, l.difficulty, l.chart, l.light});
+            writeLocal(outFolder + "/" + id + ".bundle", buildBundle(readLocal(templatePath), b));
+            report.set("id", b.id);
+        }
+    } catch (const Refuse& e) {
+        report.set("error", e.what());
+    }
+    printf("%s\n", writeJson(report).c_str());
+    fflush(stdout);
+}
+
+static Value verdictOf(const Verdict& v) {
+    static const char* const FITS[] = {"unknown", "exact", "changed", "refused"};
+    return Object{{"fit", FITS[int(v.fit)]}, {"notes", texts(v.notes)}};
+}
+// The compatibility check without the network: only the charts, and BeatSaver's rounded length.
+static void check(const std::string& path, int seconds) {
+    Files files = loadMap(path), music;
+    for (auto& [name, data] : files)
+        if (!endsWith(lower(name), ".dat")) data.swap(music[name]);
+    bool needed = false;
+    Value out = verdictOf(checkFiles(files, seconds, [&] {
+        needed = true;
+        for (auto& [name, data] : music)
+            if (endsWith(lower(name), ".egg") || endsWith(lower(name), ".ogg")) return data;
+        throw Refuse("no music");
+    }));
+    out.set("music", needed);
+    printf("%s\n", writeJson(out).c_str());
+}
+
+static void showSetup(const SetupState& s) {
+    const PluginState& p = s.plugin;
+    printf("%s\n", writeJson(Object{{"installed", p.installed}, {"bundled", p.bundled}, {"latest", p.latest}, {"offer", p.offer()}, {"enabled", p.enabled}, {"fits", p.fits}, {"template", int(s.songTemplate)}, {"ready", s.ready()}, {"problem", s.problem}}).c_str());
+}
+
+// The app's own steps against the fake PS4 folder in $ORBEATS_ROOT.
+static bool appCommand(const std::vector<std::string>& a) {
+    Http http;
+    const std::string& verb = a[0];
+    if (verb == "setup") {
+        SetupState state = checkSetup();
+        for (size_t i = 1; i < a.size(); ++i) {
+            if (a[i] == "latest") fetchLatest(http, state);
+            else if (a[i] == "plugin") installPlugin(&http, state), state = checkSetup();
+            else if (a[i] == "template") requestTemplate(), state = checkSetup();
+            else return false;
+        }
+        showSetup(state);
+    } else if (verb == "search" && a.size() == 4) {
+        for (const MapCard& m : search(http, {a[1], std::stoi(a[2])}, std::stoi(a[3])))
+            printf("%s | %s | %s | %s | %zu charts | %s\n", m.id.c_str(), m.title.c_str(), m.artist.c_str(), m.mapper.c_str(), m.charts.size(), m.playable ? "playable" : "needs mods");
+    } else if (verb == "install" && a.size() >= 2) {  // A folder, or a BeatSaver key.
+        for (size_t i = 1; i < a.size(); ++i) {
+            struct stat s;
+            Files files;
+            Bytes details;
+            std::string hash;
+            if (!stat(a[i].c_str(), &s)) {
+                files = loadMap(a[i]), hash = mapHash(files);
+                std::string key = a[i].substr(a[i].find_last_of('/') + 1);
+                details = writeJson(Object{{"id", key}, {"metadata", Object{{"levelAuthorName", "Mapper"}}}, {"versions", Array{Object{{"hash", hash}}}}});
+            } else {
+                MapCard card = parseCard(parseJson(http.get("https://api.beatsaver.com/maps/id/" + a[i], 2'000'000)));
+                files = download(http, card, {}), details = card.details, hash = card.hash;
+            }
+            Converted made = convertMap(files);
+            Prepared song = prepareSong(files, made, readTemplate(), details, hash);
+            std::string replaces;
+            for (const Installed& old : loadInstalled())
+                if (!old.mapId.empty() && old.mapId == parseJson(details).textOr("id", "")) replaces = old.entry.id;
+            installSong(song, replaces);
+            printf("%s %s\n", song.entry.id.c_str(), writeJson(texts(made.changes)).c_str());
+        }
+    } else if (verb == "check") {  // BeatSaver keys, over the network.
+        for (size_t i = 1; i < a.size(); ++i) {
+            MapCard card = parseCard(parseJson(http.get("https://api.beatsaver.com/maps/id/" + a[i], 2'000'000)));
+            int tries = 1;
+            auto verdict = checkMap(http, card);
+            for (; !verdict && tries < 6; ++tries) platform::sleepMs(1000), verdict = checkMap(http, card);
+            Value out = verdictOf(verdict.value_or(Verdict{}));
+            out.set("map", a[i]), out.set("tries", tries);
+            printf("%s\n", writeJson(out).c_str());
+        }
+    } else if (verb == "library") {
+        for (const Installed& s : loadInstalled())
+            printf("%s | %s | %s | %s | %zu changes\n", s.entry.id.c_str(), s.entry.title.c_str(), s.mapId.c_str(), s.mapHash.c_str(), s.changes.size());
+    } else if (verb == "remove" && a.size() >= 2) {
+        printf("%zu\n", removeSongs({a.begin() + 1, a.end()}));
+    } else if (verb == "recode" && a.size() == 2) {
+        fwrite("same\n", 1, encodeLibrary(decodeLibrary(readLocal(a[1]))) == readLocal(a[1]) ? 5 : 0, stdout);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// Runs the app without a screen: button names, "wait", "frames:N", "type:words", "fps" and "shot:file.png".
+static void playApp(const std::vector<std::string>& steps) {
+    static const std::map<std::string, uint32_t> BUTTONS{{"up", UP}, {"down", DOWN}, {"left", LEFT}, {"right", RIGHT}, {"cross", CROSS}, {"circle", CIRCLE}, {"square", SQUARE}, {"triangle", TRIANGLE}, {"l1", L1}, {"r1", R1}};
+    App app;
+    Canvas canvas;
+    auto frame = [&](uint32_t held) { app.update(held, 1.0 / 60), app.draw(canvas); };
+    frame(0);
+    for (const std::string& step : steps) {
+        std::string value = step.find(':') == step.npos ? "" : step.substr(step.find(':') + 1);
+        if (auto button = BUTTONS.find(step); button != BUTTONS.end()) {
+            frame(button->second), frame(0);
+        } else if (step == "wait") {
+            int64_t end = platform::unixTime() + 90;
+            for (int quiet = 0; quiet < 12;) {
+                if (platform::unixTime() > end) throw Refuse("the app is still working after 90 seconds");
+                frame(0);
+                quiet = app.working() ? 0 : quiet + 1;
+                platform::sleepMs(5);
+            }
+            for (int i = 0; i < 40; ++i) frame(0);  // Lets scrolling finish.
+        } else if (startsWith(step, "frames:")) {
+            for (int i = 0; i < std::stoi(value); ++i) frame(0), platform::sleepMs(5);
+        } else if (startsWith(step, "type:")) {
+            if (!app.keyboard) throw Refuse("the keyboard is not open");
+            app.typed(value);
+            frame(0);
+        } else if (startsWith(step, "mash:")) {  // Random buttons for a number of seconds: "mash:7,30".
+            srand(unsigned(std::stoi(value)));
+            static const uint32_t LIKELY[] = {UP, DOWN, DOWN, LEFT, RIGHT, RIGHT, CROSS, CROSS, CROSS, CIRCLE, SQUARE, TRIANGLE, L1, R1};
+            int presses = 0;
+            for (int64_t end = platform::unixTime() + std::stoi(value.substr(value.find(',') + 1)); platform::unixTime() < end; ++presses) {
+                uint32_t pressed = LIKELY[size_t(rand()) % std::size(LIKELY)];
+                for (int n = rand() % 12; n-- >= 0;) frame(pressed), platform::sleepMs(2);
+                for (int n = rand() % 40; n-- >= 0;) frame(0), platform::sleepMs(4);
+                static const char* const WORDS[] = {"queen", "夜", "", "zzzzqqq", "imagine dragons"};
+                if (app.keyboard) app.typed(rand() % 5 ? std::optional<std::string>(WORDS[rand() % 5]) : std::nullopt);
+            }
+            printf("%d presses\n", presses);
+        } else if (startsWith(step, "shot:")) {
+            Image image{Canvas::W, Canvas::H, {}};
+            for (uint32_t p : canvas.pixels) image.rgb.push_back(uint8_t(p >> 16)), image.rgb.push_back(uint8_t(p >> 8)), image.rgb.push_back(uint8_t(p));
+            writeLocal(value, encodePng(image));
+        } else if (step == "fps") {
+            timespec a, b;
+            clock_gettime(CLOCK_MONOTONIC, &a);
+            for (int i = 0; i < 60; ++i) app.update(i % 2 ? RIGHT : 0, 1.0 / 60), app.draw(canvas);
+            clock_gettime(CLOCK_MONOTONIC, &b);
+            printf("%.2f ms per frame\n", (double(b.tv_sec - a.tv_sec) * 1e3 + double(b.tv_nsec - a.tv_nsec) / 1e6) / 60);
+        } else {
+            throw Refuse("unknown step " + step);
+        }
+    }
+}
+
+int main(int argc, char** argv) {
+    std::vector<std::string> a(argv + 1, argv + argc);
+    try {
+        if (a.size() >= 4 && a[0] == "convert")
+            for (size_t i = 3; i < a.size(); ++i) convert(a[i], a[1] == "-" ? "" : a[1], a[2]);
+        else if (a.size() == 3 && a[0] == "check-files") check(a[1], std::stoi(a[2]));
+        else if (a.size() == 3 && a[0] == "template") writeLocal(a[2], slimTemplate(readLocal(a[1])));
+        else if (a.size() == 3 && a[0] == "cover") writeLocal(a[2], encodePng(squareImage(decodeImage(readLocal(a[1])), 512)));
+        else if (a.size() == 5 && a[0] == "preview") writeLocal(a[4], previewWav(readLocal(a[1]), std::stod(a[2]), std::stod(a[3])));
+        else if (!a.empty() && a[0] == "ui") playApp({a.begin() + 1, a.end()});
+        else if (!a.empty() && appCommand(a)) return 0;
+        else return fprintf(stderr, "usage: orbtool convert <template|-> <out folder> <map>... | template <in> <out> | cover <in> <out> | preview <ogg> <start> <seconds> <out>\n"), 2;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "%s\n", e.what());
+        return 1;
+    }
+}

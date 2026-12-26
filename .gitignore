@@ -1,77 +1,20 @@
-
+# Build results and downloaded tools
+/.tools/
+/.venv/
+/app/build/
+/plugin/build/
+/plugin/orbeats.prx
+__pycache__/
 *.pyc
-*.so
-*.dll
-*.dylib
-.agent/llm-wiki-knowledge-base/.obsidian/
-.ai_working/
-il2cpp_output/
-dotnet/
-Il2CppDumper/
-*.zip
-.claude_config/
-.claude_config_zen/
-.claude_persist/
-bak/
-# Private inputs/caches may remain after removing the obsolete tracked scaffold.
-beat-saber-ps4-custom-songs/
-orbeats/*.prx
-orbeats/orbeats/x64/Debug/
-orbeats/build/
-orbeats/custom_songs/
-orbeats/obj/
-orbeats/ps4_config.json
-orbeats/src/*.o
-orbeats/src/*.elf
-orbeats/src/*.oelf
-investigation/
-ps4_dump/
-rb4dx_installer/
-temp/
-.pr_temp/
-*.blob
-*.cab
+
+# Never part of this repository: game files, songs, console backups
 *.bundle
-orbeats/.coverage
-song_metadata.json
-ps4_backups/
-orbeats/webapp/webapp_state.json
-orbeats/webapp/phone-access.json
-orbeats/webapp/phone-access.tmp
-orbeats/webapp/batches/
+*.pkg
+*.zip
+/temp/
+/private/
 
-# M13: staged local songs (extracted map zips + the staging manifest) and
-# transient Beat Sage audio uploads — user content, never committed
-orbeats/webapp/staged_songs/
-orbeats/webapp/beatsage_uploads/
-
-# Additive local-development environment and native debug intermediates
-.venv/
-.tools/
-orbeats/obj-debug/
-
-# Tauri intermediates and private desktop state (never package the checkout).
-desktop/src-tauri/target/
-desktop/dist/
-desktop/.state/
-
-# Source-only publication export; original local history and diagnostics stay local.
-.publication/
-.agent/
-.ai_memory/
-.session_memory/
-CLAUDE.md
-.opencode/
-*.jsonl
-
-# Also ignore temporary development-venv symlinks in source exports.
-.venv
-
-# Separate Extras plugin build outputs.
-orbeats_extras/obj/
-orbeats_extras/obj-debug/
-orbeats_extras/*.prx
-
-# Private first-setup templates and desktop diagnostics in source mode.
-orbeats/setup/
-orbeats/logs/
+# Notes of coding assistants
+/CLAUDE.md
+/.opencode/
+/.agent/

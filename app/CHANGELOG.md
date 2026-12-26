@@ -1,0 +1,17 @@
+# App changes
+
+## 0.2.0
+
+- Badges show whether a map plays fully, plays with changes or can't be installed. Maps that can't be installed are hidden; a switch in Settings
+  shows them.
+- Library: select several songs or all of them and remove them together.
+- Settings page with switches for the plugin: your songs, ScoreSaber scores, health warning and shop banner.
+- One plugin instead of two. Updating removes the separate Extras plugin.
+- First setup no longer needs the old extractor. Beat Saber shows “OrBeats is ready” when it is done.
+- PS Move can control the app. Not tested on a PS4 yet.
+- Cross confirms in the PS4's keyboard. It was Circle, as in Japan.
+- Search also finds BeatSaver IDs.
+
+## 0.1.0
+
+- First version: search BeatSaver, convert and install maps on the PS4, remove songs, install and update the plugins.

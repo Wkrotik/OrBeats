@@ -1,0 +1,555 @@
+// OrBeats for Beat Saber on PS4 (CUSA12878, version 2.04), a GoldHEN plugin.
+//
+// It adds the songs that the OrBeats app installed as a pack of their own, copies one of the game's songs
+// when the app asks for a template, and starts the extras (extras.cpp). Everything is read once, when the game
+// starts, and nothing in the game's own files is changed.
+//
+// Based on Beat Saber Deluxe by Chris Primeish and contributors (GPL-3.0).
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <fcntl.h>
+#include <orbis/libkernel.h>
+#include <GoldHEN/Common.h>
+#include "additive_song_packs.h"
+#include "additive_module_symbols.h"
+#include "additive_probe_level.h"
+#include "additive_local_content.h"
+#include "additive_menu_profile.h"
+#include "additive_runtime_library.h"
+#include "additive_menu_files.h"
+#include "extras.h"
+#include "orbeats_branding.h"
+#include "settings.h"
+
+#define PLUGIN_VERSION "v0.8081"
+#define FOLDER "/data/GoldHEN/AFR/CUSA12878"
+#define LOG_PATH FOLDER "/log.txt"
+
+// The app looks for these marks to see what a plugin file can do.
+extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1";
+
+static OrBeatsSettings g_settings;
+
+static void log_write(const char* message) {
+    int fd = sceKernelOpen(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) return;
+    sceKernelFchmod(fd, 0644);  // GoldHEN can create files that nobody may read.
+    sceKernelWrite(fd, message, strlen(message));
+    sceKernelWrite(fd, "\n", 1);
+    sceKernelClose(fd);
+}
+
+static void notify(const char* message, bool logo);
+
+// ---- Song template ------------------------------------------------------------------------------
+// The app cannot open the game's files, so it leaves a request and this copies one song for it.
+// The request says "copy"; it is removed when the copy is complete and says "failed" when it was not possible.
+#define TEMPLATE_REQUEST FOLDER "/template-request.txt"
+#define TEMPLATE_COPY FOLDER "/template-source.bundle"
+#define TEMPLATE_SONG "Media/StreamingAssets/BeatmapLevelsData/100Bills"
+
+static bool copy_file(const char* from, const char* to) {
+    static char buffer[256 * 1024];
+    int in = sceKernelOpen(from, O_RDONLY, 0);
+    if (in < 0) return false;
+    int out = sceKernelOpen(to, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out < 0) {
+        sceKernelClose(in);
+        return false;
+    }
+    sceKernelFchmod(out, 0644);
+    int64_t got = 0, total = 0;
+    bool good = true;
+    while (good && (got = (int64_t)sceKernelRead(in, buffer, sizeof buffer)) > 0) {
+        for (int64_t done = 0; good && done < got;) {
+            int64_t n = (int64_t)sceKernelWrite(out, buffer + done, (size_t)(got - done));
+            good = n > 0;
+            done += good ? n : 0;
+        }
+        total += got;
+    }
+    sceKernelClose(in);
+    return sceKernelClose(out) == 0 && good && got == 0 && total > 0;
+}
+
+static void copy_template() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    char request[8] = {};
+    int fd = sceKernelOpen(TEMPLATE_REQUEST, O_RDONLY, 0);
+    if (fd < 0) return;
+    sceKernelRead(fd, request, sizeof request - 1);
+    sceKernelClose(fd);
+    if (strncmp(request, "copy", 4)) return;
+    const char part[] = TEMPLATE_COPY ".part";
+    if ((copy_file("/archive/mount/point/" TEMPLATE_SONG, part) || copy_file("/app0/" TEMPLATE_SONG, part)) && sceKernelRename(part, TEMPLATE_COPY) == 0) {
+        sceKernelUnlink(TEMPLATE_REQUEST);
+        log_write("[TEMPLATE] copied");
+        notify("OrBeats is ready\nClose Beat Saber and open the OrBeats app", true);
+        return;
+    }
+    sceKernelUnlink(part);
+    fd = sceKernelOpen(TEMPLATE_REQUEST, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) sceKernelWrite(fd, "failed\n", 7), sceKernelClose(fd);
+    log_write("[TEMPLATE] the song could not be copied");
+    notify("OrBeats could not copy its song template\nOpen the OrBeats app for help", true);
+}
+
+// ---- Songs --------------------------------------------------------------------------------------
+
+// Exp 289: only this known CUSA12878 2.04 method prologue is accepted.
+// This is a compatibility guard, NOT a complete module hash/build identity check.
+static Detour g_additive_detour;
+static BsdAdditive::Api g_additive_api;
+static int g_additive_installed = 0;
+static int g_additive_attempts = 0;
+static int g_additive_busy = 0;
+// libc RTLD_DEFAULT did not expose this kernel-loaded game's API exports
+// (Exp291). Use only the independently identified Il2Cpp module's handle.
+static OrbisKernelModule g_additive_module = -1;
+static OrbisKernelModuleInfo g_additive_module_info;
+static bool additive_module_executable(const void* context, const void* address) {
+    const OrbisKernelModuleInfo* info = (const OrbisKernelModuleInfo*)context;
+    if (!info || !address || !info->segmentCount || info->segmentCount > 4) return false;
+    const uint64_t value = (uint64_t)address;
+    for (uint32_t i = 0; i < info->segmentCount; ++i) {
+        const OrbisKernelModuleSegmentInfo& segment = info->segmentInfo[i];
+        const uint64_t begin = (uint64_t)segment.address;
+        // PS4 protection flags: readable=1, executable=4. Subtraction avoids
+        // wraparound when checking range end. Reject cross-module results.
+        if ((segment.prot & 5) == 5 && value >= begin && value - begin < segment.size) return true;
+    }
+    return false;
+}
+static uint64_t additive_find_module(void) {
+    g_additive_module = -1;
+    memset(&g_additive_module_info, 0, sizeof(g_additive_module_info));
+    OrbisKernelModule modules[256];
+    size_t available = 0;
+    if (sceKernelGetModuleList(modules, 256, &available) < 0 || available > 256) return 0;
+    int matches = 0;
+    for (size_t i = 0; i < available; ++i) {
+        OrbisKernelModuleInfo info;
+        memset(&info, 0, sizeof(info)); info.size = sizeof(info);
+        if (sceKernelGetModuleInfo(modules[i], &info) < 0) continue;
+        if (strcmp(info.name, "Il2CppUserAssemblies.prx") != 0) continue;
+        if (++matches != 1 || modules[i] < 0 || !info.segmentCount || info.segmentCount > 4 ||
+            !additive_module_executable(&info, info.segmentInfo[0].address)) {
+            g_additive_module = -1;
+            return 0;
+        }
+        g_additive_module = modules[i]; g_additive_module_info = info;
+    }
+    return matches == 1 ? (uint64_t)g_additive_module_info.segmentInfo[0].address : 0;
+}
+static void* additive_resolve(const char* name) {
+    return BsdAdditive::module_symbol(g_additive_module, name, sceKernelDlsym,
+                                      additive_module_executable, &g_additive_module_info);
+}
+
+static Detour g_probe_load_detour, g_probe_check_detour;
+static int g_probe_routes_installed = 0, g_probe_enabled = 0, g_probe_registered = 0;
+static BsdAdditive::RuntimeLibrary g_library;
+static BsdAdditive::ProbeContext g_probe_contexts[BsdAdditive::kMaxGeneratedLevels];
+static void* (*g_probe_unbox)(void*) = NULL;
+static BsdAdditive::MenuApis g_menu_apis={};
+static BsdAdditive::PaletteApis g_palette_apis={};
+static BsdAdditive::MenuMedia g_menu_media[BsdAdditive::kMaxGeneratedLevels];
+// At most one song pair plus the pack artwork; never count*preview-size bytes.
+static BsdAdditive::MediaBytes g_menu_song={},g_menu_preview={},g_menu_pack={};
+static int g_menu_enabled=0,g_menu_failed=0;
+static int menu_file_open(const char* path){return sceKernelOpen(path,O_RDONLY,0);}
+static int64_t menu_file_read(int fd,void* out,size_t n){return sceKernelRead(fd,out,n);}
+static void menu_file_close(int fd){sceKernelClose(fd);}
+static const BsdAdditive::MenuFileIo kMenuIo={menu_file_open,menu_file_read,menu_file_close,malloc,free};
+static int additive_read_menu(const BsdAdditive::MenuFileSpec& spec,BsdAdditive::MediaBytes* out){
+    // The pack cover belongs to the plugin, not any song's mutable FTP files.
+    if (&spec==&BsdAdditive::kMenuPack) {
+        if (!out) return 1;
+        if (out->data||out->size) return -1;
+        unsigned char* data=(unsigned char*)malloc(OrBeatsBrand::kLogoBytes);
+        if (!data) return -1;
+        memcpy(data,OrBeatsBrand::kLogoPng,OrBeatsBrand::kLogoBytes);
+        out->data=data;out->size=OrBeatsBrand::kLogoBytes;return 1;
+    }
+    BsdAdditive::MenuFileDiagnostic d;
+    int result=BsdAdditive::read_menu_file(kMenuIo,spec,out,&d);
+    if(result!=1){
+        char message[768];snprintf(message,sizeof(message),
+            "[ADDITIVE MEDIA] file refused stage=%s code=0x%lx bytes=%lu/%lu hash=0x%lx expected=0x%lx path=%s",
+            d.stage,(unsigned long)d.code,(unsigned long)d.actual,(unsigned long)spec.bytes,
+            (unsigned long)d.hash,(unsigned long)spec.fnv,spec.path);
+        log_write(message);
+    }
+    return result;
+}
+// The shell needs a file URI. Failure only loses the toast icon, never song loading.
+static bool prepare_notification_icon(void) {
+    const char* path="/data/GoldHEN/plugins/orbeats-logo.png";
+    const char* temp="/data/GoldHEN/plugins/orbeats-logo.png.new";
+    uint64_t hash=UINT64_C(14695981039346656037);
+    for(size_t i=0;i<OrBeatsBrand::kLogoBytes;++i){hash^=OrBeatsBrand::kLogoPng[i];hash*=UINT64_C(1099511628211);}
+    BsdAdditive::MenuFileDiagnostic diagnostic;
+    BsdAdditive::MenuFileSpec wanted={path,OrBeatsBrand::kLogoBytes,hash};
+    if(BsdAdditive::read_menu_file(kMenuIo,wanted,NULL,&diagnostic)==1)return true;
+    sceKernelUnlink(temp);  // Left over when the console lost power.
+    int fd=sceKernelOpen(temp,O_WRONLY|O_CREAT|O_EXCL,0644);
+    if(fd<0)return false;
+    size_t at=0;
+    while(at<OrBeatsBrand::kLogoBytes){
+        int64_t n=(int64_t)sceKernelWrite(fd,OrBeatsBrand::kLogoPng+at,OrBeatsBrand::kLogoBytes-at);
+        if(n<=0||(uint64_t)n>OrBeatsBrand::kLogoBytes-at)break;
+        at+=(size_t)n;
+    }
+    int closed=sceKernelClose(fd);
+    BsdAdditive::MenuFileSpec staged={temp,OrBeatsBrand::kLogoBytes,hash};
+    if(at!=OrBeatsBrand::kLogoBytes||closed!=0||
+       BsdAdditive::read_menu_file(kMenuIo,staged,NULL,&diagnostic)!=1||sceKernelRename(temp,path)!=0){
+        sceKernelUnlink(temp);return false;
+    }
+    return BsdAdditive::read_menu_file(kMenuIo,wanted,NULL,&diagnostic)==1;
+}
+static void additive_free_menu_pair(void){
+    free((void*)g_menu_song.data);g_menu_song={};
+    free((void*)g_menu_preview.data);g_menu_preview={};
+}
+static void additive_free_menu_files(void){
+    additive_free_menu_pair();free((void*)g_menu_pack.data);g_menu_pack={};
+}
+// Called once during deferred native setup. FNV is an accidental-corruption gate;
+// reviewed host SHA256 + exact remote readback remain deployment prerequisites.
+// Absent content preserves old stock-reference proof; present INVALID content
+// refuses registration instead of silently falling back to a misleading proof.
+static int additive_one_file_state(const BsdAdditive::ReviewedSong& song) {
+    int fd=sceKernelOpen(song.path,O_RDONLY,0);
+    if(fd==(int)0x80020002) return 0; // ENOENT
+    if(fd<0) return -1;
+    unsigned char bytes[8192];uint64_t hash=UINT64_C(14695981039346656037);
+    size_t total=0;int64_t n=0;
+    while((n=sceKernelRead(fd,bytes,sizeof(bytes)))>0){
+        total+=(size_t)n;if(total>song.bytes)break;
+        hash=BsdAdditive::probe_fnv_update(hash,bytes,(size_t)n);
+    }
+    sceKernelClose(fd);
+    return n==0 && total==song.bytes && hash==song.fnv ? 1 : -1;
+}
+static int additive_load_library(void){
+    int fd=sceKernelOpen(BsdAdditive::kLibraryPath,O_RDONLY,0);
+    if(fd==(int)0x80020002){g_library.count=0;return 0;} // Nothing installed yet.
+    if(fd<0)return -1;
+    unsigned char* bytes=(unsigned char*)malloc(BsdAdditive::kLibraryMaxBytes+1);
+    if(!bytes){sceKernelClose(fd);return -1;}
+    size_t total=0;int64_t n=0;
+    while(total<=BsdAdditive::kLibraryMaxBytes &&
+          (n=sceKernelRead(fd,bytes+total,BsdAdditive::kLibraryMaxBytes+1-total))>0){
+        total+=(size_t)n;if(total>BsdAdditive::kLibraryMaxBytes)break;
+    }
+    sceKernelClose(fd);
+    bool valid=n==0&&BsdAdditive::decode_library(g_library,bytes,total);free(bytes);
+    return valid?1:-1; // Present invalid manifest never falls back to compiled songs.
+}
+static int additive_probe_file_state(void){
+    size_t present=0;
+    if(!g_library.count)return 0; // Empty library: leave every original repository untouched.
+    for(size_t i=0;i<g_library.count;++i){
+        int state=additive_one_file_state(g_library.songs[i]);
+        if(state<0)return -1;
+        present+=state==1;
+    }
+    // No partial library: all absent may retain the old stock-reference proof,
+    // but one missing/corrupt bundle cannot register the other as a two-song test.
+    return present==g_library.count?1:present==0?0:-1;
+}
+static int additive_probe_active(void);
+// Exact managed ABI: reference arguments are direct objects; CancellationToken
+// is a one-pointer VALUE struct, forwarded unchanged in its register.
+static void* additive_probe_load(void* self,void* id,void* path,void* asset,
+                                 uintptr_t cancel,const void* method) {
+    const BsdAdditive::ReviewedSong* song=additive_probe_active()?BsdAdditive::library_song(g_library,g_additive_api,id):NULL;
+    if(!song)
+        return Detour_Stub(&g_probe_load_detour,void*(*)(void*,void*,void*,void*,uintptr_t,const void*),self,id,path,asset,cancel,method);
+    BsdAdditive::Roots roots(g_additive_api);
+    void* new_path=g_additive_api.string_new(song->path);
+    if(!roots.keep(new_path)) {
+        log_write("[ADDITIVE CONTENT] path allocation failed; original loader handles missing file");
+        return Detour_Stub(&g_probe_load_detour,void*(*)(void*,void*,void*,void*,uintptr_t,const void*),self,id,path,asset,cancel,method);
+    }
+    void* new_asset=g_additive_api.string_new(song->asset);
+    if(!roots.keep(new_asset))
+        return Detour_Stub(&g_probe_load_detour,void*(*)(void*,void*,void*,void*,uintptr_t,const void*),self,id,path,asset,cancel,method);
+    log_write("[ADDITIVE CONTENT] load routed OWN ID to verified probe bundle (NOT playback proof)");
+    return Detour_Stub(&g_probe_load_detour,void*(*)(void*,void*,void*,void*,uintptr_t,const void*),self,id,new_path,new_asset,cancel,method);
+}
+static void* additive_probe_check(void* self,void* id,void* path,uintptr_t cancel,const void* method) {
+    const BsdAdditive::ReviewedSong* song=additive_probe_active()?BsdAdditive::library_song(g_library,g_additive_api,id):NULL;
+    if(!song)
+        return Detour_Stub(&g_probe_check_detour,void*(*)(void*,void*,void*,uintptr_t,const void*),self,id,path,cancel,method);
+    BsdAdditive::Roots roots(g_additive_api);
+    void* new_path=g_additive_api.string_new(song->path);
+    if(!roots.keep(new_path))
+        return Detour_Stub(&g_probe_check_detour,void*(*)(void*,void*,void*,uintptr_t,const void*),self,id,path,cancel,method);
+    log_write("[ADDITIVE CONTENT] existence check routed OWN ID; returning REAL async result");
+    return Detour_Stub(&g_probe_check_detour,void*(*)(void*,void*,void*,uintptr_t,const void*),self,id,new_path,cancel,method);
+}
+static void additive_restore_probe_routes(void){
+    if(g_probe_routes_installed&2)Detour_RestoreFunction(&g_probe_check_detour);
+    if(g_probe_routes_installed&1)Detour_RestoreFunction(&g_probe_load_detour);
+    g_probe_routes_installed=0;g_probe_enabled=0;g_probe_registered=0;
+    additive_free_menu_files();
+}
+static int additive_probe_active(void){
+    return g_settings.songs && g_probe_enabled && g_probe_registered;
+}
+static void additive_load_all_hook(void* model, const void* method) {
+    Detour_Stub(&g_additive_detour, void (*)(void*, const void*), model, method);
+    if (!g_settings.songs || g_menu_failed) return;
+    if (__sync_lock_test_and_set(&g_additive_busy, 1)) return;
+    BsdAdditive::Diagnostic diagnostic;
+    for(size_t i=0;i<g_library.count;++i)g_probe_contexts[i].characteristic_model=model;
+    if(g_probe_enabled && g_menu_enabled){
+        bool needs_bytes=false;
+        for(size_t i=0;i<g_library.count;++i)needs_bytes|=g_menu_media[i].state==0;
+        if(needs_bytes&&additive_read_menu(BsdAdditive::kMenuPack,&g_menu_pack)!=1){
+            g_menu_failed=1;g_probe_registered=0;additive_free_menu_files();__sync_lock_release(&g_additive_busy);return;
+        }
+        for(size_t i=0;i<g_library.count;++i){
+            if(g_menu_media[i].state==0 &&
+               (additive_read_menu(g_library.songs[i].cover,&g_menu_song)!=1 ||
+                additive_read_menu(g_library.songs[i].preview,&g_menu_preview)!=1)){
+                g_menu_failed=1;g_probe_registered=0;additive_free_menu_files();__sync_lock_release(&g_additive_busy);return;
+            }
+            BsdAdditive::Result media=g_menu_media[i].build(g_additive_api,g_menu_apis,g_menu_song,g_menu_pack,g_menu_preview,&diagnostic);
+            additive_free_menu_pair(); // Unity has copied bytes; release before next song.
+            if(media!=BsdAdditive::Added){
+                char message[256];snprintf(message,sizeof(message),"[ADDITIVE MEDIA] refused song=%lu: %s stage=%s; no repository change",(unsigned long)i,BsdAdditive::result_name(media),diagnostic.stage);
+                log_write(message);g_menu_failed=1;g_probe_registered=0;additive_free_menu_files();__sync_lock_release(&g_additive_busy);return;
+            }
+            g_probe_contexts[i].menu_media=g_menu_media[i].preview;
+            g_probe_contexts[i].menu_preview_duration=g_library.songs[i].preview_duration;
+        }
+        additive_free_menu_files();
+        log_write("[ADDITIVE MEDIA] cached distinct library song covers/previews and Wkrotik playlist art; raw files released one song at a time; awaiting UI verification");
+    }
+    BsdAdditive::LocalContent local(g_additive_api,g_probe_unbox,g_probe_contexts[0].class_value_size,
+        g_library.approved,g_library.count);
+    void* contexts[BsdAdditive::kMaxGeneratedLevels];
+    for(size_t i=0;i<g_library.count;++i)contexts[i]=&g_probe_contexts[i];
+    BsdAdditive::FactoryBatch batch={contexts,g_library.approved,g_library.count,
+        BsdAdditive::prepare_local_content_many,&local};
+    g_probe_registered=0; // clear stale routes before any failed re-registration
+    BsdAdditive::Result result = BsdAdditive::append_stock_pack(g_additive_api,model,&diagnostic,
+        g_probe_enabled?BsdAdditive::make_probe_level:NULL,NULL,NULL,NULL,
+        g_menu_enabled?g_menu_media[0].pack_sprite:NULL,g_probe_enabled?&batch:NULL);
+    if(g_probe_enabled)result=local.finish(result,&diagnostic);
+    if(g_probe_enabled && local.ready &&
+       (result==BsdAdditive::Added||result==BsdAdditive::AlreadyPresent)) {
+        g_probe_registered=1;
+        log_write("[ADDITIVE CONTENT] local/free membership verified for ONLY validated library generated IDs and our pack; platform/DLC checks unchanged");
+        for(size_t i=0;i<g_library.count;++i){
+            const BsdAdditive::ReviewedSong& song=g_library.songs[i];
+            char msg[256];snprintf(msg,sizeof(msg),"[ADDITIVE CONTENT] registered song=%s id=%s duration=%.2f mask=0x%x; NOT audio/map gameplay proof",song.title,song.id,song.duration,song.difficulty_mask);log_write(msg);
+        }
+    }
+    __sync_lock_release(&g_additive_busy);
+    char message[512];
+    if(diagnostic.palette_rank>=0){char evidence[320];snprintf(evidence,sizeof(evidence),
+        "[ADDITIVE PALETTE ARRAY] rank=%d element=%s.%s count=%lu stored=%lu bounds=%d",
+        diagnostic.palette_rank,diagnostic.palette_element_ns?diagnostic.palette_element_ns:"<null>",
+        diagnostic.palette_element?diagnostic.palette_element:"<null>",
+        (unsigned long)diagnostic.palette_count,(unsigned long)diagnostic.palette_stored,
+        diagnostic.palette_bounds?1:0);log_write(evidence);}
+    snprintf(message, sizeof(message), "[ADDITIVE] %s; stage=%s repo=%d counts=%lu/%lu/%lu model_count=%d; pack=%s",
+        BsdAdditive::result_name(result), diagnostic.stage, diagnostic.repository,
+        (unsigned long)diagnostic.counts[0], (unsigned long)diagnostic.counts[1],
+        (unsigned long)diagnostic.counts[2], diagnostic.pack_count, BsdAdditive::kPackId);
+    log_write(message);
+}
+static int additive_code_matches(uint64_t address, const unsigned char* expected, size_t size) {
+    void *start = NULL, *end = NULL;
+    int32_t prot = 0;
+    if (sceKernelQueryMemoryProtection((void*)address, &start, &end, &prot) < 0) return 0;
+    if ((prot & 5) != 5 || address < (uint64_t)start || address > (uint64_t)end
+        || size > (uint64_t)end - address) return 0;
+    return memcmp((void*)address, expected, size) == 0;
+}
+static void try_install_additive_hook(void) {
+    if (!g_settings.songs || g_additive_installed || g_additive_attempts >= 50) return;
+    ++g_additive_attempts;
+    uint64_t base = additive_find_module();
+    if (!base) {
+        if (g_additive_attempts == 1 || g_additive_attempts == 50)
+            log_write("[ADDITIVE] waiting/refused: unique executable Il2CppUserAssemblies.prx module unavailable");
+        return;
+    }
+    // All 17 bytes are complete push/mov/sub instructions, with NO relative
+    // branches or RIP-relative operands. SDK's 14-byte jump copies 17 bytes.
+    static const unsigned char prologue[] = {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,
+        0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec,0x38};
+    static const unsigned char getter[] = {0x48,0x8b,0x47,0x50,0x48,0x8b,0x40,0x10,0xc3};
+    if (!additive_code_matches(base + 0x986e00, prologue, sizeof(prologue)) ||
+        !additive_code_matches(base + 0x987770, getter, sizeof(getter))) {
+        log_write("[ADDITIVE] refused: unknown/already-patched method bytes; no code changed");
+        g_additive_attempts = 50;
+        return;
+    }
+    const char* missing = NULL;
+    if (!BsdAdditive::resolve_api(g_additive_api, additive_resolve, &missing)) {
+        if (g_additive_attempts == 1 || g_additive_attempts == 50) {
+            char message[192]; snprintf(message, sizeof(message), "[ADDITIVE] waiting/refused: module=%d API %s unresolved/nonlocal/nonexecutable (attempt %d/50); no fallback", g_additive_module, missing, g_additive_attempts);
+            log_write(message);
+        }
+        return;
+    }
+    char api_message[192];
+    snprintf(api_message, sizeof(api_message), "[ADDITIVE] resolved 20 APIs via sceKernelDlsym; module=%d base=0x%lx (not registration)", g_additive_module, base);
+    log_write(api_message);
+    int library_state=additive_load_library();
+    if(library_state<0){log_write("[ADDITIVE LIBRARY] invalid/unreadable manifest; no hooks or registration");g_additive_attempts=50;return;}
+    if(!g_library.count){log_write("[ADDITIVE LIBRARY] no songs installed");g_additive_attempts=50;return;}
+    int probe_file=additive_probe_file_state();
+    if(probe_file!=1){
+        log_write("[ADDITIVE CONTENT] present/unreadable probe file FAILED size/FNV check; no registration");
+        g_additive_attempts=50;return;
+    }
+    {
+        for(size_t i=0;i<g_library.count;++i){
+            const BsdAdditive::ReviewedSong& song=g_library.songs[i];
+            g_probe_contexts[i].spec={song.id,song.title,song.bpm,song.duration,
+                1,song.difficulties,song.author,song.difficulty_mask,song.environment,song.presentation,song.modes};
+            if(song.environment){char route[192];snprintf(route,sizeof(route),"[ADDITIVE ENVIRONMENT] id=%s environment=%s",song.id,song.environment);log_write(route);}
+            g_probe_contexts[i].class_value_size=(int32_t(*)(void*,uint32_t*))additive_resolve("il2cpp_class_value_size");
+        }
+        g_probe_unbox=(void*(*)(void*))additive_resolve("il2cpp_object_unbox");
+        // Both17byte prefixes are complete push/mov/sub instructions only.
+        // Do NOT detour GetAssetBundleStreamingAssetsPath(0x977a10): its
+        // first14bytes include RIP-relative CMP, which SDK stub cannot relocate.
+        static const unsigned char load_prologue[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec,0x18};
+        static const unsigned char check_prologue[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec,0x58};
+        if(!g_probe_contexts[0].class_value_size || !g_probe_unbox ||
+           !additive_code_matches(base+0x977d50,load_prologue,sizeof(load_prologue)) ||
+           !additive_code_matches(base+0x9784f0,check_prologue,sizeof(check_prologue))){
+            log_write("[ADDITIVE CONTENT] extra API/method bytes refused; no registration");
+            g_additive_attempts=50;return;
+        }
+        int pack=additive_read_menu(BsdAdditive::kMenuPack,NULL);
+        bool media_valid=pack==1;
+        for(size_t i=0;i<g_library.count;++i){
+            int cover=additive_read_menu(g_library.songs[i].cover,NULL);
+            int preview=additive_read_menu(g_library.songs[i].preview,NULL);
+            if(cover!=1||preview!=1)media_valid=false;
+        }
+        if(!media_valid){
+            additive_free_menu_files();g_additive_attempts=50;
+            log_write("[ADDITIVE MEDIA] incomplete/invalid library media files; no registration");return;
+        }
+        { // Every library media file is required before publication.
+            g_menu_apis.domain_get=(void*(*)())additive_resolve("il2cpp_domain_get");
+            g_menu_apis.domain_get_assemblies=(const void**(*)(void*,size_t*))additive_resolve("il2cpp_domain_get_assemblies");
+            g_menu_apis.assembly_get_image=(void*(*)(const void*))additive_resolve("il2cpp_assembly_get_image");
+            g_menu_apis.class_from_name=(void*(*)(void*,const char*,const char*))additive_resolve("il2cpp_class_from_name");
+            g_menu_apis.object_unbox=g_probe_unbox;g_menu_apis.class_value_size=g_probe_contexts[0].class_value_size;
+            g_palette_apis={g_menu_apis.domain_get,g_menu_apis.domain_get_assemblies,
+                g_menu_apis.assembly_get_image,g_menu_apis.class_from_name,
+                (const void*(*)(void*))additive_resolve("il2cpp_class_get_type"),
+                (void*(*)(const void*))additive_resolve("il2cpp_type_get_object")};
+            for(size_t i=0;i<g_library.count;++i)g_probe_contexts[i].palette_apis=&g_palette_apis;
+            if(!g_menu_apis.domain_get||!g_menu_apis.domain_get_assemblies||!g_menu_apis.assembly_get_image||!g_menu_apis.class_from_name){
+                additive_free_menu_files();g_additive_attempts=50;
+                log_write("[ADDITIVE MEDIA] public class lookup APIs unavailable; no registration");return;
+            }
+            g_menu_enabled=1;
+            log_write("[ADDITIVE MEDIA] file integrity verified; Unity construction deferred to game caller");
+        }
+        Detour_Construct(&g_probe_load_detour,DetourMode_x64);
+        if(!Detour_DetourFunction(&g_probe_load_detour,base+0x977d50,(void*)additive_probe_load)){
+            additive_free_menu_files();g_additive_attempts=50;log_write("[ADDITIVE CONTENT] load detour allocation failed");return;
+        }
+        g_probe_routes_installed=1;
+        Detour_Construct(&g_probe_check_detour,DetourMode_x64);
+        if(!Detour_DetourFunction(&g_probe_check_detour,base+0x9784f0,(void*)additive_probe_check)){
+            additive_restore_probe_routes();g_additive_attempts=50;
+            log_write("[ADDITIVE CONTENT] check detour failed; load detour restored");return;
+        }
+        g_probe_routes_installed=3;g_probe_enabled=1;
+        log_write("[ADDITIVE CONTENT] library bundles verified; exact OWN-ID-only routes armed; no stock path redirect");
+    }
+    Detour_Construct(&g_additive_detour, DetourMode_x64);
+    void* stub = Detour_DetourFunction(&g_additive_detour, base + 0x986e00, (void*)additive_load_all_hook);
+    g_additive_attempts = 50;
+    if (!stub) { additive_restore_probe_routes(); log_write("[ADDITIVE] detour allocation failed; no registration attempted"); return; }
+    g_additive_installed = 1;
+    log_write("[ADDITIVE] post-LoadAll hook armed; awaiting game-thread callback (not proof of registration)");
+}
+
+// ---- Start --------------------------------------------------------------------------------------
+
+static Detour Detour_hook_open;  // HOOK_CONTINUE expects this name.
+
+// The game's code is loaded after its plugins. Its first file accesses are a good moment to continue.
+static int open_hook(const char* path, int flags, int mode) {
+    static int inside = 0;
+    if (!__sync_lock_test_and_set(&inside, 1)) {
+        try_install_additive_hook();
+        copy_template();
+        __sync_lock_release(&inside);
+    }
+    return HOOK_CONTINUE(hook_open, int (*)(const char*, int, int), path, flags, mode);
+}
+extern "C" int open(const char* path, int flags, ...);
+
+static void notify(const char* message, bool logo) {
+    OrbisNotificationRequest request;
+    memset(&request, 0, sizeof request);
+    request.type = (OrbisNotificationRequestType)0;
+    request.targetId = -1;
+    snprintf(request.message, sizeof request.message, "%s", message);
+    if (logo && prepare_notification_icon()) {
+        request.useIconImageUri = 1;
+        snprintf(request.iconUri, sizeof request.iconUri, "file:///data/GoldHEN/plugins/orbeats-logo.png");
+    }
+    sceKernelSendNotificationRequest(0, &request, sizeof request, 0);
+}
+
+static void read_settings() {
+    char text[4097];
+    size_t size = 0;
+    int fd = sceKernelOpen(FOLDER "/settings.json", O_RDONLY, 0);
+    if (fd >= 0) {
+        int64_t n;
+        while (size < sizeof text - 1 && (n = (int64_t)sceKernelRead(fd, text + size, sizeof text - 1 - size)) > 0) size += (size_t)n;
+        sceKernelClose(fd);
+    }
+    text[size] = 0;
+    g_settings = parse_settings(text);
+}
+
+extern "C" int module_start(size_t, const void*) {
+    sceKernelMkdir("/data/GoldHEN/AFR", 0777);
+    sceKernelMkdir(FOLDER, 0777);
+    sceKernelRename(LOG_PATH, FOLDER "/log-previous.txt");  // One log per start, and the one before it.
+    log_write("=== OrBeats " PLUGIN_VERSION " started ===");
+    read_settings();
+    char line[160];
+    snprintf(line, sizeof line, "settings: songs=%d scoresaber=%d skip_health_warning=%d hide_promotion=%d", g_settings.songs, g_settings.scoresaber,
+             g_settings.skip_health_warning, g_settings.hide_promotion);
+    log_write(line);
+    Detour_Construct(&Detour_hook_open, DetourMode_x64);
+    Detour_DetourFunction(&Detour_hook_open, (uint64_t)(void*)&open, (void*)open_hook);
+    start_extras(g_settings, log_write);
+    notify(g_settings.songs ? "OrBeats " PLUGIN_VERSION "\nBy Wkrotik" : "OrBeats " PLUGIN_VERSION "\nCustom songs are turned off", true);
+    return 0;
+}
+
+extern "C" int module_stop(size_t, const void*) {
+    if (!stop_extras()) return -1;  // The game may be inside one of our functions.
+    if (g_additive_installed) {
+        Detour_RestoreFunction(&g_additive_detour);
+        g_additive_installed = 0;
+    }
+    additive_restore_probe_routes();
+    return 0;
+}

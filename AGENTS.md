@@ -6,8 +6,8 @@ CLAUDE.md and .opencode/rules.md synchronized when changing them.
 ## Workflow
 - Work in this checkout. Do not resume unrelated OrbisFox projects.
 - Build on the hardware-proven additive plugin, retaining original songs.
-- Existing companion functionality first; UI redesign later. One plugin with
-  modular internals. Future fully phone-only import/install must retain PC support.
+- Everything runs on the PS4: the app in `app/` and one plugin with modular
+  internals in `plugin/`. The desktop companion was dropped on 2026-12-27.
 - Keep notes only when useful: concise current status, meaningful decisions,
   reproducible commands, test/deployment results and known limitations. Do not
   maintain mandatory per-response transcripts or duplicate every result across
@@ -19,12 +19,11 @@ CLAUDE.md and .opencode/rules.md synchronized when changing them.
 
 ## Code and validation
 - Production plugin changes bump plugin version by0.0001 and update its changelog.
-  Pipeline changes bump its version by0.0001; update webapp version for app changes.
+  App changes update `app/VERSION` and `app/CHANGELOG.md`.
 - Add regressions for behavior changes, run the full host test suite before
   reporting implementation ready, and build native candidates before deployment.
 - Treat local tests, upload/readback, and user-observed hardware results as
   different evidence. Never claim untested playback or combined-feature parity.
-- Experimental development scripts belong in development/scripts until proven.
 - Preserve GPL/upstream attribution. Keep copyrighted game inputs, source songs,
   private dumps and local caches out of version control.
 
