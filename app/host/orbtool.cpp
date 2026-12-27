@@ -11,10 +11,13 @@
 #include "check.h"
 #include "image.h"
 #include "library.h"
+#include "pack_cover.h"
 #include "platform.h"
 #include "setup.h"
 
 using namespace orb;
+
+static const bool MODS = getenv("ORBEATS_MODS") != nullptr;  // As if they were turned on in the settings.
 
 static Bytes readLocal(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
@@ -53,7 +56,7 @@ static void convert(const std::string& path, const std::string& outFolder) {
     Value report(Object{{"map", id}});
     try {
         Files files = loadMap(path);
-        Converted made = convertMap(files);
+        Converted made = convertMap(files, MODS);
         const Song& song = made.song;
         report.set("fingerprint", song.fingerprint), report.set("title", song.title), report.set("author", song.author), report.set("bpm", song.bpm), report.set("stage", song.stage);
         report.set("changes", texts(made.changes)), report.set("notices", texts(song.notices));
@@ -78,7 +81,7 @@ static void convert(const std::string& path, const std::string& outFolder) {
             b.id = "bsd_additive_" + sha256(song.fingerprint + sha256(made.audio.fsb)).substr(0, 24);
             b.cabSeed = song.fingerprint, b.fsb = &made.audio.fsb, b.rate = made.audio.rate, b.frames = made.audio.frames, b.vorbis = made.audio.original;
             b.audioData = song.audioData;
-            for (const Level& l : song.levels) b.levels.push_back({l.mode, l.difficulty, l.chart, l.light});
+            for (const Level& l : song.levels) b.levels.push_back({l.mode, l.difficulty, l.chart, l.light, !l.mods.empty()});
             writeLocal(outFolder + "/" + id + ".bundle", buildBundle(b));
             report.set("id", b.id);
         }
@@ -99,7 +102,7 @@ static void check(const std::string& path, int seconds) {
     for (auto& [name, data] : files)
         if (!endsWith(lower(name), ".dat")) data.swap(music[name]);
     bool needed = false;
-    Value out = verdictOf(checkFiles(files, seconds, [&] {
+    Value out = verdictOf(checkFiles(files, seconds, MODS, [&] {
         needed = true;
         for (auto& [name, data] : music)
             if (endsWith(lower(name), ".egg") || endsWith(lower(name), ".ogg")) return data;
@@ -143,7 +146,7 @@ static bool appCommand(const std::vector<std::string>& a) {
                 MapCard card = parseCard(parseJson(http.get("https://api.beatsaver.com/maps/id/" + a[i], 2'000'000)));
                 files = download(http, card, {}), details = card.details, hash = card.hash;
             }
-            Converted made = convertMap(files);
+            Converted made = convertMap(files, MODS);
             Prepared song = prepareSong(files, made, details, hash);
             std::string replaces;
             for (const Installed& old : loadInstalled())
@@ -155,8 +158,8 @@ static bool appCommand(const std::vector<std::string>& a) {
         for (size_t i = 1; i < a.size(); ++i) {
             MapCard card = parseCard(parseJson(http.get("https://api.beatsaver.com/maps/id/" + a[i], 2'000'000)));
             int tries = 1;
-            auto verdict = checkMap(http, card);
-            for (; !verdict && tries < 6; ++tries) platform::sleepMs(1000), verdict = checkMap(http, card);
+            auto verdict = checkMap(http, card, MODS);
+            for (; !verdict && tries < 6; ++tries) platform::sleepMs(1000), verdict = checkMap(http, card, MODS);
             Value out = verdictOf(verdict.value_or(Verdict{}));
             out.set("map", a[i]), out.set("tries", tries);
             printf("%s\n", writeJson(out).c_str());
@@ -166,6 +169,14 @@ static bool appCommand(const std::vector<std::string>& a) {
             printf("%s | %s | %s | %s | %zu changes\n", s.entry.id.c_str(), s.entry.title.c_str(), s.mapId.c_str(), s.mapHash.c_str(), s.changes.size());
     } else if (verb == "remove" && a.size() >= 2) {
         printf("%zu\n", removeSongs({a.begin() + 1, a.end()}));
+    } else if (verb == "packs" && a.size() == 1) {
+        updatePacks();
+        const std::vector<Installed> songs = loadInstalled();
+        for (const Pack& p : choosePacks(songs, loadPlaylists(), loadSettings().automaticPacks)) {
+            printf("%s | %s |", p.id.c_str(), p.name.c_str());
+            for (const Installed* s : p.songs) printf(" %s", s->mapId.c_str());
+            printf("\n");
+        }
     } else if (verb == "recode" && a.size() == 2) {
         fwrite("same\n", 1, encodeLibrary(decodeLibrary(readLocal(a[1]))) == readLocal(a[1]) ? 5 : 0, stdout);
     } else {
@@ -174,7 +185,7 @@ static bool appCommand(const std::vector<std::string>& a) {
     return true;
 }
 
-// Runs the app without a screen: button names, "wait", "frames:N", "type:words", "fps" and "shot:file.png".
+// Runs the app without a screen: button names, "wait", "done", "frames:N", "type:words", "fps" and "shot:file.png".
 static void playApp(const std::vector<std::string>& steps) {
     static const std::map<std::string, uint32_t> BUTTONS{{"up", UP}, {"down", DOWN}, {"left", LEFT}, {"right", RIGHT}, {"cross", CROSS}, {"circle", CIRCLE}, {"square", SQUARE}, {"triangle", TRIANGLE}, {"l1", L1}, {"r1", R1}};
     App app;
@@ -185,12 +196,12 @@ static void playApp(const std::vector<std::string>& steps) {
         std::string value = step.find(':') == step.npos ? "" : step.substr(step.find(':') + 1);
         if (auto button = BUTTONS.find(step); button != BUTTONS.end()) {
             frame(button->second), frame(0);
-        } else if (step == "wait") {
+        } else if (step == "wait" || step == "done") {  // "done" doesn't wait for pictures and badges.
             int64_t end = platform::unixTime() + 90;
             for (int quiet = 0; quiet < 12;) {
                 if (platform::unixTime() > end) throw Refuse("the app is still working after 90 seconds");
                 frame(0);
-                quiet = app.working() ? 0 : quiet + 1;
+                quiet = app.working(step == "wait") ? 0 : quiet + 1;
                 platform::sleepMs(5);
             }
             for (int i = 0; i < 40; ++i) frame(0);  // Lets scrolling finish.

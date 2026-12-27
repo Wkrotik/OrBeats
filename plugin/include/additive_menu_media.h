@@ -117,6 +117,24 @@ struct MenuMedia {
         if(*threw||attached!=texture)return NULL;
         return result;
     }
+    // One picture alone, for a pack. Kept like the rest; NULL when anything is not as expected.
+    void* picture(const Api& a,const MenuApis& e,MediaBytes png){
+        if(state)return NULL;
+        state=-1;
+        if(!complete(a)||!e.domain_get||!e.domain_get_assemblies||!e.assembly_get_image||
+           !e.class_from_name||!e.object_unbox||!e.class_value_size)return NULL;
+        void* tc=find(a,e,"UnityEngine","Texture2D"),*ic=find(a,e,"UnityEngine","ImageConversion");
+        void* sc=find(a,e,"UnityEngine","Sprite"),*rc=find(a,e,"UnityEngine","Rect");
+        void* vc=find(a,e,"UnityEngine","Vector2"),*bc=find(a,e,"System","Byte");
+        uint32_t align=0;
+        if(!tc||!ic||!sc||!rc||!vc||!bc||e.class_value_size(rc,&align)!=16||align!=4||
+           e.class_value_size(vc,&align)!=8||align!=4||e.class_value_size(bc,&align)!=1||align!=1)return NULL;
+        Roots roots(a);bool threw=false;
+        pack_sprite=sprite(a,e,roots,png,tc,ic,sc,bc,&threw);
+        if(pack_sprite)state=1;
+        return pack_sprite;
+    }
+    // The picture of the pack is the same for every song: only the first one gets the data for it.
     Result build(const Api& a,const MenuApis& e,MediaBytes song,MediaBytes pack,
                  MediaBytes wav,Diagnostic* d){
         if(state==1)return Added;
@@ -146,8 +164,8 @@ struct MenuMedia {
         void* cover=sprite(a,e,roots,song,tc,ic,sc,bc,&threw);
         if(!cover)return threw?ManagedException:refuse(d,"menu-song-sprite");
         if(d)d->stage="menu-pack-sprite";
-        void* pack_image=sprite(a,e,roots,pack,tc,ic,sc,bc,&threw);
-        if(!pack_image)return threw?ManagedException:refuse(d,"menu-pack-sprite");
+        void* pack_image=pack.data?sprite(a,e,roots,pack,tc,ic,sc,bc,&threw):NULL;
+        if(pack.data&&!pack_image)return threw?ManagedException:refuse(d,"menu-pack-sprite");
         void* name=a.string_new("BSD custom preview");if(!roots.keep(name))return AllocationFailed;
         int32_t frames=(int32_t)(samples/2),channels=2,frequency=44100;bool stream=false;
         void* args[]={name,&frames,&channels,&frequency,&stream};

@@ -1,15 +1,16 @@
 #!/bin/bash
-# compare_builds.sh <folder of maps>...: the PS4 build must convert every map exactly like the host build.
+# compare_builds.sh <folder of maps>...: the PS4 build must convert every map exactly like the host build. With MODS=1, as if mods were turned on.
 set -e
 cd "$(dirname "$0")/.."
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 python3 - "$work" "$@" <<'PY'
-import sys, zipfile
+import os, sys, zipfile
 from pathlib import Path
 work, *roots = map(Path, sys.argv[1:])
 maps = [m for r in roots for m in sorted(r.iterdir()) if m.is_dir()]
 for n in range(10):
     (work / f"{n}/data/maps").mkdir(parents=True)
+    if os.environ.get("MODS"): (work / f"{n}/data/maps/mods").write_text("1")
 for i, m in enumerate(maps):
     with zipfile.ZipFile(work / f"{i % 10}/data/maps/{m.name}.zip", "w") as z:
         for f in m.rglob("*"):

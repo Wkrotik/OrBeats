@@ -28,12 +28,14 @@ Bytes encodeLibrary(const std::vector<Entry>& songs) {
         if (!ok) throw Refuse("this song does not fit the PS4's song list");
     };
     if (songs.size() > MAX_SONGS) throw Refuse(format("The PS4 can hold %d songs. Remove one first.", int(MAX_SONGS)));
-    bool modes = false, looks = false, stages = false;
+    bool modes = false, looks = false, stages = false, mods = false;
     for (const Entry& s : songs) {
         for (int m = 1; m < 5; ++m) modes = modes || s.modes[size_t(m)].mask;
         looks = looks || s.lufs != -14 || s.offset != 0 || s.hasPalettes();
         stages = stages || !s.stage.empty();
+        mods = mods || s.mods;
     }
+    modes = modes || mods;
     looks = looks || modes, stages = stages || looks;
     Bytes out;
     auto whole = [&](uint32_t v, uint32_t low, uint32_t high) { check(v >= low && v <= high), putLe(out, v); };
@@ -86,9 +88,10 @@ Bytes encodeLibrary(const std::vector<Entry>& songs) {
             for (size_t m = 1; m < 5; ++m)
                 if (s.modes[m].mask) whole(s.modes[m].mask, 1, 31), rows(s.modes[m], 100000, 10);
         }
+        if (mods) whole(s.mods, 0, 7);
     }
     if (out.size() + 20 > 131072) throw Refuse("The PS4's song list is full. Remove a song first.");
-    Bytes file = modes ? "BSDALIB4" : looks ? "BSDALIB3" : stages ? "BSDALIB2" : "BSDALIB1";
+    Bytes file = mods ? "BSDALIB5" : modes ? "BSDALIB4" : looks ? "BSDALIB3" : stages ? "BSDALIB2" : "BSDALIB1";
     putLe(file, uint32_t(out.size())), putLe(file, fnv1a(out));
     return file + out;
 }
@@ -97,7 +100,7 @@ std::vector<Entry> decodeLibrary(const Bytes& data) {
     auto check = [](bool ok) {
         if (!ok) throw Refuse("The song list on this PS4 is damaged. Nothing was changed.");
     };
-    check(data.size() >= 24 && data.size() <= 131072 && startsWith(data, "BSDALIB") && data[7] >= '1' && data[7] <= '4');
+    check(data.size() >= 24 && data.size() <= 131072 && startsWith(data, "BSDALIB") && data[7] >= '1' && data[7] <= '5');
     int version = data[7] - '0';
     check(readLe<uint32_t>(data, 8) == data.size() - 20 && readLe<uint64_t>(data, 12) == fnv1a(std::string_view(data).substr(20)));
     size_t at = 20;
@@ -138,6 +141,7 @@ std::vector<Entry> decodeLibrary(const Bytes& data) {
             for (size_t m = 1; m < 5; ++m)
                 if (mask & 1u << (m - 1)) s.modes[m].mask = whole(), rows(s.modes[m]);
         }
+        if (version >= 5) s.mods = whole();
     }
     // Writing it again must give the same bytes, so a later save cannot lose anything.
     check(at == data.size() && encodeLibrary(songs) == data);
@@ -185,6 +189,9 @@ std::vector<Installed> loadInstalled() {
                 if (info.count("versions")) song.mapHash = lower(info.at("versions").items()[0].textOr("hash", ""));
                 song.mapper = info.get("metadata", EMPTY_OBJECT).textOr("levelAuthorName", "");
                 for (const Value& change : info.get("orbeatsChanges", EMPTY_LIST).items()) song.changes.push_back(change.str());
+                if (const Value& tags = info.get("tags", EMPTY_LIST); tags.array())  // Maps without tags can have a null here.
+                    for (const Value& tag : tags.items())
+                        if (tag.text()) song.tags.push_back(tag.str());
             }
         } catch (const Refuse&) {  // The song itself works without these details.
         }
@@ -207,10 +214,11 @@ Prepared prepareSong(const Files& files, const Converted& made, const Bytes& det
     e.id = "bsd_additive_" + sha256("orbeats-ps4-1" + song.fingerprint + sha256(audio.fsb)).substr(0, 24);
     BundleSong bundle{e.id, song.fingerprint, &audio.fsb, audio.rate, audio.frames, audio.original, song.audioData, {}};
     for (const Level& l : song.levels) {
-        bundle.levels.push_back({l.mode, l.difficulty, l.chart, l.light});
+        bundle.levels.push_back({l.mode, l.difficulty, l.chart, l.light, !l.mods.empty()});
         ModeStats& mode = e.modes[size_t(l.mode)];
         mode.mask |= 1u << l.difficulty;
         mode.rows[size_t(l.difficulty)] = {uint32_t(l.notes), uint32_t(l.bombs), uint32_t(l.walls), float(l.njs), float(l.offset)};
+        for (char mod : l.mods) e.mods |= mod == 'N' ? 1 : mod == 'M' ? 2 : 4;
     }
     out.bundle = buildBundle(bundle);
 

@@ -13,12 +13,13 @@ using namespace orb;
 int main() {
     auto names = platform::listFolder("/data/maps");
     std::sort(names.begin(), names.end());
+    const bool mods = platform::readFile("/data/maps/mods", 16).has_value();
     for (const std::string& name : names) {
         if (!endsWith(name, ".zip")) continue;
         std::string line = "result " + name + " ";
         try {
             Files files = unzip(platform::readFile("/data/maps/" + name, 1 << 28).value());
-            Converted made = convertMap(files);
+            Converted made = convertMap(files, mods);
             Prepared song = prepareSong(files, made, {}, mapHash(files));
             line += sha256(song.bundle).substr(0, 16) + " " + sha256(song.cover).substr(0, 16) + " " + sha256(encodeLibrary({song.entry})).substr(0, 16) + " " +
                     sha256(song.preview).substr(0, 16) + " " + join(made.changes, "; ");

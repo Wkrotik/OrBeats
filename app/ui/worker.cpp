@@ -66,7 +66,7 @@ void Worker::loop() {
             error = e.what();
         }
         if (!error.empty()) platform::log("job failed: " + error);
-        if (!error.empty() || cancelled) post([failed = job.failed, error] { failed(error); });
+        if (job.failed && (!error.empty() || cancelled)) post([failed = job.failed, error] { failed(error); });
     }
 }
 
@@ -138,7 +138,6 @@ void Covers::loop() {
 // ---- Checks ------------------------------------------------------------------------------------
 
 Checks::Checks() {
-    verdicts.load();
     thread = platform::startThread("orbeats-checks", start, this);
 }
 Checks::~Checks() {
@@ -148,6 +147,13 @@ Checks::~Checks() {
 void* Checks::start(void* self) {
     static_cast<Checks*>(self)->loop();
     return nullptr;
+}
+void Checks::useMods(bool on) {
+    Locked lock(mutex);
+    verdicts = Verdicts{};
+    verdicts.mods = on, verdicts.load();
+    troubles.clear();
+    arrived = true;
 }
 void Checks::want(const std::vector<MapCard>& maps) {
     Locked lock(mutex);
@@ -190,9 +196,10 @@ void Checks::loop() {
     int unsaved = 0;
     while (!stop) {
         MapCard map;
-        bool found = false;
+        bool found = false, mods;
         {
             Locked lock(mutex);
+            mods = verdicts.mods;
             if (const Wanted* w = pause ? nullptr : next(platform::unixTime())) map.hash = w->hash, map.downloadUrl = w->url, map.seconds = w->seconds, found = true;
         }
         if ((!found && unsaved) || unsaved >= 25) {
@@ -210,7 +217,7 @@ void Checks::loop() {
         std::optional<Verdict> verdict;
         bool offline = false;
         try {
-            verdict = checkMap(http, map);
+            verdict = checkMap(http, map, mods);
         } catch (const Cancelled&) {
             break;
         } catch (const std::exception& e) {
@@ -218,6 +225,7 @@ void Checks::loop() {
             platform::log("could not check " + map.downloadUrl + ": " + e.what());
         }
         Locked lock(mutex);
+        if (mods != verdicts.mods) continue;  // The switch was used meanwhile.
         if (verdict) {
             verdicts.add(map.hash, std::move(*verdict)), troubles.erase(map.hash), ++unsaved;
             arrived = true;

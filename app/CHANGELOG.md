@@ -1,9 +1,17 @@
 # App changes
 
+## 0.6.0
+
+- Your songs are sorted into packs in the game's tab: all songs, your own playlists, recently added, and music styles. Make playlists in the
+  library: select songs and press Square. A switch in Settings turns off the automatic packs.
+- New switch **Mods (experimental)**: installs and plays maps made for Noodle Extensions, Mapping Extensions or Chroma. Off by default. Heavy maps can
+  run slowly or crash the game.
+- Fixed: closing the app while a map was being installed could crash it.
+- Needs plugin 0.6.0: choose **Update the plugin** in Settings. Not tested on a PS4 yet.
+
 ## 0.5.0
 
-- Fixed: Beat Saber still crashed while it was starting when other plugins were installed. Choose **Update the plugin** in Settings before you play. Not
-  tested on a PS4 yet.
+- Fixed: Beat Saber still crashed while it was starting when other plugins were installed. Choose **Update the plugin** in Settings before you play.
 - The app and its plugin have the same version now. The plugin was 0.8084 before; the app knows that such versions are older.
 
 ## 0.4.0

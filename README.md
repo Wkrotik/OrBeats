@@ -13,7 +13,7 @@ You don't need a computer, and the game's own songs and DLC stay as they are.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/library.png" alt="Selecting songs in the library"><br><sub>Library, with invented sample songs</sub></td>
+<td width="50%"><img src="docs/images/library.png" alt="A playlist in the library"><br><sub>Library with packs, and invented sample songs</sub></td>
 <td width="50%"><img src="docs/images/settings.png" alt="The Settings page with its switches"><br><sub>Settings</sub></td>
 </tr>
 </table>
@@ -41,12 +41,15 @@ Every map in **Discover** gets a badge:
 |---|---|
 | Green check | **Plays fully.** The map is converted 1:1. |
 | Amber i | **Plays with changes.** Something is left out, for example custom light effects. OrBeats lists every change and asks before it installs the map. |
-| Grey bar | **Not supported.** The map needs mods that the PS4 can't run. These maps are hidden unless you show them in Settings. |
+| Grey bar | **Not supported.** The map needs mods that are turned off or that the PS4 can't run. These maps are hidden unless you show them in Settings. |
 
 - **Search** by song, artist, mapper or BeatSaver ID.
-- **Library** shows your songs. Press Square to select several or all of them and remove them together. There is room for 64 songs.
+- **Library** shows your songs. Press Square to select several or all of them, then add them to a playlist or remove them. There is room for 64 songs.
+- **Packs:** in the game, the tab for your songs has one pack with all of them, one for each of your playlists, and automatic ones for recently added
+  songs and music styles.
 - **Settings** has switches for what the plugin does in the game: your songs and their tab, ScoreSaber scores, skipping the health warning and hiding
-  the shop banner. Without the tab, your songs are the **OrBeats** pack next to the game's packs. Changes apply the next time the game starts.
+  the shop banner. **Mods (experimental)** plays maps made for Noodle Extensions, Mapping Extensions or Chroma; heavy ones can run slowly or crash
+  the game. Without the tab, your songs are the **OrBeats** pack next to the game's packs. Changes apply the next time the game starts.
 - **PS Move:** hold the Move button and turn your wrist to browse, and pull the trigger to select. Select and Start change the page.
 
 If something goes wrong, `/data/orbeats/log.txt` (the app) and `/data/GoldHEN/AFR/CUSA12878/log.txt` (the plugin) say what happened. After a plugin
@@ -57,7 +60,8 @@ update, the one before it is kept as `/data/orbeats/previous-orbeats.prx`.
 Developed by **Wkrotik**, building on [Beat Saber Deluxe by Chris Primeish and contributors](https://github.com/free5ty1e/BeatSaberPcCustomSongToPs4InstallConverter).
 OrBeats retains and modifies upstream code under [GPL-3.0](LICENSE). See also [where the source comes from](SOURCE_ORIGIN.md).
 
-The tab for your songs follows [Custom4Saber by Mateusz Dera](https://github.com/Mateusz-Dera/Custom4Saber) (GPL-3.0).
+The tab for your songs and the [mod support](plugin/mods/README.md) come from [Custom4Saber by Mateusz Dera](https://github.com/Mateusz-Dera/Custom4Saber)
+(GPL-3.0), with parts of Heck, Chroma and Noodle Extensions by Aeroluna and Mapping Extensions by Kyle1413 (MIT).
 
 Thanks to the GoldHEN, OpenOrbis and BeatSaver projects. OrBeats is not affiliated with Beat Games, Meta or Sony. Game files, music and DLC are not
 distributed; song creators retain the rights to their work.

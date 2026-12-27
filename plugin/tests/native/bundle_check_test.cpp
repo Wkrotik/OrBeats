@@ -25,13 +25,14 @@ static int sceKernelOpen(const char* p,int flags,int mode){
  if(opens[current]>=0)live=true;return opens[current];
 }
 static int64_t sceKernelRead(int fd,void* dest,size_t n){
- assert(live&&fd==0&&n==8192);if(read_error==current)return -5;
+ assert(live&&fd==0&&n==262144);if(read_error==current)return -5;
  if(offset==bytes[current].size())return 0;
  size_t take=bytes[current].size()-offset;if(take>2)take=2;
  memcpy(dest,bytes[current].data()+offset,take);offset+=take;return take;
 }
 static int sceKernelClose(int fd){assert(live&&fd==0);live=false;++closes;return 0;}
 static struct {size_t count=2;BsdAdditive::ReviewedSong songs[2]={BsdAdditive::kReviewedSongs[0],BsdAdditive::kReviewedSongs[1]};} g_library;
+template<typename Check> static int verified_once(const char*,size_t,uint64_t,Check check){return check();}  // Nothing is known yet.
 #include "extracted.h"  // additive_one_file_state and additive_probe_file_state from src/main.cpp
 int main(){
  opens[0]=opens[1]=(int)0x80020002;assert(additive_probe_file_state()==0&&closes==0);

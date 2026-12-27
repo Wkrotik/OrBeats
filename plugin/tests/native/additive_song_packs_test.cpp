@@ -236,7 +236,7 @@ static void batch_contexts(ProbeContext (&contexts)[2]){
 }
 static Result batch_register(Fixture& f,Diagnostic* d=NULL,OwnTab* tab=NULL){
  Api a=api();ProbeContext contexts[2];batch_contexts(contexts);void* cs[]={&contexts[0],&contexts[1]};
- LocalContent local(a,unbox,bool_size,kReviewedIds,2);
+ LocalContent local(a,unbox,bool_size,kReviewedIds,2,tab?tab->extras:NULL,tab?tab->extra_count:0);
  FactoryBatch batch={cs,kReviewedIds,2,prepare_local_content_many,&local};
  s->writes_at_policy_start=s->writes;
  Result result=append_stock_pack(a,f.model,d,make_probe_level,NULL,NULL,NULL,NULL,&batch,tab);
@@ -707,5 +707,34 @@ int main(){
    for(int i=0;i<3;++i)assert(ref(f.model,i==0?0x10:i==1?0x50:0x58)==f.original[i]);}
   assert(added==3);}
  {Fixture f;OwnTab tab;assert(append_stock_pack(api(),f.model,NULL,NULL,NULL,NULL,NULL,NULL,NULL,&tab)==Incompatible);f.unchanged();}
+ // Playlists: more packs in the tab, made of the same levels. The game's own lists only know the pack with all songs.
+ static const uint8_t both[]={1,0},one[]={1};
+ const ExtraPack extras[]={{"orbeats_pack_0000000a","Party",NULL,both,2},{"orbeats_pack_0000000b","Electronic",NULL,one,1}};
+ {Fixture f;configure_probe(f);configure_local(f);auto stock=stock_sequence(f);OwnTab tab;tab.extras=extras;tab.extra_count=2;Diagnostic d;
+  assert(batch_register(f,&d,&tab)==Added&&s->roots.size()==1);
+  auto shown=array_items(ref(tab.repository,0x10));assert(shown.size()==3);
+  auto all=array_items(ref(shown[0],0x40)),party=array_items(ref(shown[1],0x40)),electronic=array_items(ref(shown[2],0x40));
+  assert(key(ref(shown[0],0x18))=="All songs"&&key(ref(shown[1],0x18))=="Party"&&key(ref(shown[2],0x10))==extras[1].id);
+  assert(party==(std::vector<void*>{all[1],all[0]})&&electronic==std::vector<void*>{all[1]});
+  for(auto& id:kReviewedIds)assert(s->repos[tab.repository].level_packs.at(id)==shown[0]);
+  for(size_t offset:{0x50,0x58}){auto packs=array_items(ref(ref(f.model,offset),0x10));assert(packs.size()==stock.size()+1&&packs[0]==shown[0]);}
+  for(void* p:shown){int32_t buy;memcpy(&buy,(char*)p+0x38,4);assert(buy==1&&local_set(f,1).count(key(ref(p,0x10))));}
+  int32_t count;memcpy(&count,(char*)f.model+0x20,4);assert(count==(int32_t)stock.size()+1);
+  int writes=s->writes;assert(batch_register(f,&d,&tab)==AlreadyPresent&&s->writes==writes);
+  OwnTab fewer=tab;fewer.extra_count=1;assert(batch_register(f,&d,&fewer)==VerificationFailed&&s->writes==writes);
+  unroot(tab.handle);}
+ for(int bad=0;bad<6;++bad){Fixture f;configure_probe(f);configure_local(f);auto before=s->sets;static const uint8_t outside[]={2};
+  ExtraPack wrong[]={extras[0],extras[1]};OwnTab tab;tab.extras=wrong;tab.extra_count=2;
+  if(bad==0)wrong[1].songs=outside;if(bad==1)wrong[1].count=0;if(bad==2)wrong[1].count=3;if(bad==3)wrong[1].id="OstVol1";
+  if(bad==4)wrong[1].name=NULL;if(bad==5)tab.extra_count=kMaxExtraPacks+1;
+  assert(batch_register(f,NULL,&tab)==Incompatible&&!tab.repository&&s->sets==before);f.unchanged();}
+ for(int kind=0;kind<4;++kind){int added=0;
+  for(int n=1;n<=240&&added<3;++n){Fixture f;configure_probe(f);configure_local(f);auto before=s->sets;OwnTab tab;tab.extras=extras;tab.extra_count=2;
+   (kind==0?s->fail_alloc:kind==1?s->fail_root:kind==2?s->throw_at:s->drop_ref_at)=n;
+   Result r=batch_register(f,NULL,&tab);
+   if(r==Added){++added;assert(s->roots.size()==1);unroot(tab.handle);continue;}
+   assert(!added&&!tab.repository&&!tab.handle&&s->roots.empty()&&s->sets==before);
+   for(int i=0;i<3;++i)assert(ref(f.model,i==0?0x10:i==1?0x50:0x58)==f.original[i]);}
+  assert(added==3);}
  puts("additive synthetic success, idempotence, allocation/root/exception/metadata/lookup rollback checks passed");
 }

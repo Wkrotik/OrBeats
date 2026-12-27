@@ -26,6 +26,7 @@ struct Entry {
     float bpm = 0, duration = 0, previewSeconds = 0;
     std::array<ModeStats, 5> modes{};  // Standard first.
     float lufs = -14, offset = 0;
+    uint32_t mods = 0;  // Of all its charts: 1 Noodle Extensions, 2 Mapping Extensions, 4 Chroma. The plugin leaves the song out without them.
     std::array<std::array<std::optional<std::array<float, 4>>, 9>, 5> palettes{};
 
     std::string bundlePath() const { return BASE + "/" + id + ".bundle"; }
@@ -41,6 +42,7 @@ struct Installed {
     std::string mapId, mapHash;        // Empty for songs that did not come from BeatSaver.
     std::string mapper;
     std::vector<std::string> changes;  // What was changed to install it.
+    std::vector<std::string> tags;     // BeatSaver's, such as "rock".
 };
 
 // Everything here reads and writes through platform.h. Failed writes leave the previous library in place.

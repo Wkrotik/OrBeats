@@ -3,7 +3,7 @@
 | Folder | Content |
 |---|---|
 | `app/` | The PS4 app: `core/` (converter, song list, setup, downloads), `ui/` (screens), `ps4/` (system and packaging), `host/` (the same app as a command-line tool), `tests/` |
-| `plugin/` | The GoldHEN plugin that Beat Saber loads: adds the songs and their tab, shows ScoreSaber scores, skips the health warning, hides the shop banner |
+| `plugin/` | The GoldHEN plugin that Beat Saber loads: adds the songs and their tab, shows ScoreSaber scores, skips the health warning, hides the shop banner. `mods/` plays maps that need mods. |
 | `docs/` | [Map support](maps.md) and [notes about porting mods](mod-research.md) |
 
 ## Build
@@ -55,9 +55,11 @@ Close Beat Saber before you change any of its files.
 | `/data/GoldHEN/plugins/orbeats.prx` | The plugin, listed for `CUSA12878` in `/data/GoldHEN/plugins.ini` |
 | `/data/GoldHEN/AFR/CUSA12878/settings.json` | The switches the plugin reads when the game starts |
 | `…/CUSA12878/log.txt`, `log-previous.txt` | The plugin's log, one per start of the game |
+| `…/CUSA12878/start-times.txt`, `mods-log.txt` | How long each start took, and the log of the mods |
 | `…/CUSA12878/additive/library.bin` | The song list, always written last. The game opens a song only if its size and checksum match the list. |
+| `…/CUSA12878/additive/packs.bin`, `packs/` | The packs next to "all songs", and their pictures |
 | `…/CUSA12878/additive/` | One bundle, cover, preview and ScoreSaber identity per song |
-| `/data/orbeats/` | The app's log, settings, badge results and the plugin before the last update |
+| `/data/orbeats/` | The app's log, settings, playlists, badge results and the plugin before the last update |
 
 ## Rules
 

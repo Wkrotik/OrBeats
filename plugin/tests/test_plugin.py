@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 from pathlib import Path
@@ -16,7 +17,7 @@ DATA = Path(__file__).parent / "data"
 
 
 # ---- Songs -------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("name", ["additive_menu_files", "additive_menu_media", "additive_module_symbols", "additive_song_packs", "bundle_check", "routes", "song_tab"])
+@pytest.mark.parametrize("name", ["additive_menu_files", "additive_menu_media", "additive_module_symbols", "additive_song_packs", "bundle_check", "routes", "song_tab", "playlists", "verified_files"])
 def test_songs(run, name):
     assert b"pass" in run(name).stdout
 
@@ -67,6 +68,14 @@ def test_start(run, tmp_path, scenario):
     run("start", scenario, tmp_path)
 
 
+def plugin_runner(tmp_path_factory):
+    program = tmp_path_factory.getbasetemp() / "run_plugin"
+    if not program.exists():
+        subprocess.run(["clang++", "-std=c++17", "-O1", "-g", "-Wall", "-Werror", "-mstackrealign", f"-I{PLUGIN}/include", f"-I{NATIVE}/sdk",
+                        PLUGIN / "tests/run_plugin.cpp", "-o", program, "-lpthread", "-ldl"], check=True)
+    return program
+
+
 @pytest.mark.parametrize("stack", ["shifted", "straight"])
 @pytest.mark.parametrize("songs", [False, True], ids=["empty", "songs"])
 def test_finished_plugin(tmp_path, tmp_path_factory, songs, stack):
@@ -74,18 +83,82 @@ def test_finished_plugin(tmp_path, tmp_path_factory, songs, stack):
     plugin, tool = PLUGIN / "build/orbeats.elf", PLUGIN.parent / "app/build/host/orbtool"
     if not plugin.exists() or songs and not tool.exists():
         pytest.skip("not built")
-    program = tmp_path_factory.getbasetemp() / "run_plugin"
-    if not program.exists():
-        subprocess.run(["clang++", "-std=c++17", "-O1", "-g", "-Wall", "-Werror", "-mstackrealign", f"-I{PLUGIN}/include", f"-I{NATIVE}/sdk",
-                        PLUGIN / "tests/run_plugin.cpp", "-o", program, "-lpthread", "-ldl"], check=True)
+    program = plugin_runner(tmp_path_factory)
     (tmp_path / "data/GoldHEN/AFR/CUSA12878/additive").mkdir(parents=True)  # The app's setup creates it.
     if songs:
         subprocess.run([tool, "install", PLUGIN.parent / "app/tests/sample-map"], check=True, capture_output=True, env={**os.environ, "ORBEATS_ROOT": str(tmp_path)})
     done = subprocess.run([program, plugin, tmp_path, stack], capture_output=True, text=True, timeout=30)
     assert done.returncode == 0, done.stderr
+    if songs:
+        log = (tmp_path / "data/GoldHEN/AFR/CUSA12878/log.txt").read_text()
+        assert "post-LoadAll hook armed" in log, log
     assert done.stderr.count(" hooked") == (4 if songs else 0) and "no stand-in" not in done.stderr, done.stderr
-    log = (tmp_path / "data/GoldHEN/AFR/CUSA12878/log.txt").read_text()
-    assert ("post-LoadAll hook armed" if songs else "no songs installed") in log and "[TAB]" not in log
+    game = tmp_path / "data/GoldHEN/AFR/CUSA12878"
+    if songs:  # Every song file is read once. After that, only the ones that changed.
+        assert "[game] song files read: 1\n" in done.stderr
+        reads = lambda: re.search(r"song files read: (\d+)", subprocess.run([program, plugin, tmp_path, stack], capture_output=True, text=True, timeout=30, check=True).stderr)[1]
+        assert reads() == "0"
+        bundle = next((game / "additive").glob("*.bundle"))
+        os.utime(bundle)
+        assert reads() == "1" and reads() == "0"
+        (game / "additive/verified.bin").write_bytes(b"ORBSEEN1 damaged")
+        assert reads() == "1"
+        bundle.write_bytes(bundle.read_bytes()[:-1] + b"x")
+        refused = subprocess.run([program, plugin, tmp_path, stack], capture_output=True, text=True, timeout=30)
+        assert "present/unreadable probe file FAILED" in (game / "log.txt").read_text() and " hooked" not in refused.stderr
+        return
+    log = (game / "log.txt").read_text()
+    assert "no songs installed" in log and "[TAB]" not in log
+
+
+# ---- Mods -----------------------------------------------------------------------------------------------
+def modded_map(folder):
+    """The sample map, with an Expert+ that needs the plugin's mods and an Easy that does not."""
+    shutil.copytree(PLUGIN.parent / "app/tests/sample-map", folder)
+    info = json.loads((folder / "Info.dat").read_text())
+    info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"][1]["_customData"] = {"_requirements": ["Noodle Extensions", "Mapping Extensions"], "_suggestions": ["Chroma"]}
+    (folder / "Info.dat").write_text(json.dumps(info))
+    shutil.copyfile(DATA / "mods-v3.dat", folder / "ExpertPlus.dat")
+    return folder
+
+
+@pytest.mark.parametrize("stack", ["shifted", "straight"])
+@pytest.mark.parametrize("case", ["on", "off", "other game", "no songs that need them"])
+def test_finished_plugin_with_mods(tmp_path, tmp_path_factory, case, stack):
+    plugin, tool = PLUGIN / "build/orbeats.elf", PLUGIN.parent / "app/build/host/orbtool"
+    if not plugin.exists() or not tool.exists():
+        pytest.skip("not built")
+    game = tmp_path / "data/GoldHEN/AFR/CUSA12878"
+    (game / "additive").mkdir(parents=True)
+    (game / "settings.json").write_text(json.dumps({"mods": case != "off"}))
+    maps = [PLUGIN.parent / "app/tests/sample-map"] + ([modded_map(tmp_path / "modded")] if case != "no songs that need them" else [])
+    subprocess.run([tool, "install", *maps], check=True, capture_output=True, env={**os.environ, "ORBEATS_ROOT": str(tmp_path), "ORBEATS_MODS": "1"})
+    source = (PLUGIN / "mods/mods.c").read_text() + (PLUGIN / "mods/customdata_targets.h").read_text()
+    known = re.findall(r'\[T_\w+\] = \{ "[^"]*", 0x([0-9A-F]+),[\s\\]*"((?:\\x[0-9a-f]{2})+)"', source)
+    assert len(known) == 43
+    if case == "other game":
+        known[-1] = (known[-1][0], known[-1][1].replace("\\x55", "\\x54", 1))
+    (tmp_path / "functions").write_text("".join(f"{rva} {code.replace(chr(92) + 'x', '')}\n" for rva, code in known))
+    done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, stack, tmp_path / "functions"], capture_output=True, text=True, timeout=30)
+    log = (game / "log.txt").read_text()
+    assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr
+    hooks = 41 if case == "on" else 0
+    assert f"mods: {hooks} functions, {hooks} of them reached" in done.stderr, done.stderr
+    assert "post-LoadAll hook armed" in log and done.stderr.count(" hooked") == 4, log
+    assert (game / "mods-log.txt").exists() == (case in ("on", "other game"))
+    assert ("41 functions hooked" in log) == (case == "on") and ("1 song needs mods and was left out" in done.stderr) == (case in ("off", "other game")), done.stderr
+
+
+def test_mods(run, tmp_path):
+    """Everything that the mod code reads from a chart, also with random damage."""
+    charts = []
+    for version in ("2", "3"):
+        text = (DATA / f"mods-v{version}.dat").read_text()
+        mark = '{"_version":"2.2.0","orbeatsMods":"NMC",' if version == "2" else '{"version":"3.2.0","orbeatsMods":"NMC",'
+        charts.append(tmp_path / f"v{version}.dat")
+        charts[-1].write_text(mark + text.split(",", 1)[1])
+    lines = run("mods", "1000", *charts).stdout.decode().splitlines()
+    assert [line.split("\t")[1:3] + line.split("\t")[4:] for line in lines[:2]] == [["v2", "13", "read"], ["v3", "17", "read"]] and lines[2].startswith("pass"), lines
 
 
 def test_logo(run):

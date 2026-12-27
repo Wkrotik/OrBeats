@@ -16,6 +16,7 @@ namespace {
 
 using Names = std::vector<std::string>;
 const char* const UNNAMED_EFFECTS = "mod effects stored in the chart";
+const char* const CHROMA = "Chroma: custom light, note and stage effects";
 const Names MOD_DATA = {"environment", "materials", "customEvents", "pointDefinitions", "fakeColorNotes", "fakeBombNotes", "fakeObstacles",
                         "fakeBurstSliders", "environmentRemoval", "fogTrack", "settings", "assetBundle"};
 const Names EDITOR_DATA = {"time", "bookmarks", "bookmarksUseOfficialBpmEvents", "lighter", "BPMChanges", "bpmChanges", "atlasBeatsMap",
@@ -45,6 +46,7 @@ const Fields V4_FIELDS = {{"colorNotes", {"b", "r", "i"}},
 
 // {n} is the total count, {s} and {y} its plural ending and {detail} a name.
 const std::pair<const char*, const char*> TEXT[] = {
+    {"mods", "Uses experimental mods: {detail}"},
     {"effects", "Removes {detail}"},
     {"metadata", "Ignores unrecognised details that the unmodded game does not use: {detail}"},
     {"version", "Reads the chart as format 2.0, because it does not state its version"},
@@ -69,7 +71,7 @@ struct Chart {
     Value entry, data;
     Value light{};
     bool hasLight = false;
-    std::string stage{};
+    std::string stage{}, mods{};  // mods: see Level.
     std::string name() const {
         std::string label = difficulty == "ExpertPlus" ? "Expert+" : difficulty;
         return mode == "Standard" ? label : mode + " " + label;
@@ -467,24 +469,89 @@ Names modNames(const Value& custom, const std::string& key) {
     return out;
 }
 // Returns why this difficulty cannot be played without mods, or nothing.
-std::string checkMods(const Chart& chart, const Value& custom, Report& report) {
+std::string checkMods(const Chart& chart, const Value& custom, Report& report, bool withMods) {
     Names all = modNames(custom, "requirements"), needed;
     for (const std::string& name : all)
         if (name != "Chroma" && name != "Cinema") needed.push_back(name);  // Those two only change how a map looks.
-    if (!needed.empty()) return "made for " + join(needed, " and ") + ", so it cannot be played without mods";
+    if (!needed.empty()) return "made for " + join(needed, " and ") + (withMods ? ", which OrBeats cannot play in this map" : ", so it cannot be played without mods");
     for (const std::string& name : modNames(custom, "suggestions"))
         if (!contains(all, name)) all.push_back(name);
     for (const std::string& name : all)
         report.add("effects", chart.name(), 1,
-                   name + ": " + (name == "Chroma" ? "custom light, note and stage effects" : name == "Cinema" ? "the background video"
+                   name == "Chroma" ? CHROMA : name + ": " + (name == "Cinema" ? "the background video"
                                   : name == "Noodle Extensions" ? "optional note and wall effects" : "optional effects"));
     return "";
+}
+
+// ---- Charts for the plugin's mods ----------------------------------------------------------------
+
+struct Mod {
+    char letter;
+    const char* name;
+};
+constexpr Mod PLUGIN_MODS[] = {{'N', "Noodle Extensions"}, {'M', "Mapping Extensions"}, {'C', "Chroma"}};
+
+// The letters of the mods that this difficulty needs, if the plugin has them all. As on a PC, Chroma works when it is only suggested, too.
+std::string pluginMods(const Value& custom) {
+    Names wanted = modNames(custom, "requirements");
+    for (const std::string& name : wanted)
+        if (name != "Cinema" && std::none_of(std::begin(PLUGIN_MODS), std::end(PLUGIN_MODS), [&](const Mod& m) { return startsWith(name, m.name); })) return "";
+    if (contains(modNames(custom, "suggestions"), "Chroma")) wanted.push_back("Chroma");
+    std::string out;
+    for (const Mod& m : PLUGIN_MODS)  // Mapping Extensions has more names, such as "Mapping Extensions-More Lanes".
+        if (std::any_of(wanted.begin(), wanted.end(), [&](const std::string& name) { return startsWith(name, m.name); })) out += m.letter;
+    return out;
+}
+bool hasModData(const Value& chart) {
+    for (const Member& m : chart.members()) {
+        if (isCustom(m.key))
+            for (const Member& c : m.value.object() ? m.value.members() : Object{})
+                if (contains(MOD_DATA, plainName(c.key)) && c.value.truthy()) return true;
+        if (m.value.array())
+            for (const Value& item : m.value.items())
+                if (item.object() && (item.on("customData") || item.on("_customData"))) return true;
+    }
+    return false;
+}
+// The chart as it was made. The game's loader looks for the version at the very start and expects every list, and the plugin looks for the mods.
+Value withMods(const Value& chart, const std::string& mods) {
+    static const Names V2{"_notes", "_obstacles", "_events", "_sliders", "_waypoints"};
+    static const Names V3{"bpmEvents", "rotationEvents", "colorNotes", "bombNotes", "obstacles", "sliders", "burstSliders", "waypoints", "basicBeatmapEvents",
+                          "colorBoostBeatmapEvents", "lightColorEventBoxGroups", "lightRotationEventBoxGroups", "lightTranslationEventBoxGroups"};
+    const bool old = chart.has("_version");
+    const char *key = old ? "_version" : "version", *words = old ? "_specialEventsKeywordFilters" : "basicEventTypesWithKeywords";
+    std::string version = versionOf(chart, key);
+    if (!startsWith(version, old ? "2." : "3.")) throw Refuse("mods are not supported in format " + clip(version.empty() ? "?" : version, 20));
+    if (std::count(version.begin(), version.end(), '.') == 1) version += ".0";
+    if (version.size() > 12 || version.find_first_not_of("0123456789.") != version.npos) throw Refuse("unknown format " + clip(version, 20));
+    Object out{{key, version}, {"orbeatsMods", mods}};
+    for (const std::string& name : old ? V2 : V3)
+        if (!chart.get(name, NOTHING).array()) out.push_back({name, Array{}});
+    if (!chart.get(words, NOTHING).object()) out.push_back({words, Object{{old ? "_keywords" : "d", Array{}}}});
+    for (const Member& m : chart.members())
+        if (std::none_of(out.begin(), out.end(), [&](const Member& o) { return o.key == m.key; })) out.push_back(m);
+    return out;
+}
+// For players who chose another stage in the game's settings: the plain lights.
+Value plainLights(Chart chart, double last, const Value& bpm) {
+    const bool old = chart.data.has("_version");
+    for (const char* key : {"_notes", "_obstacles", "_sliders", "colorNotes", "bombNotes", "obstacles", "sliders", "burstSliders"})
+        if (chart.data.has(key)) chart.data.set(key, Array{});
+    try {
+        Report ignored;
+        Cleaner cleaner{chart, ignored, last};
+        old ? cleaner.v2() : cleaner.v3();
+        int placeholders = 0;
+        return lightshowOf(v3ToConstantTempo(old ? v2ToV3(chart.data, false, bpm, &placeholders) : std::move(chart.data), bpm));
+    } catch (const Refuse&) {
+        return lightshowOf(EMPTY_OBJECT);
+    }
 }
 
 class Adapted {
     MapSource source;
     std::string stage;
-    bool v4;
+    bool v4, mods;
 
     const char *CUSTOM, *PALETTE;
 
@@ -511,11 +578,13 @@ class Adapted {
             std::string reason;
             if (modeIndex(chart.mode) < 0) reason = "the PS4 version does not have " + clip(chart.mode, 40) + " charts";
             else if (diffIndex(chart.difficulty) < 0) reason = "unknown difficulty name";
-            else reason = checkMods(chart, custom, report);
+            else if (chart.mods = mods && !v4 ? pluginMods(custom) : ""; chart.mods.empty()) reason = checkMods(chart, custom, report, mods);
+            else if (contains(modNames(custom, "requirements"), "Cinema") || contains(modNames(custom, "suggestions"), "Cinema")) report.add("effects", chart.name(), 1, "Cinema: the background video");
             if (seen.count(chart.name())) reason = "listed twice";
             if (!reason.empty()) return report.drop(chart, reason);
             seen.insert(chart.name());
-            chart.entry.set(CUSTOM, accepted(custom, v4 ? Place::DifficultyV4 : Place::DifficultyV2, report, chart.name()));
+            Report kept;  // Nothing of these is lost.
+            chart.entry.set(CUSTOM, accepted(custom, v4 ? Place::DifficultyV4 : Place::DifficultyV2, chart.mods.empty() ? report : kept, chart.name()));
             fixColours(*chart.entry.find(CUSTOM), colourNames(), report, chart.name());
             const Value& index = entry.get(v4 ? "environmentNameIdx" : "_environmentNameIdx", v4 ? ZERO : NOTHING);
             if (!v4) chart.stage = info.textOr("_environmentName", "");
@@ -549,21 +618,32 @@ class Adapted {
                     }
                 };
                 chart.data = read(v4 ? "beatmapDataFilename" : "_beatmapFilename");
+                if (chart.mods == "C" && !hasModData(chart.data)) {  // It says so, but there is nothing to be shown.
+                    chart.mods.clear();
+                    report.add("effects", chart.name(), 1, CHROMA);
+                }
                 if (!v4) {
+                    if (!chart.data.on("version") && !chart.data.on("_version") && chart.data.has("_notes")) {
+                        chart.data.set("_version", "2.0.0");
+                        report.add("version", chart.name());
+                    }
                     Tempo tempo(source.info.at("_beatsPerMinute"), chart.data.get("bpmEvents", EMPTY_LIST));
                     size_t i = 0;
                     while (i + 1 < tempo.seconds.size() && tempo.seconds[i + 1] <= seconds) ++i;
                     last = tempo.beats[i] + (seconds - tempo.seconds[i]) * tempo.bpms[i] / 60 - 1e-4;  // Clear of rounding.
                 }
                 Cleaner cleaner{chart, report, last};
-                if (v4) {
+                if (!chart.mods.empty()) {
+                    chart.light = plainLights(chart, last, source.info.at("_beatsPerMinute"));
+                    chart.data = withMods(chart.data, chart.mods);
+                    Names names;
+                    for (const Mod& m : PLUGIN_MODS)
+                        if (chart.mods.find(m.letter) != chart.mods.npos) names.push_back(m.name);
+                    report.add("mods", chart.name(), 1, join(names, ", "));
+                } else if (v4) {
                     chart.light = read("lightshowDataFilename");
                     cleaner.v4();
                 } else {
-                    if (!chart.data.on("version") && !chart.data.on("_version") && chart.data.has("_notes")) {
-                        chart.data.set("_version", "2.0.0");
-                        report.add("version", chart.name());
-                    }
                     chart.data.has("_version") ? cleaner.v2() : cleaner.v3();
                 }
                 kept.push_back(std::move(chart));
@@ -625,8 +705,8 @@ public:
     Report report;
     std::vector<Chart> charts;
 
-    Adapted(const MapSource& original, double seconds)
-        : source(original), v4(source.isV4()), CUSTOM(v4 ? "customData" : "_customData"), PALETTE(v4 ? "beatmapColorSchemeIdx" : "_beatmapColorSchemeIdx") {
+    Adapted(const MapSource& original, double seconds, bool withPlugin)
+        : source(original), v4(source.isV4()), mods(withPlugin), CUSTOM(v4 ? "customData" : "_customData"), PALETTE(v4 ? "beatmapColorSchemeIdx" : "_beatmapColorSchemeIdx") {
         collect();
         clean(seconds);
         chooseStage();
@@ -654,6 +734,10 @@ public:
             }
             entry.erase("_environmentNameIdx");
             entry.set("_beatmapFilename", name);
+            if (!chart.mods.empty()) {
+                out.charts[light] = std::make_shared<Value>(chart.light);
+                entry.set("_orbeatsMods", chart.mods), entry.set("_orbeatsLightshow", light);
+            }
             auto group = std::find_if(groups.begin(), groups.end(), [&](auto& g) { return g.first == chart.mode; });
             if (group == groups.end()) group = groups.insert(groups.end(), {chart.mode, {}});
             group->second.push_back(std::move(entry));
@@ -681,10 +765,10 @@ std::string reasonOf(const Refuse& e) {
 
 }  // namespace
 
-Converted adaptMap(const MapSource& source, SongAudio audio, const Refuse& problem) {
+Converted adaptMap(const MapSource& source, SongAudio audio, const Refuse& problem, bool mods) {
     std::optional<Adapted> plan;
     try {
-        plan.emplace(source, double(audio.samples) / 44100);
+        plan.emplace(source, double(audio.samples) / 44100, mods);
     } catch (const Malformed&) {
         throw problem;  // Damaged beyond this step, so the first reason is the useful one.
     }

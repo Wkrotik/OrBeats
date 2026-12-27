@@ -1,6 +1,18 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/stat.h>
+using OrbisKernelStat = struct stat;
+// What the PS4 answers for a file of this computer: its structure is FreeBSD's.
+inline int ps4_stat(const char* path, void* out) {
+    struct stat s;
+    if (stat(path, &s)) return int(0x80020002);
+    auto* info = static_cast<int64_t*>(out);
+    for (int i = 0; i < 15; ++i) info[i] = 0;
+    info[3] = s.st_atim.tv_sec, info[4] = s.st_atim.tv_nsec, info[5] = s.st_mtim.tv_sec, info[6] = s.st_mtim.tv_nsec;
+    info[7] = s.st_ctim.tv_sec, info[8] = s.st_ctim.tv_nsec, info[9] = s.st_size;
+    return 0;
+}
 using OrbisKernelModule = int32_t;
 using OrbisPthread = void*;
 struct OrbisKernelModuleSegmentInfo { void* address; uint32_t size; int32_t prot; };
@@ -18,6 +30,7 @@ int sceKernelUnlink(const char*);
 int sceKernelQueryMemoryProtection(void*,void**,void**,int32_t*);
 int sceKernelSendNotificationRequest(int,struct OrbisNotificationRequest*,size_t,int);
 int sceKernelFchmod(int,int);
+int sceKernelStat(const char*,OrbisKernelStat*);
 int sceKernelMmap(void*,size_t,int,int,int,int64_t,void**);
 int sceKernelMunmap(void*,size_t);
 int sceKernelMprotect(const void*,size_t,int);

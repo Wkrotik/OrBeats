@@ -7,6 +7,7 @@ namespace orb {
 struct BundleLevel {
     int mode, difficulty;  // Indices into MODES and DIFFS.
     Value chart, light;
+    bool ordered = false;  // The chart keeps the order of its parts. The plugin looks for the mods at the start.
 };
 struct BundleSong {
     std::string id;       // bsd_additive_ + 24 hexadecimal digits.

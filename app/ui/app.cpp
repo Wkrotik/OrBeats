@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "pack_cover.h"
+
 namespace orb {
 
 namespace {
@@ -11,7 +13,7 @@ constexpr Color BACKGROUND = 0xFF151517, PANEL = 0xFF1F1F22, RAISED = 0xFF2D2D31
 constexpr Color BLUE = 0xFF4A9DFF, ON_BLUE = 0xFF06121F, RED = 0xFFFF7480, AMBER = 0xFFF3BE62, GREEN = 0xFF6FD6A0;
 constexpr int MARGIN = 96, WIDTH = Canvas::W - 2 * MARGIN;
 constexpr int COLUMNS = 6, COVER = 263, GAP = 30, ROW = COVER + 108;
-constexpr int TOP = 262, BOTTOM = 984;  // Of the scrolling area.
+constexpr int TOP = 262, BOTTOM = 984, SETTINGS_TOP = 158;  // Of the scrolling area.
 
 Color difficultyColor(const std::string& chart) {
     static const std::pair<const char*, Color> COLORS[] = {{"Easy", 0xFF6FD6A0}, {"Normal", 0xFF74BDFF}, {"Hard", 0xFFFFB060}, {"Expert", 0xFFFF858F}, {"Expert+", 0xFFD3A2FF}};
@@ -37,13 +39,15 @@ std::string sentence(std::string text) {  // Converter reasons start in lower ca
 
 App::App() : medium(asset("archivo-medium.ttf")), bold(asset("archivo-bold.ttf")), headerLogo(toPicture(decodeImage(asset("header.png")))) {
     settings = loadSettings();
+    checks.useMods(settings.mods);
     reloadLibrary();
     reloadSetup();
     startSearch();
+    if (setup.ready()) worker.run([](Http&) { updatePacks(); }, {});  // The first start after an update of the app.
 }
 App::~App() = default;
 
-bool App::working() { return worker.busy() || covers.loading() || checks.working(); }
+bool App::working(bool pictures) { return worker.busy() || (pictures && (covers.loading() || checks.working())); }
 
 // ---- Input -------------------------------------------------------------------------------------
 
@@ -63,6 +67,12 @@ void App::update(uint32_t held, double seconds) {
 
     int row = tab == SETTINGS ? 0 : focus() / COLUMNS;
     double wanted = std::max(0, (row + 1) * ROW - 22 - (BOTTOM - TOP)), low = row * ROW, &at = scrollOf[tab];
+    if (tab == SETTINGS && setup.ready()) {
+        const auto rows = settingRows();
+        const auto boxes = settingBoxes(rows);
+        const size_t here = size_t(std::clamp(focus(), 0, int(boxes.size()) - 1));
+        wanted = std::max(0, boxes[here].bottom() + 14 - (BOTTOM - SETTINGS_TOP)), low = rows[here].group.empty() ? boxes[here].y - 14 : boxes[here].y - 50;
+    }
     double target = at < wanted ? wanted : at > low ? low : at, step_ = (target - at) * std::min(1.0, seconds * 16);
     if (std::fabs(target - at) < 0.6) step_ = target - at;
     if (step_ != 0) at += step_, dirty = true;
@@ -72,8 +82,8 @@ void App::update(uint32_t held, double seconds) {
 void App::press(uint32_t button) {
     if (dialog) {
         int last = int(dialog->buttons.size()) - 1;
-        if (button == LEFT) dialog->focus = std::max(0, dialog->focus - 1);
-        else if (button == RIGHT) dialog->focus = std::min(last, dialog->focus + 1);
+        if (button == (dialog->menu ? UP : LEFT)) dialog->focus = std::max(0, dialog->focus - 1);
+        else if (button == (dialog->menu ? DOWN : RIGHT)) dialog->focus = std::min(last, dialog->focus + 1);
         else if (button == UP) dialog->scroll = std::max(0, dialog->scroll - 1);
         else if (button == DOWN) ++dialog->scroll;
         else if (button == CROSS || button == CIRCLE) {
@@ -121,11 +131,12 @@ void App::press(uint32_t button) {
         return;
     }
     if (tab == LIBRARY) {
-        const int count = int(songs.size());
+        const int count = int(listed().size());
+        if (button == TRIANGLE && !selecting) return showPack(packShown + 1 < int(packs.size()) ? packShown + 1 : 0);
         if (button & (UP | DOWN | LEFT | RIGHT) || focus() >= count) return moveInGrid(button, count);
-        const std::string& id = songs[size_t(focus())].entry.id;
+        const std::string& id = focusedSong()->entry.id;
         if (!selecting) {
-            if (button == CROSS) mapFromLibrary = true, openMap(cards[size_t(focus())]);
+            if (button == CROSS) mapFromLibrary = true, openMap(cards[listed()[size_t(focus())]]);
             else if (button == SQUARE) selecting = true, marked = {id};
         } else if (button == CROSS) {
             auto at = std::find(marked.begin(), marked.end(), id);
@@ -135,12 +146,9 @@ void App::press(uint32_t button) {
             bool all = int(marked.size()) == count;
             marked.clear();
             if (!all)
-                for (const Installed& song : songs) marked.push_back(song.entry.id);
+                for (size_t i : listed()) marked.push_back(songs[i].entry.id);
         } else if (button == SQUARE && !marked.empty()) {
-            std::vector<Installed> chosen;
-            for (const Installed& s : songs)
-                if (contains(marked, s.entry.id)) chosen.push_back(s);
-            remove(chosen);
+            songMenu();
         } else if (button == CIRCLE) {
             selecting = false, marked.clear();
         }
@@ -159,6 +167,11 @@ void App::typed(const std::optional<std::string>& text) {
     keyboard.reset();
     before = ~0u;  // The button that closed the keyboard must not press anything here.
     dirty = true;
+    if (auto use = std::move(named)) {
+        named = nullptr;
+        if (text) use(*text);
+        return;
+    }
     if (!text || trim(*text) == query.text) return;
     query.text = trim(*text);
     query.sort = query.text.empty() ? 0 : 3;
@@ -252,9 +265,10 @@ void App::loadMore() {
 
 // ---- Compatibility -----------------------------------------------------------------------------
 
+bool App::playable(const MapCard& card) const { return settings.mods ? card.playableWithMods : card.playable; }
 Verdict App::verdictOf(const MapCard& card) {
     // BeatSaver knows which difficulties rely on mods that change what is played.
-    if (!card.playable) return {Fit::No, {"every difficulty needs " + (card.mods.empty() ? "mods" : join(card.mods, ", ")) + ", which the PS4 can't run"}};
+    if (!playable(card)) return {Fit::No, {"every difficulty needs " + (card.mods.empty() ? "mods" : join(card.mods, ", ")) + (card.playableWithMods ? ". You can turn on Mods in Settings" : ", which the PS4 can't run")}};
     return checks.find(card.hash).value_or(Verdict{});
 }
 
@@ -274,7 +288,13 @@ void App::flip(bool Settings::*field) {
         settings.*field = !(settings.*field);
         return message("The setting could not be saved", sentence(e.what()));
     }
-    if (field == &Settings::hideUnsupported) shown.clear(), focusOf[DISCOVER] = 0, scrollOf[DISCOVER] = 0, refreshShown();
+    if (field == &Settings::automaticPacks) reloadLibrary(), worker.run([](Http&) { updatePacks(); }, {});
+    if (field == &Settings::mods) {
+        checks.useMods(settings.mods);
+        long need = std::count_if(songs.begin(), songs.end(), [](const Installed& s) { return s.entry.mods != 0; });
+        if (need && !settings.mods) message("Songs that need mods", format("%ld of your songs use%s mods. Beat Saber leaves %s out until you turn Mods on again.", need, need == 1 ? "s" : "", need == 1 ? "it" : "them"));
+    }
+    if (field == &Settings::hideUnsupported || field == &Settings::mods) shown.clear(), focusOf[DISCOVER] = 0, scrollOf[DISCOVER] = 0, refreshShown();
 }
 
 // ---- Library and setup -------------------------------------------------------------------------
@@ -306,8 +326,126 @@ void App::reloadLibrary() {
         libraryError = e.what();
     }
     selecting = false, marked.clear();
-    focusOf[LIBRARY] = std::clamp(focusOf[LIBRARY], 0, std::max(0, int(songs.size()) - 1));
+    // The packs, with the one that was shown still open.
+    const std::string open = packs.empty() ? "" : packs[size_t(packShown)].name;
+    const bool own = !packs.empty() && packs[size_t(packShown)].own;
+    packs = {{"All songs", {}, false}}, packShown = 0;
+    for (size_t i = 0; i < songs.size(); ++i) packs[0].songs.push_back(i);
+    playlists = loadPlaylists();
+    const std::vector<Installed> oldestFirst(songs.rbegin(), songs.rend());
+    for (const Pack& pack : choosePacks(oldestFirst, playlists, settings.automaticPacks)) {
+        Shown view{pack.name, {}, pack.own};
+        for (const Installed* song : pack.songs) view.songs.push_back(songs.size() - 1 - size_t(song - oldestFirst.data()));
+        if (view.name == open && view.own == own) packShown = int(packs.size());
+        packs.push_back(std::move(view));
+    }
+    focusOf[LIBRARY] = std::clamp(focusOf[LIBRARY], 0, std::max(0, int(listed().size()) - 1));
     dirty = true;
+}
+
+void App::showPack(int number) {
+    if (number == packShown) return;
+    packShown = number;
+    focusOf[LIBRARY] = 0, scrollOf[LIBRARY] = 0;
+}
+
+// ---- Playlists ---------------------------------------------------------------------------------
+
+void App::songMenu() {
+    std::vector<Installed> chosen;
+    std::vector<std::string> maps;
+    for (size_t i : listed())
+        if (contains(marked, songs[i].entry.id)) chosen.push_back(songs[i]), maps.push_back(songs[i].mapId);
+    const Shown& view = packs[size_t(packShown)];
+    std::vector<Action> rows{{"Add to a playlist", [this, maps] { choosePlaylist(maps); }}};
+    auto edited = [this, name = view.name](auto change) {
+        std::vector<Playlist> lists = playlists;
+        for (size_t i = 0; i < lists.size(); ++i)
+            if (lists[i].name == name) {
+                change(lists, i);
+                break;
+            }
+        return lists;
+    };
+    if (view.own) {
+        rows.push_back({"Take out of “" + view.name + "”", [this, edited, maps, name = view.name] {
+                            changePlaylists(edited([&](std::vector<Playlist>& lists, size_t at) {
+                                                auto& all = lists[at].maps;
+                                                all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string& m) { return contains(maps, m); }), all.end());
+                                                if (all.empty()) lists.erase(lists.begin() + long(at));
+                                            }), name);
+                        }});
+        rows.push_back({"Rename this playlist", [this, edited, name = view.name] {
+                            nameKeyboard("Name of the playlist", name, [this, edited](const std::string& typed) {
+                                for (const Playlist& other : playlists)
+                                    if (other.name == typed) return;
+                                changePlaylists(edited([&](std::vector<Playlist>& lists, size_t at) { lists[at].name = typed; }), typed);
+                            });
+                        }});
+        rows.push_back({"Delete this playlist, keep the songs", [this, edited] { changePlaylists(edited([](std::vector<Playlist>& lists, size_t at) { lists.erase(lists.begin() + long(at)); }), ""); }});
+    }
+    rows.push_back({"Remove from this PS4", [this, chosen] { remove(chosen); }});
+    rows.push_back({"Cancel", {}});
+    Dialog menu{plural(chosen.size(), "song") + " selected", {}, {}, {}, [rows](int choice) { if (auto run = rows[size_t(choice)].run) run(); }, false, true};
+    for (const Action& row : rows) menu.buttons.push_back(row.label);
+    dialog = std::move(menu);
+}
+
+void App::choosePlaylist(const std::vector<std::string>& maps) {
+    auto add = [this, maps](const std::string& name) {
+        std::vector<Playlist> lists = playlists;
+        auto at = std::find_if(lists.begin(), lists.end(), [&](const Playlist& p) { return p.name == name; });
+        if (at == lists.end()) {
+            if (lists.size() >= MAX_PLAYLISTS) return;
+            at = lists.insert(lists.end(), Playlist{name, {}});
+        }
+        for (const std::string& key : maps)
+            if (!key.empty() && !contains(at->maps, key)) at->maps.push_back(key);
+        if (!at->maps.empty()) changePlaylists(lists, name);
+    };
+    auto create = [this, add] { nameKeyboard("Name of the new playlist", "", add); };
+    if (playlists.empty()) return create();
+    std::vector<std::string> names, rows;
+    for (const Playlist& list : playlists) names.push_back(list.name), rows.push_back(list.name);
+    if (names.size() < MAX_PLAYLISTS) rows.push_back("New playlist");
+    rows.push_back("Cancel");
+    dialog = Dialog{"Add to a playlist", {}, {}, rows, [names, add, create, last = int(rows.size()) - 1](int choice) {
+                        if (choice < int(names.size())) add(names[size_t(choice)]);
+                        else if (choice != last) create();
+                    }, false, true};
+}
+
+void App::nameKeyboard(const std::string& title, const std::string& text, std::function<void(const std::string&)> use) {
+    keyboard = Keyboard{title, text};
+    named = [use](const std::string& typed) {
+        if (const std::string name = playlistName(typed); !name.empty()) use(name);
+    };
+}
+
+void App::forget(const std::vector<std::string>& maps) {  // Of songs that were removed.
+    std::vector<Playlist> lists;
+    for (Playlist list : playlists) {
+        list.maps.erase(std::remove_if(list.maps.begin(), list.maps.end(), [&](const std::string& m) { return contains(maps, m); }), list.maps.end());
+        if (!list.maps.empty()) lists.push_back(std::move(list));
+    }
+    try {
+        savePlaylists(lists);
+    } catch (const Refuse&) {  // The songs are gone from the packs anyway.
+    }
+}
+
+void App::changePlaylists(std::vector<Playlist> lists, const std::string& show) {
+    try {
+        savePlaylists(lists);
+    } catch (const Refuse& e) {
+        return message("The playlist could not be saved", sentence(e.what()));
+    }
+    reloadLibrary();
+    int number = 0;
+    for (size_t i = 1; i < packs.size(); ++i)
+        if (packs[i].own && packs[i].name == show) number = int(i);
+    showPack(number);
+    worker.run([](Http&) { updatePacks(); }, {});
 }
 
 void App::reloadSetup() {
@@ -335,13 +473,13 @@ void App::install(const MapCard& card) {
     step = Step::Downloading;
     checks.pause = true;
     worker.run(
-        [this, card, replaces = old ? old->entry.id : ""](Http& http) {
+        [this, card, mods = settings.mods, replaces = old ? old->entry.id : ""](Http& http) {
             auto pending = std::make_shared<Pending>();
             pending->card = card, pending->replaces = replaces;
             pending->files = download(http, card, [this](size_t done, size_t total) { worker.done = done, worker.total = total; });
             worker.post([this] { step = Step::Converting; });
             try {
-                pending->made = convertMap(pending->files);
+                pending->made = convertMap(pending->files, mods);
             } catch (const Refuse& e) {
                 checks.add(card.hash, {Fit::No, {e.what()}});
                 throw;
@@ -369,6 +507,7 @@ void App::save(std::shared_ptr<Pending> pending) {
         [this, pending](Http&) {
             Prepared song = prepareSong(pending->files, pending->made, pending->card.details, pending->card.hash);
             installSong(song, pending->replaces);
+            updatePacks();
             worker.post([this] {
                 step = Step::None, checks.pause = false, mapJustInstalled = true, mapFocus = 0;
                 newerHash.clear();
@@ -383,22 +522,24 @@ void App::save(std::shared_ptr<Pending> pending) {
 }
 
 void App::remove(const std::vector<Installed>& chosen) {
-    std::vector<std::string> ids, titles;
+    std::vector<std::string> ids, titles, maps;
     size_t bytes = 0;
-    for (const Installed& s : chosen) ids.push_back(s.entry.id), titles.push_back(s.entry.title), bytes += sizeOf(s.entry);
+    for (const Installed& s : chosen) ids.push_back(s.entry.id), maps.push_back(s.mapId), titles.push_back(s.entry.title), bytes += sizeOf(s.entry);
     const bool one = chosen.size() == 1;
     std::string what = one ? "Remove this song?" : format("Remove %zu songs?", chosen.size());
     std::string text = (one ? "“" + titles[0] + "”" : chosen.size() == songs.size() ? "All your songs" : "These songs") + " will be deleted from this PS4, which frees " + megabytes(bytes) +
                        ". You can install " + (one ? "it" : "them") + " again later.";
     dialog = Dialog{what, {text}, one || chosen.size() == songs.size() ? std::vector<std::string>{} : titles, {one ? "Remove" : format("Remove %zu songs", chosen.size()), "Cancel"},
-                    [this, ids](int choice) {
+                    [this, ids, maps](int choice) {
                         if (choice) return;
                         step = Step::Removing, removing = ids.size();
                         worker.run(
-                            [this, ids](Http&) {
+                            [this, ids, maps](Http&) {
                                 removeSongs(ids);
-                                worker.post([this] {
+                                updatePacks();
+                                worker.post([this, maps] {
                                     step = Step::None;
+                                    forget(maps);
                                     reloadLibrary();
                                     if (mapFromLibrary) map.reset();
                                     mapFocus = 0, mapJustInstalled = false;
@@ -452,7 +593,7 @@ void App::checkUpdates() {
 std::vector<App::Action> App::mapActions() {
     std::vector<Action> out;
     const Installed* mine = installedMap(map->id);
-    if (!mine && mapFromLibrary && size_t(focusOf[LIBRARY]) < songs.size()) mine = &songs[size_t(focusOf[LIBRARY])];
+    if (!mine && mapFromLibrary) mine = focusedSong();
     if (!mine && verdictOf(*map).fit == Fit::No) return {{"Back", [this] { map.reset(); }}};
     if (!mine) out.push_back({"Install", [this] { install(MapCard(*map)); }, true});
     else if (!newerHash.empty()) out.push_back({"Update", [this] { install(MapCard(*map)); }, true});
@@ -476,9 +617,11 @@ std::vector<App::Row> App::settingRows() {
     return {{"Discover", "Hide maps that can't be installed", "Maps that need mods, or charts the PS4 version doesn't have.", &Settings::hideUnsupported, {}},
             {"In Beat Saber", "Your songs", "Adds your installed songs to the game.", &Settings::songs, {}},
             {"", "Tab for your songs", "Shows them in a tab of their own. When this is off, they are a pack next to the game's packs.", &Settings::ownTab, {}},
+            {"", "Packs by music style", "Adds packs such as Rock or K-Pop, when BeatSaver knows the style, and one with your newest songs.", &Settings::automaticPacks, {}},
             {"", "ScoreSaber scores", "Shows the world's best scores for your songs.", &Settings::scoresaber, {}},
             {"", "Skip the health warning", "Goes straight to the menu when the game starts.", &Settings::skipHealthWarning, {}},
             {"", "Hide the shop banner", "Removes the advertisement for music packs from the main menu.", &Settings::hidePromotion, {}},
+            {"", "Mods (experimental)", "Plays maps for Noodle Extensions, Mapping Extensions and Chroma. Heavy ones can crash the game.", &Settings::mods, {}},
             {"Updates", offer.empty() ? "OrBeats" : "New plugin", text, nullptr, update}};
 }
 
@@ -628,7 +771,7 @@ void App::drawDiscover(Canvas& c) {
     for (size_t i = 0; i < shown.size(); ++i) {
         const MapCard& m = found[shown[i]];
         list.push_back({m.title, m.mapper.empty() ? m.artist : m.artist + " · " + m.mapper, m.coverUrl, installedMap(m.id) != nullptr, verdictOf(m).fit, {}});
-        if (i >= top && i < top + 6 * COLUMNS && m.playable) soon.push_back({"", "", "", "", m.hash, m.downloadUrl, "", 0, 0, m.seconds, 0, 0, {}, {}, true, {}});
+        if (i >= top && i < top + 6 * COLUMNS && playable(m)) soon.emplace_back(), soon.back().hash = m.hash, soon.back().downloadUrl = m.downloadUrl, soon.back().seconds = m.seconds;
     }
     checks.want(soon);
     if (!list.empty()) drawGrid(c, {MARGIN, TOP, WIDTH, BOTTOM - TOP}, list);
@@ -654,27 +797,54 @@ void App::drawDiscover(Canvas& c) {
 void App::drawLibrary(Canvas& c) {
     size_t bytes = 0, chosen = 0;
     std::vector<Card> list;
-    for (size_t i = 0; i < songs.size(); ++i) {
-        bytes += sizeOf(songs[i].entry);
-        Card card{cards[i].title, cards[i].artist + " · " + megabytes(sizeOf(songs[i].entry)), cards[i].coverUrl, false, Fit::Unknown, {}};
+    for (size_t i : listed()) {
+        const size_t size = sizeOf(songs[i].entry);
+        bytes += size;
+        Card card{cards[i].title, cards[i].artist + " · " + megabytes(size), cards[i].coverUrl, false, Fit::Unknown, {}};
         if (selecting) card.marked = contains(marked, songs[i].entry.id);
-        if (selecting && *card.marked) chosen += sizeOf(songs[i].entry);
+        if (selecting && *card.marked) chosen += size;
         list.push_back(card);
     }
     if (!libraryError.empty()) return drawEmpty(c, "Your library can't be read", libraryError);
     if (list.empty()) return drawEmpty(c, "No songs yet", "Find maps in Discover. Everything you install shows up here and in Beat Saber.");
-    c.text(bold, 44, MARGIN, 208, selecting ? marked.empty() ? "Select songs" : plural(marked.size(), "song") + " selected" : "Your songs", INK);
-    std::string right = selecting ? megabytes(chosen) + " of " + megabytes(bytes) : plural(songs.size(), "song") + " · " + megabytes(bytes);
-    c.text(medium, 28, Canvas::W - MARGIN - Canvas::measure(medium, 28, right), 206, right, MUTED);
+    std::string right = selecting ? megabytes(chosen) + " of " + megabytes(bytes) : plural(list.size(), "song") + " · " + megabytes(bytes);
+    const int rightWidth = Canvas::measure(medium, 28, right);
+    c.text(medium, 28, Canvas::W - MARGIN - rightWidth, 206, right, MUTED);
+    if (selecting) {
+        c.text(bold, 44, MARGIN, 208, marked.empty() ? "Select songs" : plural(marked.size(), "song") + " selected", INK);
+    } else if (packs.size() == 1) {
+        c.text(bold, 44, MARGIN, 208, "Your songs", INK);
+    } else {  // The packs, as in the game. The row moves along so that the open one is always visible.
+        const Rect area{MARGIN, 160, WIDTH - rightWidth - 40, 68};
+        std::vector<int> widths;
+        int before_ = 0, all = 0;
+        for (size_t i = 0; i < packs.size(); ++i) {
+            widths.push_back(std::min(420, Canvas::measure(bold, 29, packs[i].name)) + 40);
+            if (int(i) < packShown) before_ += widths.back() + 8;
+            all += widths.back() + 8;
+        }
+        const int here = widths[size_t(packShown)], next = size_t(packShown) + 1 < packs.size() ? 90 : 0;
+        int x = area.x - std::clamp(before_ + here + next - area.w, 0, std::max(0, all - area.w));
+        c.clip = area;
+        for (size_t i = 0; i < packs.size(); ++i) {
+            const bool on = int(i) == packShown;
+            if (on) c.fill({x, area.y + 6, widths[i], 54}, RAISED, 13);
+            c.text(on ? bold : medium, 29, x + 20, area.y + 43, packs[i].name, on ? INK : MUTED, 420);
+            x += widths[i] + 8;
+        }
+        c.clip = {0, 0, Canvas::W, Canvas::H};
+    }
     drawGrid(c, {MARGIN, TOP, WIDTH, BOTTOM - TOP}, list);
     if (step == Step::Removing) {
         drawSpinner(c, MARGIN + 14, 1026, 13);
         c.text(medium, 26, MARGIN + 46, 1035, "Removing " + plural(removing, "song"), INK);
     } else if (!selecting) {
-        drawHints(c, {{CROSS, "Open"}, {SQUARE, "Select songs"}});
+        std::vector<std::pair<Button, std::string>> hints{{CROSS, "Open"}, {SQUARE, "Select songs"}};
+        if (packs.size() > 1) hints.push_back({TRIANGLE, "Next pack"});
+        drawHints(c, hints);
     } else {
-        std::vector<std::pair<Button, std::string>> hints{{CROSS, "Select"}, {TRIANGLE, marked.size() == songs.size() ? "Select none" : "Select all"}};
-        if (!marked.empty()) hints.push_back({SQUARE, "Remove"});
+        std::vector<std::pair<Button, std::string>> hints{{CROSS, "Select"}, {TRIANGLE, marked.size() == list.size() ? "Select none" : "Select all"}};
+        if (!marked.empty()) hints.push_back({SQUARE, "Playlist or remove"});
         hints.push_back({CIRCLE, "Done"});
         drawHints(c, hints);
     }
@@ -692,7 +862,7 @@ int App::drawButton(Canvas& c, int x, int y, const std::string& label, bool focu
 void App::drawMap(Canvas& c) {
     const MapCard& m = *map;
     const Installed* mine = installedMap(m.id);
-    if (!mine && mapFromLibrary && size_t(focusOf[LIBRARY]) < songs.size()) mine = &songs[size_t(focusOf[LIBRARY])];
+    if (!mine && mapFromLibrary) mine = focusedSong();
     drawCover(c, m.coverUrl, MARGIN, 190, 480);
     int x = MARGIN + 480 + 64, width = Canvas::W - MARGIN - x, y = 236;
     for (const std::string& line : Canvas::wrap(bold, 56, m.title, width, 2)) c.text(bold, 56, x, y, line, INK, width), y += 66;
@@ -716,7 +886,7 @@ void App::drawMap(Canvas& c) {
     y = std::max(y + 104, 596);
     const Verdict verdict = verdictOf(m);
     if (!mine || !newerHash.empty()) {
-        if (m.playable && !m.hash.empty()) checks.want({m});
+        if (playable(m) && !m.hash.empty()) checks.want({m});
         if (verdict.fit == Fit::Unknown) {
             drawSpinner(c, float(x + 18), float(y - 12), 13);
             c.text(medium, 29, x + 52, y - 2, "Checking how it works on the PS4", MUTED);
@@ -794,19 +964,33 @@ void App::drawSetup(Canvas& c) {
     c.text(medium, 24, Canvas::W - MARGIN - Canvas::measure(medium, 24, version), 1035, version, MUTED);
 }
 
+std::vector<Rect> App::settingBoxes(const std::vector<Row>& rows) {
+    std::vector<Rect> out;
+    int y = 14;
+    for (const Row& row : rows) {
+        if (!row.group.empty()) y += out.empty() ? 36 : 55;
+        out.push_back({MARGIN, y, WIDTH, 80});
+        y += 91;
+    }
+    return out;
+}
+
 void App::drawSettings(Canvas& c) {
     auto rows = settingRows();
     focus() = std::clamp(focus(), 0, int(rows.size()) - 1);
-    constexpr int HEIGHT = 80;
-    int y = 172;
+    const auto boxes = settingBoxes(rows);
+    c.clip = {MARGIN - 20, SETTINGS_TOP, WIDTH + 40, BOTTOM - SETTINGS_TOP};
+    const int top = SETTINGS_TOP - int(std::lround(scrollOf[SETTINGS]));
     for (int i = 0; i < int(rows.size()); ++i) {
         const Row& row = rows[size_t(i)];
-        if (!row.group.empty()) c.text(bold, 27, MARGIN, y + 28, row.group, MUTED), y += 46;
-        Rect box{MARGIN, y, WIDTH, HEIGHT};
+        Rect box = boxes[size_t(i)];
+        box.y += top;
+        const int y = box.y;
+        if (!row.group.empty()) c.text(bold, 27, MARGIN, y - 18, row.group, MUTED);
         c.fill(box, PANEL, 16);
         c.text(bold, 30, box.x + 32, y + 35, row.title, INK);
         c.text(medium, 25, box.x + 32, y + 66, row.text, MUTED, WIDTH - 480);
-        const int right = box.right() - 32, middle = y + HEIGHT / 2;
+        const int right = box.right() - 32, middle = y + box.h / 2;
         if (row.field) {
             const bool on = settings.*row.field;
             Rect knob{right - 84, middle - 23, 84, 46};
@@ -822,9 +1006,14 @@ void App::drawSettings(Canvas& c) {
             c.text(bold, 27, right - width + 28, middle + 10, row.action.label, row.action.main ? ON_BLUE : INK);
         }
         if (i == focus()) c.outline(box.grown(5), BLUE, 21, 4);
-        y += HEIGHT + (i + 1 < int(rows.size()) && rows[size_t(i) + 1].group.empty() ? 11 : 20);
     }
-    if (!setup.problem.empty()) c.text(medium, 26, MARGIN, y + 20, setup.problem, RED, WIDTH);
+    c.clip = {0, 0, Canvas::W, Canvas::H};
+    if (const int end = boxes.back().bottom() + 14, area = BOTTOM - SETTINGS_TOP; end > area) {  // Scroll bar.
+        const int thumb = area * area / end;
+        c.fill({Canvas::W - 56, SETTINGS_TOP, 6, area}, PANEL, 3);
+        c.fill({Canvas::W - 56, SETTINGS_TOP + int((area - thumb) * std::min(1.0, scrollOf[SETTINGS] / (end - area))), 6, thumb}, RAISED, 3);
+    }
+    if (!setup.problem.empty()) c.text(medium, 26, MARGIN, 1072, setup.problem, RED, WIDTH);
     drawHints(c, {{CROSS, rows[size_t(focus())].field ? "Turn on or off" : "Select"}});
     std::string note = "Changes for Beat Saber apply the next time you start it.";
     if (!moveInUse) c.text(medium, 24, Canvas::W - MARGIN - Canvas::measure(medium, 24, note), 1035, note, MUTED);
@@ -833,6 +1022,7 @@ void App::drawSettings(Canvas& c) {
 void App::drawDialog(Canvas& c) {
     Dialog& d = *dialog;
     c.fill({0, 0, Canvas::W, Canvas::H}, 0xB0000000);
+    if (d.menu) return drawMenu(c);
     constexpr int W = 1180, PAD = 60, SHOWN = 11;
     std::vector<std::pair<std::string, bool>> lines;  // Text, starts a point.
     std::vector<std::string> head;
@@ -865,6 +1055,28 @@ void App::drawDialog(Canvas& c) {
     }
     y = box.bottom() - PAD - 74;
     for (int i = 0; i < int(d.buttons.size()); ++i) x += drawButton(c, x, y, d.buttons[size_t(i)], i == d.focus, i == 0 && d.buttons.size() > 1) + 28;
+}
+
+void App::drawMenu(Canvas& c) {
+    const Dialog& d = *dialog;
+    constexpr int W = 860, PAD = 50, HEIGHT = 74, SHOWN = 10;
+    const int count = int(d.buttons.size()), visible = std::min(count, SHOWN), first = std::clamp(d.focus - SHOWN / 2, 0, count - visible);
+    const int height = PAD + 84 + visible * HEIGHT + PAD - 10;
+    const Rect box{(Canvas::W - W) / 2, (Canvas::H - height) / 2, W, height};
+    c.fill(box, PANEL, 24);
+    c.outline(box, LINE, 24, 2);
+    c.text(bold, 42, box.x + PAD, box.y + PAD + 36, d.title, INK, W - 2 * PAD);
+    int y = box.y + PAD + 84;
+    for (int i = first; i < first + visible; ++i, y += HEIGHT) {
+        const bool here = i == d.focus;
+        if (here) c.fill({box.x + PAD - 24, y, W - 2 * PAD + 48, HEIGHT - 8}, BLUE, 14);
+        c.text(here ? bold : medium, 31, box.x + PAD, y + 44, d.buttons[size_t(i)], here ? ON_BLUE : INK, W - 2 * PAD);
+    }
+    if (count > visible) {
+        const int track = visible * HEIGHT - 8, thumb = track * visible / count, from = box.y + PAD + 84;
+        c.fill({box.right() - 18, from, 6, track}, RAISED, 3);
+        c.fill({box.right() - 18, from + (track - thumb) * first / (count - visible), 6, thumb}, MUTED, 3);
+    }
 }
 
 }  // namespace orb

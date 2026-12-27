@@ -1,4 +1,4 @@
-// Bounded v1/v2 companion wire format. Decode bytes explicitly; never map structs.
+// Bounded wire format, versions 1 to 5. Decode bytes explicitly; never map structs.
 #pragma once
 #include "additive_environments.h"
 #include "additive_library_profile.h"
@@ -16,6 +16,7 @@ struct RuntimeLibrary {
     const char* approved[kMaxGeneratedLevels];
     ProbePresentation presentations[kMaxGeneratedLevels];
     ProbeModes modes[kMaxGeneratedLevels];
+    uint8_t mods[kMaxGeneratedLevels];  // Of the original charts: 1 Noodle Extensions, 2 Mapping Extensions, 4 Chroma.
 };
 struct LibraryReader {
     const unsigned char* p;size_t n;bool ok;
@@ -40,8 +41,9 @@ struct LibraryReader {
 };
 inline bool library_float(float f,float low,float high){return f==f&&f>=low&&f<=high;}
 inline bool decode_library(RuntimeLibrary& out,const unsigned char* bytes,size_t size){
-    if(size<24||size>kLibraryMaxBytes||(memcmp(bytes,"BSDALIB1",8)&&memcmp(bytes,"BSDALIB2",8)&&memcmp(bytes,"BSDALIB3",8)&&memcmp(bytes,"BSDALIB4",8)))return false;
-    const bool v4=!memcmp(bytes,"BSDALIB4",8);
+    if(size<24||size>kLibraryMaxBytes||(memcmp(bytes,"BSDALIB1",8)&&memcmp(bytes,"BSDALIB2",8)&&memcmp(bytes,"BSDALIB3",8)&&memcmp(bytes,"BSDALIB4",8)&&memcmp(bytes,"BSDALIB5",8)))return false;
+    const bool v5=!memcmp(bytes,"BSDALIB5",8);
+    const bool v4=v5||!memcmp(bytes,"BSDALIB4",8);
     const bool v3=v4||!memcmp(bytes,"BSDALIB3",8);
     const bool v2=v3||!memcmp(bytes,"BSDALIB2",8);
     LibraryReader r={bytes+8,size-8,true};uint32_t length=r.u32();uint64_t digest=r.u64();
@@ -106,6 +108,7 @@ inline bool decode_library(RuntimeLibrary& out,const unsigned char* bytes,size_t
             for(size_t d=0;d<5;++d)if(!(active&(1u<<d))&&out.presentations[i].palettes[d].mask)return false;
             if(modes.flags)s.modes=&modes;
         }
+        uint32_t mods=v5?r.u32():0;if(mods>7)return false;out.mods[i]=(uint8_t)mods;
         out.approved[i]=s.id;
     }
     if(!r.ok||r.n)return false;out.count=count;return true;

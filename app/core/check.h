@@ -15,15 +15,17 @@ struct Verdict {
 };
 
 // Nothing when the server does not offer parts of this file yet. Throws Refuse when the map can't be reached.
-std::optional<Verdict> checkMap(Http& http, const MapCard& map);
+// `mods`: see convertMap().
+std::optional<Verdict> checkMap(Http& http, const MapCard& map, bool mods);
 
 // The same for files that are already here; `seconds` is BeatSaver's rounded length. `song` provides the music when the
 // rounding matters. Exposed for tests.
-Verdict checkFiles(const Files& files, int seconds, const std::function<Bytes()>& song);
+Verdict checkFiles(const Files& files, int seconds, bool mods, const std::function<Bytes()>& song);
 
 // Results on the PS4's disk, so every map is checked only once per app version.
 class Verdicts {
 public:
+    bool mods = false;  // Results with mods are others, and only those of the last setting are kept.
     void load();
     void save() const;
     const Verdict* find(const std::string& mapHash) const;

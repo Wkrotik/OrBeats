@@ -88,7 +88,7 @@ inline bool operator!=(const Value& a, const Value& b) { return !(a == b); }
 extern const Value ZERO, NOTHING, EMPTY_LIST, EMPTY_OBJECT;
 
 Value parseJson(std::string_view text);             // Accepts a byte order mark; throws Refuse.
-std::string writeJson(const Value& value);          // Sorted keys, no spaces. Throws for NaN and infinity.
+std::string writeJson(const Value& value, bool sorted = true);  // Sorted keys, no spaces. Throws for NaN and infinity.
 std::string numberText(double value);               // Shortest text that reads back as the same number.
 
 }  // namespace orb

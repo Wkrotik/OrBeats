@@ -26,6 +26,7 @@ struct Level {
     Value chart, light;
     int64_t notes = 0, bombs = 0, walls = 0;
     double njs = 0, offset = 0;
+    std::string mods;  // That the plugin has to turn on for this chart: N, M and C for Noodle Extensions, Mapping Extensions and Chroma.
     std::string name() const;
 };
 
@@ -50,13 +51,14 @@ Song importExact(MapSource source, const SongAudio& audio);
 
 // A map that can only be installed with changes comes back with those changes listed.
 // The caller must show them and get the player's agreement before installing it.
-Converted convertMap(const Files& files);
-Converted convertMap(const MapSource& source, SongAudio audio);
+// With `mods`, difficulties for the mods that the plugin has keep everything they were made with.
+Converted convertMap(const Files& files, bool mods);
+Converted convertMap(const MapSource& source, SongAudio audio, bool mods);
 const Bytes& songFile(const MapSource& source);
 
 std::string joinCharts(const std::vector<std::string>& names);  // "Expert, Lawless (Easy, Hard)"
 
 // adapt.cpp
-Converted adaptMap(const MapSource& source, SongAudio audio, const Refuse& problem);
+Converted adaptMap(const MapSource& source, SongAudio audio, const Refuse& problem, bool mods);
 
 }  // namespace orb

@@ -1,4 +1,5 @@
-// run_plugin <orbeats.elf> <root folder> [straight]
+// run_plugin <orbeats.elf> <root folder> [straight|shifted] [functions]
+// functions: lines with the address and the first bytes of the game functions that the mods hook. Each one is called afterwards.
 // Starts the finished plugin on this computer the way GoldHEN and Beat Saber do, with stand-ins for the system and for the game's code.
 // The other tests run the plugin's source; this one runs what the compiler and the linker made of it. Two things are as on the console:
 // the stack is not aligned when the plugin is started and when other plugins open files (seen in crash reports), and open() begins like the system's own, which saves
@@ -15,12 +16,14 @@
 #include <unistd.h>
 #include <dlfcn.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "additive_module_symbols.h"
 #include "song_tab.h"
@@ -31,12 +34,14 @@ static string root;
 static char* base;
 static size_t span;
 static pthread_t gameThread;
+static int songFiles = 0;       // Opened.
 static bool elsewhere = false;  // The songs were set up on another thread, while the game goes on.
 static int sce(long result) { return result < 0 ? int(0x80020000u | unsigned(errno)) : int(result); }
 static string at(const char* path) { return root + path; }
 
 // ---- open(), as in the PS4's libkernel ----
 extern "C" int native_open(const char* path, int flags, int mode) {
+    songFiles += strstr(path, ".bundle") != nullptr;
     if (strstr(path, ".bundle") && !pthread_equal(pthread_self(), gameThread)) elsewhere = true;
     int native = (flags & 3) | (flags & 8 ? O_APPEND : 0) | (flags & 0x200 ? O_CREAT : 0) | (flags & 0x400 ? O_TRUNC : 0) | (flags & 0x800 ? O_EXCL : 0);
     return sce(open(at(path).c_str(), native, mode));
@@ -118,6 +123,7 @@ static int k_fchmod(int f, int mode) { return sce(fchmod(f, mode_t(mode))); }
 static int k_mkdir(const char* p, int mode) { return sce(mkdir(at(p).c_str(), mode_t(mode))); }
 static int k_rename(const char* a, const char* b) { return sce(rename(at(a).c_str(), at(b).c_str())); }
 static int k_unlink(const char* p) { return sce(unlink(at(p).c_str())); }
+static int k_stat(const char* p, void* out) { return ps4_stat(at(p).c_str(), out); }
 static int k_usleep(unsigned n) { return usleep(n); }
 static uint64_t k_time() {
     timespec t;
@@ -170,20 +176,58 @@ static int m_find(OrbisKernelModule, const char* symbol, void** out) {  // Any i
     static std::map<string, int> known;
     if (strncmp(symbol, "il2cpp_", 7)) return int(0x80020003);
     int at = 0x1000 + 16 * known.emplace(symbol, int(known.size())).first->second;
-    return game[at] = 0xc3, *out = game + at, 0;
+    return put(uint64_t(at), {0x31, 0xc0, 0xc3}), *out = game + at, 0;  // And answers with nothing.
 }
 static int m_memory(void* p, void** from, void** to, int32_t* protection) {
     if (static_cast<unsigned char*>(p) < game || static_cast<unsigned char*>(p) >= game + GAME_SIZE) return int(0x8002000D);
     return *from = game, *to = game + GAME_SIZE, *protection = 5, 0;
 }
+// The game's functions for the mods: the real first bytes, then one that counts the call and returns.
+static std::vector<uint64_t> modFunctions;
+static int* calls() { return reinterpret_cast<int*>(game + 0x100); }
+static void make_mod_functions(const char* path) {
+    std::ifstream in(path);
+    string address, bytes;
+    while (in >> address >> bytes) {
+        uint64_t rva = std::stoull(address, nullptr, 16);
+        std::vector<unsigned char> code;
+        for (size_t i = 0; i < bytes.size(); i += 2) code.push_back((unsigned char)std::stoi(bytes.substr(i, 2), nullptr, 16));
+        auto ends = [&](std::initializer_list<int> with) { return code.size() >= with.size() && std::equal(with.begin(), with.end(), code.end() - long(with.size())); };
+        auto add = [&](std::initializer_list<int> more) { code.insert(code.end(), more.begin(), more.end()); };
+        auto place = [&](uint64_t target, int behind) {  // A 32-bit distance, as code for reading from there has it.
+            int32_t distance = int32_t(int64_t(target) - int64_t(rva + code.size() + 4 + size_t(behind)));
+            for (int i = 0; i < 4; ++i) code.push_back((unsigned char)(distance >> 8 * i));
+        };
+        static const unsigned char FRAME[] = {0x48, 0x89, 0xe5};  // mov rbp, rsp
+        bool frame = std::search(code.begin(), code.end(), FRAME, FRAME + 3) != code.end();
+        if (ends({0x80, 0x3d})) place(0x200, 1), add({0});       // cmp byte [there], 0
+        else if (ends({0x48, 0x8b, 0x05})) place(0x200, 0);      // mov rax, [there]
+        add({0xff, 0x05}), place(0x100, 0);                      // inc dword [calls]
+        add({0x31, 0xc0});
+        if (frame) add({0x48, 0x89, 0xec, 0x5d});
+        add({0xc3});
+        memcpy(game + rva, code.data(), code.size());
+        modFunctions.push_back(rva);
+    }
+}
+static int locks = 0;
+static int lock_init(void** lock, void*, const char*) { return *lock = new pthread_mutex_t(PTHREAD_MUTEX_INITIALIZER), 0; }
+static int lock_take(void** lock) { return ++locks, pthread_mutex_lock(static_cast<pthread_mutex_t*>(*lock)); }
+static int lock_give(void** lock) { return --locks, pthread_mutex_unlock(static_cast<pthread_mutex_t*>(*lock)); }
+static size_t memory_size() { return 100 << 20; }
+static int memory_free(size_t* size) { return *size = 100 << 20, 0; }
+static int memory_free_at(long, long, size_t, long* at, size_t* size) { return *at = 0, *size = 100 << 20, 0; }
+static int neo() { return 0; }
 static int offline() { return int(0x80410101); }
 
 #define F(name, function) {name, reinterpret_cast<void*>(function)}
 static const std::map<string, void*> SYSTEM{
     F("open", ps4_open), F("sceKernelOpen", ps4_kernel_open), F("sceKernelRead", k_read), F("sceKernelWrite", k_write), F("sceKernelClose", k_close), F("sceKernelFchmod", k_fchmod),
-    F("sceKernelMkdir", k_mkdir), F("sceKernelRename", k_rename), F("sceKernelUnlink", k_unlink), F("sceKernelUsleep", k_usleep), F("sceKernelGetProcessTime", k_time),
+    F("sceKernelMkdir", k_mkdir), F("sceKernelRename", k_rename), F("sceKernelUnlink", k_unlink), F("sceKernelStat", k_stat), F("sceKernelUsleep", k_usleep), F("sceKernelGetProcessTime", k_time),
     F("sceKernelMmap", k_map), F("sceKernelMunmap", k_unmap), F("sceKernelMprotect", k_protect), F("sceKernelSendNotificationRequest", k_notify), F("sceKernelGetModuleList", m_list),
-    F("sceKernelGetModuleInfo", m_info), F("sceKernelDlsym", m_find), F("sceKernelQueryMemoryProtection", m_memory), F("scePthreadCreate", t_create), F("scePthreadJoin", t_join)};
+    F("sceKernelGetModuleInfo", m_info), F("sceKernelDlsym", m_find), F("sceKernelQueryMemoryProtection", m_memory), F("scePthreadCreate", t_create), F("scePthreadJoin", t_join),
+    F("scePthreadMutexInit", lock_init), F("scePthreadMutexLock", lock_take), F("scePthreadMutexUnlock", lock_give), F("sceKernelGetDirectMemorySize", memory_size),
+    F("sceKernelAvailableFlexibleMemorySize", memory_free), F("sceKernelAvailableDirectMemorySize", memory_free_at), F("sceKernelIsNeoMode", neo), F("scePthreadSelf", pthread_self)};
 
 static void crashed(int signal, siginfo_t*, void* context) {
     auto* c = static_cast<ucontext_t*>(context);
@@ -237,6 +281,9 @@ int main(int argc, char** argv) {
     for (int i = 0; i < head->e_phnum; ++i)
         if (parts[i].p_type == PT_LOAD && parts[i].p_flags & PF_X) mprotect(base + parts[i].p_vaddr, (parts[i].p_memsz + 0x3FFF) & ~0x3FFFul, PROT_READ | PROT_EXEC);
     make_game();
+    if (argc > 4) make_mod_functions(argv[4]);
+    static unsigned char original[64][32];
+    for (size_t i = 0; i < modFunctions.size(); ++i) memcpy(original[i], game + modFunctions[i], 32);
     static char alternate[65536];
     stack_t spare{alternate, 0, sizeof alternate};
     sigaltstack(&spare, nullptr);
@@ -260,13 +307,27 @@ int main(int argc, char** argv) {
         wrong += check(f >= 0 && !close(f), "a file of the game does not open");
         wrong += check(kernel_open("/app0/none", 0, 0) == int(0x80020002), "a missing file has another error");
     }
+    fprintf(stderr, "[game] song files read: %d\n", songFiles);
     wrong += check(!elsewhere, "the songs are not set up on the game's thread");
     for (uint64_t rva : {0x986e00ul, 0x977d50ul, 0x9784f0ul, (unsigned long)BsdAdditive::kFromResultRva})
         fprintf(stderr, "[game] %#lx %s\n", (unsigned long)rva, game[rva] == 0xff ? "hooked" : "as it was");
     wrong += check(!memcmp(game + BsdAdditive::kTabSwitchRva, BsdAdditive::kTabSwitch, sizeof BsdAdditive::kTabSwitch), "the tab is on before there are songs");
+    int hooked = 0, called = 0;
+    static void* object[8192];  // Every part of it points to itself.
+    for (void*& part : object) part = object;
+    for (uint64_t rva : modFunctions)
+        if (game[rva] == 0xff) {
+            int before = *calls();
+            reinterpret_cast<void* (*)(void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, float, float, float, float, float, float, float, float)>(game + rva)(
+                object, object, object, object, object, object, object, object, object, object, object, object, 1, 1, 1, 1, 1, 1, 1, 1);
+            ++hooked, called += *calls() == before + 1;
+        }
+    fprintf(stderr, "[game] mods: %d functions, %d of them reached\n", hooked, called);
     fprintf(stderr, "[system] stop: %d\n", int(start(base + d[DT_FINI])));
     memcpy(after, game + 0x986e00, 1);
     wrong += check(after[0] == 0x55 && game[BsdAdditive::kFromResultRva] == 0x55, "the game's code is not restored");
+    wrong += check(!locks, "a lock is still taken");
+    for (size_t i = 0; i < modFunctions.size(); ++i) wrong += check(!memcmp(original[i], game + modFunctions[i], 32), "a function for the mods is not restored");
     fprintf(stderr, "[system] finished, %d problems\n", wrong);
     fflush(nullptr);
     _exit(wrong ? 1 : 0);

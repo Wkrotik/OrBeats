@@ -331,7 +331,7 @@ public:
     }
 };
 
-void write(std::string& out, const Value& value) {
+void write(std::string& out, const Value& value, bool sorted) {
     switch (value.v.index()) {
         case 0: out += "null"; break;
         case 1: out += value.flag() ? "true" : "false"; break;
@@ -359,24 +359,24 @@ void write(std::string& out, const Value& value) {
             for (const Value& item : value.items()) {
                 if (!first) out += ',';
                 first = false;
-                write(out, item);
+                write(out, item, sorted);
             }
             out += ']';
             break;
         }
         case 6: {
-            std::vector<const Member*> sorted;
-            sorted.reserve(value.members().size());
-            for (const Member& m : value.members()) sorted.push_back(&m);
-            std::sort(sorted.begin(), sorted.end(), [](auto a, auto b) { return a->key < b->key; });
+            std::vector<const Member*> members;
+            members.reserve(value.members().size());
+            for (const Member& m : value.members()) members.push_back(&m);
+            if (sorted) std::sort(members.begin(), members.end(), [](auto a, auto b) { return a->key < b->key; });
             out += '{';
             bool first = true;
-            for (const Member* m : sorted) {
+            for (const Member* m : members) {
                 if (!first) out += ',';
                 first = false;
-                write(out, m->key);
+                write(out, m->key, sorted);
                 out += ':';
-                write(out, m->value);
+                write(out, m->value, sorted);
             }
             out += '}';
         }
@@ -410,9 +410,9 @@ std::string numberText(double value) {
 
 Value parseJson(std::string_view text) { return Parser(text).document(); }
 
-std::string writeJson(const Value& value) {
+std::string writeJson(const Value& value, bool sorted) {
     std::string out;
-    write(out, value);
+    write(out, value, sorted);
     return out;
 }
 

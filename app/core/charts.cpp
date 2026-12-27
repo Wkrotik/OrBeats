@@ -885,7 +885,7 @@ int64_t noteCount(const Value& data) {
     if (isFormat(data, "version", "4.")) {
         for (const Value& e : listOf(data, "chains")) count += data.at("chainsData").items().at(size_t(e.get("ci").whole())).get("c").whole() - 1;
     } else {
-        for (const Value& e : listOf(data, "burstSliders")) count += e.at("sc").whole() - 1;
+        for (const Value& e : listOf(data, "burstSliders")) count += std::max<int64_t>(e.get("sc").whole(), 1) - 1;
     }
     return count;
 }

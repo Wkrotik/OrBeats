@@ -32,7 +32,7 @@ def programs():
     # name -> (extra source files, functions from main.cpp that the test includes as extracted.h)
     out = {name: ([], "") for name in (
         "additive_menu_files", "additive_menu_media", "additive_module_symbols", "additive_song_packs", "extras_health_activation",
-        "extras_ui", "extras_startup", "extras_promo", "health_guard", "score_source", "song_tab", "start", "read_library")}
+        "extras_ui", "extras_startup", "playlists", "verified_files", "extras_promo", "health_guard", "score_source", "song_tab", "start", "read_library")}
     out["extras_worker"] = out["extras_lifecycle"] = ([src / "worker.cpp"], "")
     out["extras_scores"] = ([src / "scoresaber.cpp", "json.o"], "")
     out["extras_transport"] = ([src / "transport.cpp", src / "scoresaber.cpp", "json.o"], "")
@@ -48,7 +48,13 @@ class Programs:
         self.folder = folder
         subprocess.run(["clang", *CHECKS, "-DCJSON_NESTING_LIMIT=16", "-c", PLUGIN / "third_party/cjson/cJSON.c", "-o", folder / "json.o"], check=True)
         with ThreadPoolExecutor(os.cpu_count()) as pool:
+            mods = pool.submit(self.build_mods)
             list(pool.map(lambda item: self.build(item[0], *item[1]), programs().items()))
+            mods.result()
+
+    def build_mods(self):  # In C, and mostly not our own code.
+        subprocess.run(["clang", "-std=gnu11", *(x for x in CHECKS if x != "-Wextra"), "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-but-set-variable",
+                        "-I" + str(NATIVE / "sdk-c"), NATIVE / "mods_test.c", "-lm", "-o", self.folder / "mods"], check=True)
 
     def build(self, name, extra, extracted, include=()):
         folder = self.folder / (name + "-src")

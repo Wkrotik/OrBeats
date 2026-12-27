@@ -2,6 +2,18 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.6.0 — packs, mods and a faster start
+
+- The tab for your songs has more than one pack: all songs first, then the packs that the app writes to `additive/packs.bin`. A missing or damaged
+  file means that there is only the first one.
+- Experimental: maps for Noodle Extensions, Chroma and Mapping Extensions, with code from Custom4Saber (`mods/README.md`). Off unless
+  `settings.json` has `"mods": true`. Songs that need mods are left out, with a notification, when the switch is off or the game's code differs.
+- The song list can say which mods a song needs (`BSDALIB5`). Lists without such songs are written as before.
+- Faster start: the plugin read every song file completely each time the game started. Now it does so only when a file is new or has changed. Covers
+  and previews are read once instead of twice, and the logo is decoded once instead of once per song.
+- `start-times.txt` keeps how long each start took, and every line of `log.txt` has a time.
+- Not tested on a PS4 yet.
+
 ## 0.5.0 — works next to other plugins
 
 - Fixed: Beat Saber crashed while it was starting when another plugin opened a file, seen with OrbisCast's audio tap. Such a call goes through this
@@ -11,7 +23,7 @@ The plugin has the same version as the app since 0.5.0. Before that it had its o
 - Fixed: the songs could be missing without a message when more than 50 files were opened before the game's code was loaded.
 - The test that runs the finished plugin file now also opens files like other plugins do, and many of them. It crashes with 0.8084 at the same place
   as the console did.
-- Not tested on a PS4 yet.
+- Tested on a PS4: the game starts next to the other plugins, and the songs have their tab.
 
 ## 0.8084 — the first of two crashes at the start
 

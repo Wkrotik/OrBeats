@@ -40,6 +40,7 @@ MapCard parseCard(const Value& map) {
     for (const Value& d : version.get("diffs", EMPTY_LIST).items()) {
         c.charts.push_back(chartLabel(text(d.find("characteristic")), text(d.find("difficulty"))));
         if (!d.on("ne") && !d.on("me") && !d.on("vivify")) c.playable = true;
+        if (!d.on("vivify")) c.playableWithMods = true;
         static const std::pair<const char*, const char*> MODS[] = {{"ne", "Noodle Extensions"}, {"me", "Mapping Extensions"}, {"vivify", "Vivify"}, {"chroma", "Chroma"}, {"cinema", "Cinema"}};
         for (auto [key, name] : MODS)
             if (d.on(key) && !contains(c.mods, std::string(name))) c.mods.push_back(name);

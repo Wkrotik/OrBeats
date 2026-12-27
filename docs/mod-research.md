@@ -7,18 +7,16 @@
 
 [Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) (GPL-3.0, looked at in version 2.00, commit `562ca92`) is another PS4 app and plugin
 for the same game version. Its plugin has its own code for Mapping Extensions, Noodle Extensions and Chroma. The author calls it experimental and
-tested it on a PS4 Pro. The tab for custom songs in the game comes from it (since plugin 0.8083); its mod code is not part of OrBeats yet.
+tested it on a PS4 Pro. The tab for custom songs in the game comes from it (since plugin 0.8083), and since 0.6.0 its mod code is part of OrBeats too: see
+[plugin/mods](../plugin/mods/README.md).
 
 What was checked, all on a computer:
 
 - It compiles with our tools. The class layouts that both plugins use are the same, and the two don't hook the same functions.
 - `customdata.c` reads the mod data from the chart text that the game is about to load, in the formats V2 and V3. OrBeats stores V3 charts, so its
-  songs take that path, but the converter removes the mod data today.
+  songs take that path.
 - Its reader understood all 100 charts in our test maps that ask for a mod. Of the 34 maps we refuse, 25 need only these three mods. Five need
   Vivify, which it doesn't have.
-
-A port would take `customdata.c`, its tables and the Mapping Extensions part of `main.c`, with the mods of a difficulty stored in the song by our
-converter instead of read from Info.dat. Its song loading, app and restart after a crash are not needed. Heck's MIT notice has to come along.
 
 Other parts that OrBeats doesn't have: installing your own maps from a USB drive or a folder in `/data`, playing a preview in the app, letters for
 Japanese, Chinese, Korean and Cyrillic song names in the game, and room for 512 songs. It has no playlists.

@@ -10,6 +10,9 @@ deliberately not imported.
 `plugin/include/song_tab.h` is written for OrBeats, with the two places in the game's code and the way to use them taken from Custom4Saber
 (GPL-3.0, commit `562ca92`): https://github.com/Mateusz-Dera/Custom4Saber
 
+`plugin/mods/` is the mod support of the same commit of Custom4Saber, with changes. It contains parts of Heck (MIT) and Mapping Extensions (MIT).
+`plugin/mods/README.md` lists what was changed; the licences are next to it.
+
 The app is written for OrBeats. `app/ps4/link.ld`, `app/ps4/startup.cpp` and `app/ps4/elf_check.py` are based on OpenOrbis. Third-party parts:
 mbedTLS (Apache-2.0), miniz (MIT), stb (public domain), dlmalloc (MIT-0), musl through OpenOrbis (MIT), cJSON (MIT) and the Archivo font (OFL-1.1).
 Their licences are in `app/licenses/` and `plugin/third_party/`.

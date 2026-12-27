@@ -6,13 +6,13 @@
 
 namespace orb {
 
-static Verdict convertSilently(const Files& files, double seconds, const Bytes* song) {
+static Verdict convertSilently(const Files& files, double seconds, bool mods, const Bytes* song) {
     try {
         MapSource source(files);
         SongAudio audio;
         if (song) audio = storeAudio(*song);
         else audio.frames = audio.samples = int64_t(seconds * 44100);
-        Converted made = convertMap(source, std::move(audio));
+        Converted made = convertMap(source, std::move(audio), mods);
         return {made.changes.empty() ? Fit::Full : Fit::Changes, made.changes};
     } catch (const Malformed& e) {
         return {Fit::No, {std::string("malformed map data: ") + e.what()}};
@@ -21,7 +21,7 @@ static Verdict convertSilently(const Files& files, double seconds, const Bytes* 
     }
 }
 
-Verdict checkFiles(const Files& files, int seconds, const std::function<Bytes()>& song) {
+Verdict checkFiles(const Files& files, int seconds, bool mods, const std::function<Bytes()>& song) {
     try {
         MapSource source(files);
         songFile(source);  // Missing music is a reason to refuse a map, too.
@@ -29,7 +29,7 @@ Verdict checkFiles(const Files& files, int seconds, const std::function<Bytes()>
             const Value* name = source.info.get("audio", EMPTY_OBJECT).find("audioDataFilename");
             Value data = parseJson(source.file(name ? *name : NOTHING));
             double samples = data.get("songSampleCount").num(), rate = data.get("songFrequency").num();
-            if (samples > 0 && rate > 0) return convertSilently(files, samples / rate, nullptr);
+            if (samples > 0 && rate > 0) return convertSilently(files, samples / rate, mods, nullptr);
         }
     } catch (const Malformed& e) {
         return {Fit::No, {std::string("malformed map data: ") + e.what()}};
@@ -37,10 +37,10 @@ Verdict checkFiles(const Files& files, int seconds, const std::function<Bytes()>
         return {Fit::No, {e.what()}};
     }
     // BeatSaver rounds to the nearest second.
-    Verdict shorter = convertSilently(files, std::max(0.1, seconds - 0.51), nullptr), longer = convertSilently(files, seconds + 0.51, nullptr);
+    Verdict shorter = convertSilently(files, std::max(0.1, seconds - 0.51), mods, nullptr), longer = convertSilently(files, seconds + 0.51, mods, nullptr);
     if (shorter.fit == longer.fit && shorter.notes == longer.notes) return longer;
     Bytes music = song();  // Something happens right at the end of the song.
-    return convertSilently(files, 0, &music);
+    return convertSilently(files, 0, mods, &music);
 }
 
 // ---- Reading parts of a zip file ---------------------------------------------------------------------
@@ -70,7 +70,7 @@ static Files unpack(const std::vector<const Entry*>& entries, const std::map<con
     return unzip(zip);
 }
 
-std::optional<Verdict> checkMap(Http& http, const MapCard& map) {
+std::optional<Verdict> checkMap(Http& http, const MapCard& map, bool mods) {
     auto end = http.part(map.downloadUrl, "-65536", 65536);
     if (!end) return std::nullopt;
     size_t close = end->data.rfind("PK\5\6");
@@ -121,7 +121,7 @@ std::optional<Verdict> checkMap(Http& http, const MapCard& map) {
     } catch (const Refuse& e) {
         return Verdict{Fit::No, {e.what()}};
     }
-    return checkFiles(files, map.seconds, [&] {
+    return checkFiles(files, map.seconds, mods, [&] {
         MapSource source(files);
         const Value& name = source.isV4() ? source.info.at("audio").at("songFilename") : source.info.at("_songFilename");
         for (const Entry& e : entries)
@@ -139,7 +139,7 @@ void Verdicts::load() {
         auto raw = platform::readFile(STORE, 8 << 20);
         if (!raw) return;
         Value all = parseJson(*raw);
-        if (!all.get("app", NOTHING).is(APP_VERSION)) return;  // Another version may convert maps differently.
+        if (!all.get("app", NOTHING).is(APP_VERSION) || all.on("mods") != mods) return;  // Another version may convert maps differently.
         for (const Value& row : all.at("maps").items()) {
             Verdict v{Fit(row.at("fit").whole()), {}};
             for (const Value& note : row.get("notes", EMPTY_LIST).items()) v.notes.push_back(note.str());
@@ -159,7 +159,7 @@ void Verdicts::save() const {
     }
     platform::makeFolder("/data/orbeats");
     try {
-        platform::writeFile(STORE, writeJson(Object{{"app", APP_VERSION}, {"maps", std::move(maps)}}));
+        platform::writeFile(STORE, writeJson(Object{{"app", APP_VERSION}, {"mods", mods}, {"maps", std::move(maps)}}));
     } catch (const Refuse& e) {
         platform::log(e.what());  // They are checked again next time.
     }

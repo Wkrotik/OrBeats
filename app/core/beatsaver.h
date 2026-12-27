@@ -11,6 +11,7 @@ struct MapCard {
     std::vector<std::string> charts;  // chartLabel(), in BeatSaver's order.
     std::vector<std::string> mods;    // Names of mods that the map asks for.
     bool playable = false;            // At least one chart does not depend on mods.
+    bool playableWithMods = false;    // The same with the mods that the plugin has.
     Bytes details;                    // The full reply, stored next to an installed song.
 };
 MapCard parseCard(const Value& map);

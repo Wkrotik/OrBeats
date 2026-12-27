@@ -10,6 +10,8 @@
 namespace BsdAdditive {
 static const char kPackId[] = "bsd_additive_stock_proof_v1";
 static const char kPackName[] = "OrBeats";
+static const char kTabPackName[] = "All songs";  // In a tab of their own there is no need to say whose songs they are.
+static const size_t kMaxExtraPacks = 24;
 static const size_t kMaxPacks = 512;
 static const size_t kMaxLevels = 4096;
 static const size_t kMaxGeneratedLevels = 64; // bounded native resource budget; companion shares this bound
@@ -163,11 +165,21 @@ inline Result refuse(Diagnostic* diagnostic, const char* stage) {
 }
 typedef Result (*LevelFactory)(const Api&, void*, Roots&, void**, void*, Diagnostic*);
 typedef Result (*BeforePublish)(const Api&, void*, void*, void*, void*, Diagnostic*);
-typedef Result (*BeforePublishMany)(const Api&, void*, void*, void* const*, size_t, void*, Diagnostic*);
-// With a tab of their own the songs stay out of the repository behind the game's packs. The tab shows this one instead, which holds only our pack.
+struct PackIds { void* const* ids; size_t count; };  // Our pack first, then the extra ones.
+typedef Result (*BeforePublishMany)(const Api&, void*, PackIds, void* const*, size_t, void*, Diagnostic*);
+// A playlist or another choice of the songs, shown in the tab beside the pack with all of them. It holds the same levels.
+struct ExtraPack {
+    const char *id, *name;
+    void* sprite;            // NULL: the picture of the first pack.
+    const uint8_t* songs;    // Places in the batch.
+    size_t count;
+};
+// With a tab of their own the songs stay out of the repository behind the game's packs. The tab shows this one instead, which holds only our packs.
 struct OwnTab {
     void* repository = NULL;
     uint32_t handle = 0;  // Keeps it alive until the game ends or a newer one replaces it.
+    const ExtraPack* extras = NULL;
+    size_t extra_count = 0;
 };
 struct FactoryBatch {
     void* const* contexts;
@@ -180,7 +192,7 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
                                 LevelFactory factory = NULL, void* factory_context = NULL,
                                 BeforePublish before_publish = NULL, void* policy_context = NULL,
                                 void* own_pack_sprite = NULL, const FactoryBatch* batch = NULL, OwnTab* tab = NULL) {
-    if (tab && !batch) return refuse(diagnostic, "tab-without-batch");
+    if (tab && (!batch || tab->extra_count > kMaxExtraPacks)) return refuse(diagnostic, "tab-without-batch");
     const int first_repository = tab ? 1 : 0;  // Of the model's repositories that get our pack.
     if(batch && (!factory || before_publish || !batch->contexts || !batch->expected_ids ||
                  !batch->count || batch->count>kMaxGeneratedLevels))
@@ -260,8 +272,14 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
     if(batch&&(existing_packs[0]||existing_packs[1]||existing_packs[2])){
         void* pack=existing_packs[1];
         if(!pack||existing_packs[2]!=pack||existing_packs[0]!=(tab?NULL:pack))return VerificationFailed;
-        if(tab){size_t shown=0;void** packs=tab->repository?vector(a,read_ref(a,tab->repository,rf),"BeatmapLevelPack",1,&shown):NULL;
-            if(!packs||shown!=1||packs[0]!=pack)return VerificationFailed;}
+        void* pack_ids[1+kMaxExtraPacks]={read_ref(a,pack,pf_id)};size_t shown=1;
+        if(tab){void** packs=tab->repository?vector(a,read_ref(a,tab->repository,rf),"BeatmapLevelPack",1+kMaxExtraPacks,&shown):NULL;
+            if(!packs||shown!=1+tab->extra_count||packs[0]!=pack)return VerificationFailed;
+            for(size_t j=1;j<shown;++j){
+                pack_ids[j]=packs[j]&&a.object_get_class(packs[j])==pc?read_ref(a,packs[j],pf_id):NULL;
+                if(!ascii_equals(a,pack_ids[j],tab->extras[j-1].id))return VerificationFailed;
+                if(!roots.keep(pack_ids[j]))return AllocationFailed;
+            }}
         size_t n=0;void** levels=vector(a,read_ref(a,pack,pf_levels),"BeatmapLevel",kMaxGeneratedLevels,&n);
         if(!levels||n!=generated_count)return VerificationFailed;
         void* ids[kMaxGeneratedLevels]={};
@@ -281,7 +299,7 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
             }
         }
         if(batch->before_publish){
-            Result ready=batch->before_publish(a,model,read_ref(a,pack,pf_id),ids,n,batch->policy_context,diagnostic);
+            Result ready=batch->before_publish(a,model,PackIds{pack_ids,shown},ids,n,batch->policy_context,diagnostic);
             if(ready!=Added)return ready;
         }
         return AlreadyPresent;
@@ -343,7 +361,7 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
     for(size_t j=0;j<generated_count;++j)a.gc_wbarrier_set_field(levels,lv+j,generated[j]);
     void* id = a.string_new(kPackId);
     if (!roots.keep(id)) return AllocationFailed;
-    void* name = a.string_new(kPackName);
+    void* name = a.string_new(tab ? kTabPackName : kPackName);
     if (!roots.keep(name)) return AllocationFailed;
     void* short_name = a.string_new("BSD Proof");
     if (!roots.keep(short_name)) return AllocationFailed;
@@ -372,6 +390,38 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
         refuse(diagnostic, "proof-pack-buy-option-readback");
         return VerificationFailed;
     }
+    // The packs of the tab: the one with all songs, then the extra ones, which are made the same way from some of the same levels.
+    void* tab_packs[1 + kMaxExtraPacks] = {pack};
+    void* tab_ids[1 + kMaxExtraPacks] = {id};
+    const size_t tab_count = tab ? 1 + tab->extra_count : 1;
+    for (size_t n = 1; n < tab_count; ++n) {
+        const ExtraPack& extra = tab->extras[n - 1];
+        if (!extra.id || !extra.name || !extra.songs || !extra.count || extra.count > generated_count) return refuse(diagnostic, "extra-pack-spec");
+        void* own_levels = a.array_new(lc, extra.count);
+        if (!roots.keep(own_levels)) return AllocationFailed;
+        size_t own_length = 0;
+        void** entries = vector(a, own_levels, "BeatmapLevel", kMaxGeneratedLevels, &own_length);
+        if (!entries || own_length != extra.count) return refuse(diagnostic, "extra-pack-level-array");
+        for (size_t j = 0; j < extra.count; ++j) {
+            if (extra.songs[j] >= generated_count) return refuse(diagnostic, "extra-pack-spec");
+            a.gc_wbarrier_set_field(own_levels, entries + j, generated[extra.songs[j]]);
+        }
+        void* text[2];
+        const char* const words[] = {extra.id, extra.name};
+        for (int j = 0; j < 2; ++j) {
+            text[j] = a.string_new(words[j]);
+            if (!roots.keep(text[j])) return AllocationFailed;
+        }
+        void* made = a.object_new(pc);
+        if (!roots.keep(made)) return AllocationFailed;
+        void* extra_args[] = {text[0], text[1], text[1], extra.sprite ? extra.sprite : pack_args[3], extra.sprite ? extra.sprite : pack_args[4], &buy, own_levels, &rating};
+        invoke(a, pack_ctor, made, extra_args, &threw);
+        if (threw) return ManagedException;
+        actual_buy = -1;
+        a.field_get_value(made, buy_field, &actual_buy);
+        if (actual_buy != buy || read_ref(a, made, pf_levels) != own_levels) return VerificationFailed;
+        tab_packs[n] = made, tab_ids[n] = text[0];
+    }
     // Exp309: the exact PS4 menu preserves the OST repository order before
     // concatenating the DLC sequence. Put ONLY our independent-ID pack first;
     // preserve every stock pack's relative order and objects. No UI detour,
@@ -383,17 +433,18 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
     void* prepared[3];
     for (int i = 0; i < 3; ++i) {
         const size_t stock_count = i < first_repository ? 0 : counts[i];  // The tab's own repository takes the first place.
-        void* new_array = a.array_new(pc, stock_count + 1);
+        const size_t own_count = i < first_repository ? tab_count : 1;
+        void* new_array = a.array_new(pc, stock_count + own_count);
         if (!roots.keep(new_array)) return AllocationFailed;
         size_t new_count = 0, old_count = 0;
         void** dst = vector(a, new_array, "BeatmapLevelPack", kMaxPacks, &new_count);
         void** src = vector(a, arrays[i], "BeatmapLevelPack", kMaxPacks, &old_count);
         if (diagnostic) diagnostic->repository = i;
-        if (!dst || !src || new_count != stock_count + 1 || old_count != counts[i]) return refuse(diagnostic, "prepared-pack-array-layout");
+        if (!dst || !src || new_count != stock_count + own_count || old_count != counts[i]) return refuse(diagnostic, "prepared-pack-array-layout");
         for (size_t n = 0; n < stock_count; ++n)
             a.gc_wbarrier_set_field(new_array, dst + stock_begin + n, src[n]);
         const size_t custom_index = custom_first ? 0 : stock_count;
-        a.gc_wbarrier_set_field(new_array, dst + custom_index, pack);
+        for (size_t n = 0; n < own_count; ++n) a.gc_wbarrier_set_field(new_array, dst + custom_index + n, tab_packs[n]);
         prepared[i] = a.object_new(rc);
         if (!roots.keep(prepared[i])) return AllocationFailed;
         void* repo_args[] = {new_array};
@@ -427,7 +478,13 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
         if (!verify || verify_count != new_count) return VerificationFailed;
         for (size_t n = 0; n < stock_count; ++n)
             if (verify[stock_begin + n] != src[n]) return VerificationFailed;
-        if (verify[custom_index] != pack) return VerificationFailed;
+        for (size_t n = 0; n < own_count; ++n) {
+            if (verify[custom_index + n] != tab_packs[n]) return VerificationFailed;
+            void* extra_id[] = {tab_ids[n]};
+            void* found = invoke(a, get_pack, prepared[i], extra_id, &threw);
+            if (threw) return ManagedException;
+            if (found != tab_packs[n]) return VerificationFailed;
+        }
     }
     // Validate constructor retained all distinct generated levels, not just dicts.
     size_t published_count=0;
@@ -435,7 +492,7 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
     if(!published_levels||published_count!=generated_count)return VerificationFailed;
     for(size_t j=0;j<generated_count;++j)if(published_levels[j]!=generated[j])return VerificationFailed;
     if(batch&&batch->before_publish){
-        Result ready=batch->before_publish(a,model,id,custom_ids,generated_count,batch->policy_context,diagnostic);
+        Result ready=batch->before_publish(a,model,PackIds{tab_ids,tab_count},custom_ids,generated_count,batch->policy_context,diagnostic);
         if(ready!=Added)return ready;
     }
     if (before_publish) {
@@ -444,6 +501,7 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
     }
     OwnTab shown;
     if (tab) {
+        shown = *tab;
         shown.repository = prepared[0];
         shown.handle = a.gchandle_new(prepared[0], true);
         if (!shown.handle) return AllocationFailed;

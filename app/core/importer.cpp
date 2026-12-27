@@ -231,6 +231,7 @@ static Song importV2(MapSource source, const SongAudio& audio) {
         for (const Value& d : group.get("_difficultyBeatmaps", EMPTY_LIST).items()) {
             auto chart = source.chart(d.at("_beatmapFilename"));
             entries.push_back({mode, &d, chart});
+            if (d.has("_orbeatsMods")) continue;  // The game reads these as they are.
             if (startsWith(versionOf(*chart, "_version"), "2.") && mode >= 3)
                 for (const Value& e : chart->get("_events", EMPTY_LIST).items())
                     if (e.get("_type", NOTHING).is(14) || e.get("_type", NOTHING).is(15)) forceNative = preserve = true;
@@ -257,7 +258,10 @@ static Song importV2(MapSource source, const SongAudio& audio) {
         level.njs = noteSpeed(level.difficulty, d.get("_noteJumpMovementSpeed"));
         level.offset = finite(d.get("_noteJumpStartBeatOffset"), "jump offset", -10, 10);
         bool native = false, preserved = false;
-        try {
+        if (const Value* mods = d.find("_orbeatsMods")) {
+            level.mods = mods->str(), level.chart = *entry.chart, level.light = *source.chart(d.at("_orbeatsLightshow"));
+            preserved = level.chart.on("_notes") || playable(level.chart);
+        } else try {
             Value raw = *entry.chart;
             if (startsWith(versionOf(raw, "version"), "3.")) raw = withModernEditorData(std::move(raw));
             if (startsWith(versionOf(raw, "_version"), "2.")) {
@@ -317,7 +321,7 @@ static Song importV2(MapSource source, const SongAudio& audio) {
             continue;
         }
         stagesUsed.push_back(stage.text() ? stage.str() : "");
-        plain.push_back(!native);
+        plain.push_back(!native && level.mods.empty());
         kept.push_back(&d);
         song.levels.push_back(std::move(level));
     }
@@ -349,6 +353,11 @@ static Song importV2(MapSource source, const SongAudio& audio) {
             level.light = lightshowOf(level.chart);
         } else if (startsWith(versionOf(level.chart, "version"), "4.")) {
             checkLightsV4(level.light, nativeEnd);
+        }
+        if (level.chart.has("_notes")) {
+            for (const Value& n : level.chart.at("_notes").items()) level.bombs += n.get("_type", NOTHING).is(3), level.notes += !n.get("_type", NOTHING).is(3);
+            level.walls = int64_t(level.chart.count("_obstacles"));
+            continue;
         }
         level.notes = noteCount(level.chart);
         level.bombs = int64_t(level.chart.count("bombNotes")), level.walls = int64_t(level.chart.count("obstacles"));
@@ -391,17 +400,17 @@ const Bytes& songFile(const MapSource& source) {
     return source.file(song ? *song : NOTHING);
 }
 
-Converted convertMap(const Files& files) {
+Converted convertMap(const Files& files, bool mods) {
     MapSource source(files);
-    return convertMap(source, storeAudio(songFile(source)));
+    return convertMap(source, storeAudio(songFile(source)), mods);
 }
-Converted convertMap(const MapSource& source, SongAudio audio) {
+Converted convertMap(const MapSource& source, SongAudio audio, bool mods) {
     if (audio.seconds() > 600) throw Refuse("the song is longer than 10 minutes");
     try {
         Song made = importExact(source, audio);
         return {std::move(made), std::move(audio), {}};
     } catch (const Refuse& problem) {
-        return adaptMap(source, std::move(audio), problem);
+        return adaptMap(source, std::move(audio), problem, mods);
     }
 }
 

@@ -1,7 +1,7 @@
 // The app's screens. The same code runs on the PS4 and, for tests, on a computer.
 #pragma once
 #include "beatsaver.h"
-#include "library.h"
+#include "playlists.h"
 #include "settings.h"
 #include "setup.h"
 #include "worker.h"
@@ -16,7 +16,7 @@ public:
     ~App();
     void update(uint32_t held, double seconds);  // Every frame, with the buttons that are down.
     bool draw(Canvas& canvas);                   // False when the picture on screen is still right.
-    bool working();                              // Something is loading or being installed.
+    bool working(bool pictures = true);                              // Something is loading or being installed.
 
     // The system keyboard belongs to the platform: open it when this is set, then call typed().
     struct Keyboard {
@@ -34,7 +34,7 @@ private:
         std::vector<std::string> paragraphs, points;  // Points are drawn as a list.
         std::vector<std::string> buttons;             // The first one is focused.
         std::function<void(int)> chosen;              // Circle chooses the last button.
-        bool warning = false;
+        bool warning = false, menu = false;           // A menu shows its buttons as a list.
         int focus = 0, scroll = 0;
     };
     struct Pending {  // A converted map that waits for the player's agreement or for saving.
@@ -64,9 +64,11 @@ private:
         Action action;                    // a button.
     };
     std::vector<Row> settingRows();
+    static std::vector<Rect> settingBoxes(const std::vector<Row>& rows);  // From the top of the page.
     void flip(bool Settings::*field);
 
     // Compatibility
+    bool playable(const MapCard& card) const;
     Verdict verdictOf(const MapCard& card);
     void refreshShown();
 
@@ -78,6 +80,12 @@ private:
     void install(const MapCard& card);
     void save(std::shared_ptr<Pending> pending);
     void remove(const std::vector<Installed>& chosen);
+    void showPack(int number);
+    void songMenu();
+    void choosePlaylist(const std::vector<std::string>& maps);
+    void nameKeyboard(const std::string& title, const std::string& text, std::function<void(const std::string&)> named);
+    void forget(const std::vector<std::string>& maps);
+    void changePlaylists(std::vector<Playlist> lists, const std::string& show);
     void setUp();
     void checkUpdates();
     const Installed* installedMap(const std::string& mapId) const;
@@ -91,6 +99,7 @@ private:
     void drawBadge(Canvas& c, float x, float y, float radius, Fit fit);
     void drawMap(Canvas& c);
     void drawDialog(Canvas& c);
+    void drawMenu(Canvas& c);
     struct Card {
         std::string title, line, cover;
         bool installed = false;
@@ -107,7 +116,6 @@ private:
 
     Font medium, bold;
     Picture headerLogo;
-    Worker worker;
     Covers covers;
     Checks checks;
 
@@ -131,6 +139,17 @@ private:
     std::string libraryError;
     bool selecting = false;
     std::vector<std::string> marked;  // Ids of the selected songs.
+    std::vector<Playlist> playlists;
+    struct Shown {
+        std::string name;
+        std::vector<size_t> songs;
+        bool own = false;
+    };
+    std::vector<Shown> packs;  // As in the game. The first one has all songs.
+    int packShown = 0;
+    std::vector<size_t>& listed() { return packs[size_t(packShown)].songs; }
+    const Installed* focusedSong() { return size_t(focusOf[LIBRARY]) < listed().size() ? &songs[listed()[size_t(focusOf[LIBRARY])]] : nullptr; }
+    std::function<void(const std::string&)> named;  // Takes what is typed, instead of the search.
     size_t removing = 0;
 
     std::optional<MapCard> map;  // The open map page.
@@ -145,6 +164,8 @@ private:
     SetupState setup;
     bool setupKnown = false, settingUp = false, checkingUpdates = false, updatesChecked = false;
     std::string updateError;
+
+    Worker worker;  // The last one, so that it ends first: a running job still uses the others.
 };
 
 }  // namespace orb
