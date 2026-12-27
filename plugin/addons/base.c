@@ -194,7 +194,7 @@ void addons_start(const struct addons_wanted *wanted, uint64_t text, uint64_t si
 #define X(ret, name, args) if (!(il2cpp_##name = (ret (*) args)symbol("il2cpp_" #name))) { bs_log("not in this game: il2cpp_" #name); runtime = false; }
     BS_IL2CPP(X)
 #undef X
-    if (runtime) bs_folder(ORB_HOME), bs_folder(ORB_CHOSEN);
+    if (runtime) bs_folder(ORB_HOME), bs_folder(ORB_CHOSEN), bs_options_start();
     char off[256] = "";
     for (int i = 0; i < ADDONS; i++) {
         if (!want[i]) continue;

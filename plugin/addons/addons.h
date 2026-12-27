@@ -20,6 +20,7 @@ unsigned mods_for_maps(void);
 void addons_start(const struct addons_wanted *wanted, uint64_t text, uint64_t size, void *(*symbol)(const char *name), void (*log)(const char *line),
                   void (*tell)(const char *message));
 bool addons_mods(void);    // Whether mods from the mod repository are installed. They need addons_start(), too.
+const char *addons_option_path(const char *path, int flags);  // Direct opens of a mod's registered settings file.
 void addons_remove(void);  // When the plugin is unloaded.
 #ifdef __cplusplus
 }

@@ -44,5 +44,5 @@ struct bs_pick {
 void bs_pick_step(struct bs_pick *p, int direction);
 bool bs_pick_any(struct bs_pick *p, char out[BS_NAME]);  // Any of the files. False when there is none.
 void bs_pick_value(const struct bs_pick *p, char *out, size_t size);
-bool bs_picks_load(const char *path, struct bs_pick *a, struct bs_pick *b);  // Two picks are saved as two lines. False when nothing was saved yet.
-void bs_picks_save(const char *path, const struct bs_pick *a, const struct bs_pick *b);
+bool bs_picks_load(const char *name, struct bs_pick *a, struct bs_pick *b);  // Two picks are two lines of an option file (base.h). False when nothing was saved yet.
+void bs_picks_save(const char *name, const struct bs_pick *a, const struct bs_pick *b);

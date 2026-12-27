@@ -47,7 +47,7 @@ def programs():
 
 class Programs:
     def __init__(self, folder):
-        self.folder = folder
+        self.folder, self.env = folder, dict(ENV)
         if HDE.exists():  # Not our code: without the checks.
             subprocess.run(["clang", "-w", "-I" + str(HDE.parent.parent / "include"), "-c", HDE, "-o", folder / "hde.o"], check=True)
         with ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -94,7 +94,7 @@ class Programs:
     def __call__(self, name, *arguments, check=True, leaks=True, **options):
         if not (self.folder / name).exists():
             pytest.skip("needs the tools from setup-tools.sh")
-        return subprocess.run([self.folder / name, *arguments], check=check, timeout=60, env=ENV if leaks else {**ENV, "ASAN_OPTIONS": "detect_leaks=0"}, capture_output=True, **options)
+        return subprocess.run([self.folder / name, *arguments], check=check, timeout=60, env=self.env if leaks else {**self.env, "ASAN_OPTIONS": "detect_leaks=0"}, capture_output=True, **options)
 
 
 @pytest.fixture(scope="session")

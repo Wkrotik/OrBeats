@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "library.h"
+#include "options.h"
 #include "platform.h"
 #include "plugin_list.h"
 #include "setup.h"
@@ -94,7 +95,8 @@ void removeMod(const std::string& id) {
     const std::string path = FOLDER + id;
     changePluginList([&](const Bytes& ini) { return unlistMod(ini, path + ".prx"); });
     if (!removeFile(path + ".prx") && exists(path + ".prx")) throw Refuse("the PS4 could not delete " + path + ".prx");
-    for (const std::string& rest : {path + ".json", path + ".png", ORB_CHOSEN "/mod-" + id + ".txt"}) removeFile(rest);
+    for (const std::string& rest : {path + ".json", path + ".png"}) removeFile(rest);
+    for (const std::string& folder : optionFolders()) removeFile(folder + "/mod-" + id + ".txt");
     removeFolder(ORB_MODS);  // When it was the last one.
 }
 

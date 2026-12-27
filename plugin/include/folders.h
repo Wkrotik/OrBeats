@@ -14,4 +14,6 @@
 #define ORB_CAMERA ORB_HOME "/camera"
 #define ORB_REPLAYS ORB_HOME "/replays"
 #define ORB_CHOSEN ORB_HOME "/chosen"  // What the options of the mods are set to: small text files.
+#define ORB_CHOSEN_OWN ORB_CHOSEN "/%08x"  // The same for one PS4 profile, by its number. A file that is missing here is taken from ORB_CHOSEN.
+#define ORB_IS_PROFILE(number) ((number) > 255)  // Smaller ones are the system and "everyone".
 #define ORB_LOGS ORB_HOME "/logs"

@@ -44,6 +44,7 @@ int sceKernelMprotect(const void*, size_t, int) { return -1; }
 }
 extern "C" void addons_start(const addons_wanted*, uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*), void (*)(const char*)) {}
 extern "C" void addons_remove() {}
+const char* addons_option_path(const char* path, int) { return path; }
 bool addons_mods() { return false; }
 
 static void put(const std::string& path, const std::string& text) {

@@ -322,6 +322,9 @@ bool platform::randomBytes(void* out, size_t size) {
     if (file >= 0) sceKernelClose(file);
     return got == int(size);
 }
+static int player = 0;
+void ps4::setPlayer(int id) { player = id; }
+int platform::playerId() { return player; }
 std::string platform::resource(const char* name) { return std::string("/app0/assets/") + name; }
 std::vector<std::string> platform::fallbackFonts() {
     const std::string folder = "/preinst/common/font/";
