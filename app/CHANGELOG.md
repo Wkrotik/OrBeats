@@ -17,7 +17,7 @@
 - New switch **Mods (experimental)**: installs and plays maps made for Noodle Extensions, Mapping Extensions or Chroma. Off by default. Heavy maps can
   run slowly or crash the game.
 - Fixed: closing the app while a map was being installed could crash it.
-- Needs plugin 0.6.0: choose **Update the plugin** in Settings. Not tested on a PS4 yet.
+- Needs plugin 0.6.0: choose **Update the plugin** in Settings.
 
 ## 0.5.0
 

@@ -11,6 +11,7 @@ The plugin has the same version as the app since 0.5.0. Before that it had its o
 - A song with a missing or damaged file is left out, with a notification. Before, all songs were missing.
 - The colours of songs are set up with one search for the game's environments instead of one for each song.
 - ScoreSaber uses the song list that is already loaded instead of a copy of its own.
+- With Mods on, cutting an ordinary note no longer writes a line to the log on the disk.
 - Not tested on a PS4 yet.
 
 ## 0.6.0 — packs, mods and a faster start
@@ -23,7 +24,8 @@ The plugin has the same version as the app since 0.5.0. Before that it had its o
 - Faster start: the plugin read every song file completely each time the game started. Now it does so only when a file is new or has changed. Covers
   and previews are read once instead of twice, and the logo is decoded once instead of once per song.
 - `start-times.txt` keeps how long each start took, and every line of `log.txt` has a time.
-- Not tested on a PS4 yet.
+- Tested on a PS4: the game starts, the songs have their tab and scores, and all 41 functions for the mods are hooked. How maps that need mods look
+  and run is not confirmed yet. The main menu came after 41 seconds; this plugin's part of that was about 0.6 seconds with six songs.
 
 ## 0.5.0 — works next to other plugins
 

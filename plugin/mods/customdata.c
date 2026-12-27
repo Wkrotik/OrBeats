@@ -2569,7 +2569,7 @@ static const struct nx_entry *nx_of_controller(void *nc) {
 typedef void (*NxNoteCut_t)(void *self, void *nc, void *info, void *mi);
 static NxNoteCut_t o_NxNoteCut;
 static void nx_event(const char *what, void *nc, const struct nx_entry *e, const void *info) {
-    if (g_nx_evlog >= 200 && (what[0] != 'M' || g_nx_evlog >= 1200)) return;  // misses are logged longer
+    if (!e || g_nx_evlog >= 200) return;  // Only notes with mod data: writing to the disk while playing should stay rare.
     g_nx_evlog++;
     void *data = nc ? *(void **)((char *)nc + NX_NC_NOTE_DATA) : NULL;
     const uint8_t *b = info ? (const uint8_t *)info : NULL;
