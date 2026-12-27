@@ -13,7 +13,7 @@ VERSION = (PLUGIN.parent / "VERSION").read_text().strip()
 CHECKS = [f'-DPLUGIN_VERSION="v{VERSION}"', "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-pthread"]
 HDE = PLUGIN.parent / ".tools/goldhen-sdk/source/HDE64.c"  # Reads machine code. From setup-tools.sh.
 ADDON_FLAGS = ["-I" + str(NATIVE / "sdk-addons"), "-I" + str(HDE.parent.parent / "include"), "-Wno-missing-braces", "-Wno-missing-field-initializers", "-Wno-unused-function"]
-ADDON_TESTS = ["addon_base", "addon_fx", "addon_bsm", "addon_body"]
+ADDON_TESTS = ["addon_base", "addon_fx", "addon_motion", "addon_bsm", "addon_body"]
 MODS = Path(os.environ.get("ORBEATS_MODS", PLUGIN.parent.parent / "orbeats-mods"))  # The mod repository. Its larger mods run in the simulated game, too.
 GAME_MODS = {"replays": "mod_replays", "tv-camera": "mod_tv_camera", "leaderboards": "mod_leaderboards"}
 ENV = {**os.environ, "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1", "UBSAN_OPTIONS": "halt_on_error=1"}

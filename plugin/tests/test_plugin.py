@@ -410,7 +410,7 @@ def test_reset_defaults(run, models, tmp_path, monkeypatch):
     monkeypatch.setitem(run.env, "ORBEATS_PLAYER", str(0x10000001))
     assert b"pass" in run("addons_game", tmp_path, "defaults", leaks=False).stdout
     assert {p.name: p.read_text() for p in chosen.iterdir() if p.is_file()} == before
-    expected = dict.fromkeys(before, "\n\n") | {"mod-sample.txt": "enabled 1\nscale 1\n"}
+    expected = dict.fromkeys(before, "\n\n") | {"notes.txt": "\n\n", "mod-sample.txt": "enabled 1\nscale 1\n"}
     assert {p.name: p.read_text() for p in (chosen / "10000001").iterdir()} == expected
 
 
