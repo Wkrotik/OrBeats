@@ -9,6 +9,7 @@ struct Settings {
     // For the plugin, which reads them when Beat Saber starts.
     bool songs = true, ownTab = true, scoresaber = true, skipHealthWarning = true, hidePromotion = true;
     bool mods = false;  // Experimental. The converter uses it, too.
+    bool modsPage = true, customModels = true, replays = true, camera = false;  // Add-ons inside the game.
 };
 Settings loadSettings();  // A missing or damaged file means the defaults.
 void saveSettings(const Settings& settings);

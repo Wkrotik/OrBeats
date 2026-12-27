@@ -1,12 +1,15 @@
 """The plugin's code on this computer, against stand-ins for the console and for the game's objects. No console, no network."""
+import collections
 import copy
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -92,7 +95,7 @@ def test_finished_plugin(tmp_path, tmp_path_factory, songs, stack):
     if songs:
         log = (tmp_path / "data/GoldHEN/AFR/CUSA12878/log.txt").read_text()
         assert "post-LoadAll hook armed" in log, log
-    assert done.stderr.count(" hooked") == (4 if songs else 0) and "no stand-in" not in done.stderr, done.stderr
+    assert done.stderr.count(" hooked") == (4 if songs else 1) and "no stand-in" not in done.stderr, done.stderr
     game = tmp_path / "data/GoldHEN/AFR/CUSA12878"
     if songs:  # Every song file is read once. After that, only the ones that changed.
         assert "[game] song files read: 1\n" in done.stderr
@@ -105,7 +108,7 @@ def test_finished_plugin(tmp_path, tmp_path_factory, songs, stack):
         assert reads() == "1"
         bundle.write_bytes(bundle.read_bytes()[:-1] + b"x")
         refused = subprocess.run([program, plugin, tmp_path, stack], capture_output=True, text=True, timeout=30)
-        assert "is damaged and left out" in refused.stderr and "is damaged and left out" in (game / "log.txt").read_text() and " hooked" not in refused.stderr
+        assert "is damaged and left out" in refused.stderr and "is damaged and left out" in (game / "log.txt").read_text() and refused.stderr.count(" hooked") == 1  # For the add-ons.
         return
     log = (game / "log.txt").read_text()
     assert "no songs installed" in log and "[TAB]" not in log
@@ -146,7 +149,7 @@ def test_finished_plugin_with_a_full_library(tmp_path, tmp_path_factory):
     assert (read, hooked) == (2, 4) and "2 songs are damaged and left out" in said
     shutil.rmtree(game / "additive")
     song_list(game / "additive", 501)  # No app writes that.
-    assert start()[:2] == (0, 0) and "invalid/unreadable manifest" in (game / "log.txt").read_text()
+    assert start()[:2] == (0, 1) and "invalid/unreadable manifest" in (game / "log.txt").read_text()
 
 
 # ---- Mods -----------------------------------------------------------------------------------------------
@@ -199,6 +202,122 @@ def test_mods(run, tmp_path):
     assert [line.split("\t")[1:3] + line.split("\t")[4:] for line in lines[:2]] == [["v2", "13", "read"], ["v3", "17", "read"]] and lines[2].startswith("pass"), lines
 
 
+def addon_names(path):
+    """The game's methods that the add-ons look up, for run_plugin."""
+    lines = set()
+    for file in (PLUGIN / "addons").glob("*.c"):
+        lines |= set(re.findall(r'(?:X\(\w+, |bs_hook\(|bs_method\()"([^"]+)", "([^"]+)", (\d+)', file.read_text()))
+    path.write_text("".join(" ".join(line) + "\n" for line in sorted(lines)))
+    return path
+
+
+@pytest.mark.parametrize("stack", ["shifted", "straight"])
+@pytest.mark.parametrize("case", ["no songs", "songs", "songs off", "camera", "all off", "other game"])
+def test_finished_plugin_with_addons(tmp_path, tmp_path_factory, case, stack):
+    plugin, tool = PLUGIN / "build/orbeats.elf", PLUGIN.parent / "app/build/host/orbtool"
+    if not plugin.exists() or not tool.exists():
+        pytest.skip("not built")
+    game = tmp_path / "data/GoldHEN/AFR/CUSA12878"
+    (game / "additive").mkdir(parents=True)
+    switches = {"songs off": {"songs": False}, "camera": {"camera": True, "songs": False, "mods_page": False}, "all off": {"mods_page": False, "custom_models": False, "replays": False}}
+    (game / "settings.json").write_text(json.dumps(switches.get(case, {})))
+    if case.startswith("songs"):
+        subprocess.run([tool, "install", PLUGIN.parent / "app/tests/sample-map"], check=True, capture_output=True, env={**os.environ, "ORBEATS_ROOT": str(tmp_path)})
+    (tmp_path / "functions").write_text("")
+    names = addon_names(tmp_path / "names")
+    if case == "other game":  # Only what the add-on for replays needs is missing.
+        names.write_text(names.read_text().replace("SaberManager Update 0\n", ""))
+    done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, stack, tmp_path / "functions", names], capture_output=True, text=True, timeout=30)
+    log = (game / "log.txt").read_text()
+    assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr + log
+    hooks, screen = {"camera": (13, 1), "all off": (0, 0), "other game": (8, 0)}.get(case, (14, 0))
+    assert f"add-ons: {hooks} functions, TV screen {screen}\n" in done.stderr, done.stderr + log
+    assert ("Turned off: Replays." in done.stderr) == (case == "other game") and (tmp_path / "data/bsmods/replays").exists() == (case != "all off")
+
+
+# ---- Add-ons inside the game ------------------------------------------------------------------------------
+@pytest.fixture(scope="session")
+def models(tmp_path_factory):
+    """A stage, a saber with effects and a character, from the converter's own code. It checks itself, too."""
+    folder = tmp_path_factory.mktemp("models")
+    files = [folder / f"{name}.bsm" for name in ("test", "test-fx", "test-body")]  # A stage, a saber, a character.
+    subprocess.run([sys.executable, "-B", PLUGIN / "tests/convert_model.py", *files], check=True)
+    return files
+
+
+@pytest.mark.parametrize("name", ["camera", "replay", "fx"])
+def test_addon_parts(run, name):
+    assert b"all good" in run("addon_" + name).stdout
+
+
+def test_addon_files_and_hooks(run, tmp_path):
+    assert b"pass" in run("addon_base", tmp_path).stdout
+
+
+def test_models(run, models):
+    """Also cut off at every place, and with thousands of kinds of damage."""
+    assert b"all good" in run("addon_bsm", *models).stdout and b"all good" in run("addon_body", models[2]).stdout
+
+
+@pytest.mark.parametrize("case", ["1500 7", "1500 8", "1500 9", "other-game", "taken"])
+def test_addons_in_the_game(run, models, tmp_path, case):
+    for file, folder in zip(models, ("platforms", "sabers", "characters")):
+        (tmp_path / "data/bsmods" / folder).mkdir(parents=True)
+        shutil.copy(file, tmp_path / "data/bsmods" / folder)
+    assert b"pass" in run("addons_game", tmp_path, *case.split(), leaks=False).stdout
+
+
+def test_addons_with_damaged_files(run, models, tmp_path):
+    """Models, replays, camera files and choices that a crash or a bad copy left behind."""
+    good = tmp_path / "good"
+    for file, folder in zip(models, ("platforms", "sabers", "characters")):
+        (good / "data/bsmods" / folder).mkdir(parents=True)
+        shutil.copy(file, good / "data/bsmods" / folder)
+    run("addons_game", good, "300", "3", leaks=False)  # Writes the others.
+    assert len([p for p in good.rglob("*") if p.is_file()]) > 10
+    for seed in range(8):
+        r, root = random.Random(seed), tmp_path / str(seed)
+        shutil.copytree(good, root)
+        for path in sorted(p for p in root.rglob("*") if p.is_file()):
+            data = bytearray(path.read_bytes())
+            if r.random() < .3:
+                del data[r.randrange(len(data) + 1):]
+            for _ in range(r.randrange(6) if data else 0):
+                data[r.randrange(min(len(data), 400) if r.random() < .7 else len(data))] = r.randrange(256)
+            path.write_bytes(data)
+        assert b"pass" in run("addons_game", root, "600", str(seed), "damaged", leaks=False).stdout
+
+
+def test_the_game_has_every_name():
+    """What the add-ons look up. The list of the game's names is made from the game, so it is not part of this repository."""
+    names = PLUGIN.parent / "private/game-names.txt"
+    if not names.exists():
+        pytest.skip("no list of the game's names")
+    have, fields, c = collections.Counter(), set(), None
+    for line in names.read_text(errors="replace").splitlines():
+        if line.startswith("class "):
+            c = line.split()[1]
+            fields.add(c)
+        elif m := re.match(r"  M (0x\w+) .*?([\w.<>|]+)\((.*)\)", line):
+            depth, n = 0, 1 if m[3] else 0
+            for x in m[3]:
+                depth += (x in "<[") - (x in ">]")
+                n += x == "," and not depth
+            if not re.search(r"\bT\b", line):  # The add-ons skip generic methods, too.
+                have[c, m[2], n] += 1
+        elif m := re.match(r"  F \w+ .* (\S+?)( static)?$", line):
+            fields.add((c, m[1]))
+    count = 0
+    for file in (PLUGIN / "addons").glob("*.c"):
+        text = re.sub(r'\bSETUP\b(?!")', '"StandardLevelScenesTransitionSetupDataSO"', file.read_text())
+        methods = re.findall(r'(?:X\(\w+, |bs_hook\(|bs_method\()"([^"]+)", "([^"]+)", (\d+)', text)
+        wanted = re.findall(r'(?:X\(\w+, |bs_field\()"([^"]+)", "([^"]+)"\)', text)
+        count += len(methods) + len(wanted)
+        assert [x for x in methods if have[x[0], x[1], int(x[2])] != 1] == [] and [x for x in wanted if x not in fields] == []
+        assert [x for x in re.findall(r'(?:X\(\w+, |bs_class\()"([^"]+)"\)', text) if x not in fields and not x.startswith("System.")] == []
+    assert count > 180
+
+
 def test_logo(run):
     run("logo", run.folder / "logo.png", run.folder / "logo.png.new")
     header = (PLUGIN / "include/orbeats_branding.h").read_text()
@@ -216,7 +335,7 @@ def test_version_is_in_the_changelog():
 SCENARIOS = {
     "extras_startup": "late immediate timeout duplicate list-error count-bound info-error name-invalid segments-zero segments-bound rx sleep-error "
     "create-error cancel join-error health-guard health-callback health-callback-disabled health-callback-class health-callback-coroutine "
-    "promo-only promo-refused all-off only-promo only-scores",
+    "promo-only promo-refused all-off only-promo only-scores camera camera-cancel",
     "extras_promo": "normal repeat shared wrong-view wrong-banner derived-button cyclic-button wrong-button null-banner null-button field-missing "
     "field-offset menu-alias bad-gameobject getter-missing getter-throws setter-missing setter-throws null-class null-name root-1 root-2 root-3 "
     "root-4 root-5 root-6 profile-range profile-overflow",

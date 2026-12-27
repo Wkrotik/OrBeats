@@ -1,7 +1,7 @@
 # Mods
 
 This folder plays maps made for **Noodle Extensions**, **Chroma** and **Mapping Extensions**. It is experimental and off until the player turns on
-**Mods** in the app.
+**Maps with mods** in the app.
 
 ## Where it comes from
 

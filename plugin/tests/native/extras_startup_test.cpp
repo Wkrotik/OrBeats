@@ -33,13 +33,16 @@ extern "C" int sceKernelGetModuleInfo(OrbisKernelModule,OrbisKernelModuleInfo* i
     info->segmentInfo[0]={image,sizeof(image),scenario=="rx"?1:5};return 0;
 }
 extern "C" int sceKernelDlsym(OrbisKernelModule,const char*,void** out){*out=nullptr;return -1;}
-extern "C" int sceKernelUsleep(uint32_t us){assert(us==20000);++sleeps;return scenario=="sleep-error"?-1:0;}
+static unsigned pause_us=20000,early=0,early_polls=0; // The camera needs shorter waits.
+extern "C" int sceKernelUsleep(uint32_t us){assert(us==pause_us);++sleeps;return scenario=="sleep-error"?-1:0;}
 extern "C" int scePthreadCreate(OrbisPthread* id,const void*,void*(*fn)(void*),void* arg,const char* name){
     ++creates;assert(!arg && !strcmp(name,"OrBeatsInit"));if(scenario=="create-error")return -1;
     assert(!pending);pending=fn;*id=(OrbisPthread)1;return 0;
 }
 static void run_pending(){assert(pending);auto fn=pending;pending=nullptr;fn(nullptr);}
 extern "C" int scePthreadJoin(OrbisPthread id,void**){assert(id==(OrbisPthread)1);++joins;if(join_error)return -1;if(pending)run_pending();return 0;}
+extern "C" void addons_early(int module,void(*)(const char*)){assert(module==5 && !installs && !promo_installs);++early;}
+extern "C" bool addons_early_done(){assert(early==1);return ++early_polls==4 && scenario!="camera-cancel";}
 namespace OrBeatsExtras {
 bool install_leaderboard(uintptr_t base,void*(*)(const char*),bool(*executable)(const void*,size_t),void(*logger)(const char*),const BsdAdditive::RuntimeLibrary* list){assert(list==&library);
     assert(base==(uintptr_t)image && executable(image,sizeof(image)));++installs;logger("fake leaderboard success");hooked=scenario!="promo-only";return hooked;
@@ -83,6 +86,12 @@ int main(int argc,char** argv){
     if(scenario=="all-off"){ // Nothing to do: not even a thread.
         wanted.scoresaber=wanted.skip_health_warning=wanted.hide_promotion=false;
         start_extras(wanted,write,&library);assert(!creates && !startup_started && stop_extras());return 0;
+    }
+    if(scenario.find("camera")==0){ // Only the camera, before the engine starts.
+        wanted.scoresaber=wanted.skip_health_warning=wanted.hide_promotion=false;wanted.camera=true;pause_us=1000;
+        start_extras(wanted,write,&library);assert(creates==1);
+        if(scenario=="camera-cancel"){assert(stop_extras() && !early && !sleeps);return 0;}
+        run_pending();assert(early==1 && early_polls==4 && sleeps==3 && !installs && !promo_installs);assert(stop_extras());return 0;
     }
     if(scenario=="only-promo"){wanted.scoresaber=wanted.skip_health_warning=false;}
     else if(scenario=="only-scores"){wanted.hide_promotion=wanted.skip_health_warning=false;}

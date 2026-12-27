@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <atomic>
+#include "../addons/addons.h"
 #include "extras.h"
 #include "health.h"
 #include "health_activation.h"
@@ -132,13 +133,19 @@ static void* initialize(void*) {
     // loaded. Wait off the loader thread, for absence only; never retry a
     // duplicate/invalid module or failed code guard. No managed/UI calls here.
     log("startup worker entered; waiting up to 10 seconds for unique game module");
-    for(unsigned attempt=0;attempt<=500;++attempt){
+    const unsigned pause=settings.camera?1000:20000,attempts=10000000/pause;  // The camera has to be earlier than the engine.
+    for(unsigned attempt=0;attempt<=attempts;++attempt){
         if(stopping.load()){log("startup cancelled before module readiness");return NULL;}
         ModuleState state=find_module();
-        if(state==ModuleState::Found){install_hooks();log("startup worker finished");return NULL;}
+        if(state==ModuleState::Found){
+            if(settings.camera)addons_early(handle,log);
+            install_hooks();
+            if(settings.camera)while(!stopping.load() && !addons_early_done())if(sceKernelUsleep(1000)<0)break;
+            log("startup worker finished");return NULL;
+        }
         if(state==ModuleState::Refused){log("module enumeration/identity invalid or ambiguous; no hooks installed");return NULL;}
-        if(attempt==500)break;
-        if(sceKernelUsleep(20000)<0){log("startup wait failed; no hooks installed");return NULL;}
+        if(attempt==attempts)break;
+        if(sceKernelUsleep(pause)<0){log("startup wait failed; no hooks installed");return NULL;}
     }
     log("game module readiness deadline expired; no hooks installed");
     return NULL;
@@ -147,7 +154,7 @@ static void* initialize(void*) {
 void start_extras(const OrBeatsSettings& wanted,void(*logger)(const char*),const BsdAdditive::RuntimeLibrary* library) {
     if(startup_started || installed || leaderboard_has_hooks() || promo_has_hooks())return;
     settings=wanted;write_log=logger;songs=library;skip_health=wanted.skip_health_warning;
-    if(!wanted.scoresaber && !wanted.skip_health_warning && !wanted.hide_promotion)return;
+    if(!wanted.scoresaber && !wanted.skip_health_warning && !wanted.hide_promotion && !wanted.camera)return;
     stopping.store(false);
     if(scePthreadCreate(&startup_thread,NULL,initialize,NULL,"OrBeatsInit")!=0){
         log("startup worker creation failed; no hooks installed");return;

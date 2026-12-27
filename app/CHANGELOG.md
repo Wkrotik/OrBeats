@@ -1,5 +1,11 @@
 # App changes
 
+## 0.8.0
+
+- Four new switches in Settings for the add-ons inside the game: the Mods page, custom sabers, stages and characters, replays, and a camera for the TV.
+- **Mods (experimental)** is now called **Maps with mods (experimental)**, so that it isn't mistaken for the Mods page.
+- Needs plugin 0.8.0: choose **Update the plugin** in Settings.
+
 ## 0.7.0
 
 - Room for 500 songs instead of 64. Needs plugin 0.7.0: choose **Update the plugin** in Settings.
@@ -8,7 +14,7 @@
 - **Listen before installing:** Triangle on a map's page plays a few seconds of the song.
 - Says once when a new version of OrBeats is out. It asks GitHub about once a day.
 - Waits a moment and tries again when BeatSaver limits requests.
-- Not tested on a PS4 yet.
+- Tested on a PS4: installing songs, 54 of them, and the packs made from them.
 
 ## 0.6.0
 

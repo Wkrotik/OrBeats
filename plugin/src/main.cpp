@@ -21,6 +21,7 @@
 #include "additive_menu_files.h"
 #include "extras.h"
 #include "orbeats_branding.h"
+#include "../addons/addons.h"
 #include "../mods/mods.h"
 #include "playlists.h"
 #include "settings.h"
@@ -31,7 +32,7 @@
 #define LOG_PATH FOLDER "/log.txt"
 
 // The app looks for these marks to see what a plugin file can do.
-extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1 ORB_SONGS_500";
+extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1 ORB_SONGS_500 ORB_ADDONS_V1";
 
 static OrBeatsSettings g_settings;
 
@@ -512,12 +513,26 @@ static bool prepare_media(BsdAdditive::Diagnostic* diagnostic) {
     return true;
 }
 
+// ---- The add-ons ----
+static bool g_songs_ready = false;
+static bool wants_addons() { return g_settings.mods_page || g_settings.custom_models || g_settings.replays || g_settings.camera; }
+// On the game's thread, once, when its classes exist and none of the code that gets hooks has run.
+static void start_addons() {
+    static bool started = false;
+    if (started || !wants_addons()) return;
+    started = true;
+    const addons_wanted wanted = {g_settings.mods_page, g_settings.custom_models, g_settings.camera, g_settings.replays};
+    const OrbisKernelModuleSegmentInfo& code = g_additive_module_info.segmentInfo[0];
+    addons_start(&wanted, (uint64_t)code.address, code.size, additive_resolve, log_write, [](const char* message) { notify(message, false); });
+}
+
 static void additive_load_all_hook(void* model, const void* method) {
     log_write("the game loads its song list");
     Detour_Stub(&g_additive_detour, void (*)(void*, const void*), model, method);
     log_write("the game's song list is loaded");
     save_opened(false);
-    if (!g_settings.songs || g_menu_failed) return;
+    start_addons();
+    if (!g_songs_ready || g_menu_failed) return;
     if (__sync_lock_test_and_set(&g_additive_busy, 1)) return;
     if (g_mods_new && (g_mods_new = false, !mods_verify())) {
         leave_out_mod_songs("Mods don't work with this game version.");
@@ -568,9 +583,78 @@ static int additive_code_matches(uint64_t address, const unsigned char* expected
         || size > (uint64_t)end - address) return 0;
     return memcmp((void*)address, expected, size) == 0;
 }
+// Everything for the songs that can be done before the game has started. False when it will have none.
+static bool prepare_songs(uint64_t base) {
+    int library_state=additive_load_library();
+    if(library_state<0){log_write("[ADDITIVE LIBRARY] invalid/unreadable manifest; no hooks or registration");return false;}
+    if (uses_mods()) {
+        if (!g_settings.mods) leave_out_mod_songs("Turn on \"Maps with mods\" in the OrBeats settings to play them.");
+        else if (!mods_install(base, g_additive_module_info.segmentInfo[0].size, additive_resolve, log_write)) leave_out_mod_songs("Mods don't work together with this game version or another plugin.");
+        else g_mods_new = true;
+    }
+    if(!g_library.count){log_write("[ADDITIVE LIBRARY] no songs installed");return false;}
+    load_verified();
+    leave_out_damaged_songs();
+    save_verified();
+    if(!g_library.count){return false;}
+    load_playlists();
+    {
+        for(size_t i=0;i<g_library.count;++i){
+            const BsdAdditive::ReviewedSong& song=g_library.songs[i];
+            g_probe_contexts[i].spec={song.id,song.title,song.bpm,song.duration,
+                1,song.difficulties,song.author,song.difficulty_mask,song.environment,song.presentation,song.modes};
+            g_probe_contexts[i].class_value_size=(int32_t(*)(void*,uint32_t*))additive_resolve("il2cpp_class_value_size");
+        }
+        g_probe_unbox=(void*(*)(void*))additive_resolve("il2cpp_object_unbox");
+        // Both17byte prefixes are complete push/mov/sub instructions only.
+        // Do NOT detour GetAssetBundleStreamingAssetsPath(0x977a10): its
+        // first14bytes include RIP-relative CMP, which SDK stub cannot relocate.
+        static const unsigned char load_prologue[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec,0x18};
+        static const unsigned char check_prologue[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec,0x58};
+        if(!g_probe_contexts[0].class_value_size || !g_probe_unbox ||
+           !additive_code_matches(base+0x977d50,load_prologue,sizeof(load_prologue)) ||
+           !additive_code_matches(base+0x9784f0,check_prologue,sizeof(check_prologue))){
+            log_write("[ADDITIVE CONTENT] extra API/method bytes refused; no registration");
+            return false;
+        }
+        { // Covers and previews are read when the game shows them, or in prepare_media().
+            g_menu_apis.domain_get=(void*(*)())additive_resolve("il2cpp_domain_get");
+            g_menu_apis.domain_get_assemblies=(const void**(*)(void*,size_t*))additive_resolve("il2cpp_domain_get_assemblies");
+            g_menu_apis.assembly_get_image=(void*(*)(const void*))additive_resolve("il2cpp_assembly_get_image");
+            g_menu_apis.class_from_name=(void*(*)(void*,const char*,const char*))additive_resolve("il2cpp_class_from_name");
+            g_menu_apis.object_unbox=g_probe_unbox;g_menu_apis.class_value_size=g_probe_contexts[0].class_value_size;
+            g_menu_apis.field_get_type=(const void*(*)(void*))additive_resolve("il2cpp_field_get_type");
+            g_menu_apis.class_from_type=(void*(*)(const void*))additive_resolve("il2cpp_class_from_type");
+            g_palette_apis={g_menu_apis.domain_get,g_menu_apis.domain_get_assemblies,
+                g_menu_apis.assembly_get_image,g_menu_apis.class_from_name,
+                (const void*(*)(void*))additive_resolve("il2cpp_class_get_type"),
+                (void*(*)(const void*))additive_resolve("il2cpp_type_get_object")};
+            for(size_t i=0;i<g_library.count;++i)g_probe_contexts[i].palette_apis=&g_palette_apis;
+            if(!g_menu_apis.domain_get||!g_menu_apis.domain_get_assemblies||!g_menu_apis.assembly_get_image||!g_menu_apis.class_from_name){
+                additive_free_menu_pair();log_write("[ADDITIVE MEDIA] public class lookup APIs unavailable; no registration");return false;
+            }
+            g_menu_enabled=1;
+            log_write("[MEDIA] song files verified; covers and previews wait for the game's thread");
+        }
+        Detour_Construct(&g_probe_load_detour,DetourMode_x64);
+        if(!Detour_DetourFunction(&g_probe_load_detour,base+0x977d50,(void*)additive_probe_load)){
+            additive_free_menu_pair();log_write("[ADDITIVE CONTENT] load detour allocation failed");return false;
+        }
+        g_probe_routes_installed=1;
+        Detour_Construct(&g_probe_check_detour,DetourMode_x64);
+        if(!Detour_DetourFunction(&g_probe_check_detour,base+0x9784f0,(void*)additive_probe_check)){
+            additive_restore_probe_routes();
+            log_write("[ADDITIVE CONTENT] check detour failed; load detour restored");return false;
+        }
+        g_probe_routes_installed=3;g_probe_enabled=1;
+        prepare_tab(base);
+        log_write("[ADDITIVE CONTENT] library bundles verified; exact OWN-ID-only routes armed; no stock path redirect");
+    }
+    return true;
+}
 __attribute__((noinline))  // Its large stack frame is not for every open() of the game.
 static void try_install_additive_hook(void) {
-    if (!g_settings.songs || g_additive_installed || g_additive_attempts >= 50) return;
+    if ((!g_settings.songs && !wants_addons()) || g_additive_installed || g_additive_attempts >= 50) return;
     uint64_t base = additive_find_module();
     if (!base) {  // Not an attempt: other plugins and the game can open any number of files before the game's code is there.
         static bool said = false;
@@ -601,75 +685,11 @@ static void try_install_additive_hook(void) {
     char api_message[192];
     snprintf(api_message, sizeof(api_message), "[ADDITIVE] resolved 20 APIs via sceKernelDlsym; module=%d base=0x%lx (not registration)", g_additive_module, base);
     log_write(api_message);
-    int library_state=additive_load_library();
-    if(library_state<0){log_write("[ADDITIVE LIBRARY] invalid/unreadable manifest; no hooks or registration");g_additive_attempts=50;return;}
-    if (uses_mods()) {
-        if (!g_settings.mods) leave_out_mod_songs("Turn on Mods in the OrBeats settings to play them.");
-        else if (!mods_install(base, g_additive_module_info.segmentInfo[0].size, additive_resolve, log_write)) leave_out_mod_songs("Mods don't work together with this game version or another plugin.");
-        else g_mods_new = true;
-    }
-    if(!g_library.count){log_write("[ADDITIVE LIBRARY] no songs installed");g_additive_attempts=50;return;}
-    load_verified();
-    leave_out_damaged_songs();
-    save_verified();
-    if(!g_library.count){g_additive_attempts=50;return;}
-    load_playlists();
-    {
-        for(size_t i=0;i<g_library.count;++i){
-            const BsdAdditive::ReviewedSong& song=g_library.songs[i];
-            g_probe_contexts[i].spec={song.id,song.title,song.bpm,song.duration,
-                1,song.difficulties,song.author,song.difficulty_mask,song.environment,song.presentation,song.modes};
-            g_probe_contexts[i].class_value_size=(int32_t(*)(void*,uint32_t*))additive_resolve("il2cpp_class_value_size");
-        }
-        g_probe_unbox=(void*(*)(void*))additive_resolve("il2cpp_object_unbox");
-        // Both17byte prefixes are complete push/mov/sub instructions only.
-        // Do NOT detour GetAssetBundleStreamingAssetsPath(0x977a10): its
-        // first14bytes include RIP-relative CMP, which SDK stub cannot relocate.
-        static const unsigned char load_prologue[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec,0x18};
-        static const unsigned char check_prologue[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec,0x58};
-        if(!g_probe_contexts[0].class_value_size || !g_probe_unbox ||
-           !additive_code_matches(base+0x977d50,load_prologue,sizeof(load_prologue)) ||
-           !additive_code_matches(base+0x9784f0,check_prologue,sizeof(check_prologue))){
-            log_write("[ADDITIVE CONTENT] extra API/method bytes refused; no registration");
-            g_additive_attempts=50;return;
-        }
-        { // Covers and previews are read when the game shows them, or in prepare_media().
-            g_menu_apis.domain_get=(void*(*)())additive_resolve("il2cpp_domain_get");
-            g_menu_apis.domain_get_assemblies=(const void**(*)(void*,size_t*))additive_resolve("il2cpp_domain_get_assemblies");
-            g_menu_apis.assembly_get_image=(void*(*)(const void*))additive_resolve("il2cpp_assembly_get_image");
-            g_menu_apis.class_from_name=(void*(*)(void*,const char*,const char*))additive_resolve("il2cpp_class_from_name");
-            g_menu_apis.object_unbox=g_probe_unbox;g_menu_apis.class_value_size=g_probe_contexts[0].class_value_size;
-            g_menu_apis.field_get_type=(const void*(*)(void*))additive_resolve("il2cpp_field_get_type");
-            g_menu_apis.class_from_type=(void*(*)(const void*))additive_resolve("il2cpp_class_from_type");
-            g_palette_apis={g_menu_apis.domain_get,g_menu_apis.domain_get_assemblies,
-                g_menu_apis.assembly_get_image,g_menu_apis.class_from_name,
-                (const void*(*)(void*))additive_resolve("il2cpp_class_get_type"),
-                (void*(*)(const void*))additive_resolve("il2cpp_type_get_object")};
-            for(size_t i=0;i<g_library.count;++i)g_probe_contexts[i].palette_apis=&g_palette_apis;
-            if(!g_menu_apis.domain_get||!g_menu_apis.domain_get_assemblies||!g_menu_apis.assembly_get_image||!g_menu_apis.class_from_name){
-                additive_free_menu_pair();g_additive_attempts=50;
-                log_write("[ADDITIVE MEDIA] public class lookup APIs unavailable; no registration");return;
-            }
-            g_menu_enabled=1;
-            log_write("[MEDIA] song files verified; covers and previews wait for the game's thread");
-        }
-        Detour_Construct(&g_probe_load_detour,DetourMode_x64);
-        if(!Detour_DetourFunction(&g_probe_load_detour,base+0x977d50,(void*)additive_probe_load)){
-            additive_free_menu_pair();g_additive_attempts=50;log_write("[ADDITIVE CONTENT] load detour allocation failed");return;
-        }
-        g_probe_routes_installed=1;
-        Detour_Construct(&g_probe_check_detour,DetourMode_x64);
-        if(!Detour_DetourFunction(&g_probe_check_detour,base+0x9784f0,(void*)additive_probe_check)){
-            additive_restore_probe_routes();g_additive_attempts=50;
-            log_write("[ADDITIVE CONTENT] check detour failed; load detour restored");return;
-        }
-        g_probe_routes_installed=3;g_probe_enabled=1;
-        prepare_tab(base);
-        log_write("[ADDITIVE CONTENT] library bundles verified; exact OWN-ID-only routes armed; no stock path redirect");
-    }
+    g_additive_attempts = 50;
+    g_songs_ready = g_settings.songs && prepare_songs(base);
+    if (!g_songs_ready && !wants_addons()) return;
     Detour_Construct(&g_additive_detour, DetourMode_x64);
     void* stub = Detour_DetourFunction(&g_additive_detour, base + 0x986e00, (void*)additive_load_all_hook);
-    g_additive_attempts = 50;
     if (!stub) { additive_restore_probe_routes(); log_write("[ADDITIVE] detour allocation failed; no registration attempted"); return; }
     g_additive_installed = 1;
     log_write("[ADDITIVE] post-LoadAll hook armed; awaiting game-thread callback (not proof of registration)");
@@ -728,9 +748,10 @@ extern "C" int module_start(size_t, const void*) {
     sceKernelRename(LOG_PATH, FOLDER "/log-previous.txt");  // One log per start, and the one before it.
     log_write("=== OrBeats " PLUGIN_VERSION " started ===");
     read_settings();
-    char line[160];
-    snprintf(line, sizeof line, "settings: songs=%d own_tab=%d scoresaber=%d skip_health_warning=%d hide_promotion=%d mods=%d", g_settings.songs, g_settings.own_tab,
-             g_settings.scoresaber, g_settings.skip_health_warning, g_settings.hide_promotion, g_settings.mods);
+    char line[256];
+    snprintf(line, sizeof line, "settings: songs=%d own_tab=%d scoresaber=%d skip_health_warning=%d hide_promotion=%d mods=%d mods_page=%d custom_models=%d replays=%d camera=%d",
+             g_settings.songs, g_settings.own_tab, g_settings.scoresaber, g_settings.skip_health_warning, g_settings.hide_promotion, g_settings.mods, g_settings.mods_page,
+             g_settings.custom_models, g_settings.replays, g_settings.camera);
     log_write(line);
     notify(g_settings.songs ? "OrBeats " PLUGIN_VERSION "\nBy Wkrotik" : "OrBeats " PLUGIN_VERSION "\nCustom songs are turned off", true);
     // Not earlier, so that nothing above goes through the hook, and not later: the extras have a thread, which must not open a file meanwhile.
@@ -751,5 +772,6 @@ extern "C" int module_stop(size_t, const void*) {
     g_tab_hooked = false;
     additive_restore_probe_routes();
     mods_remove();
+    addons_remove();
     return 0;
 }

@@ -9,6 +9,7 @@
 </div>
 
 OrBeats is a PS4 app. It finds maps on [BeatSaver](https://beatsaver.com), converts them and adds them to Beat Saber in a tab of their own.
+In the game it adds a page for custom sabers, stages and characters, replays, and a camera for the TV.
 You don't need a computer, and the game's own songs and DLC stay as they are.
 
 <table>
@@ -49,8 +50,11 @@ Every map in **Discover** gets a badge:
 - **Packs:** in the game, the tab for your songs has one pack with all of them, one for each of your playlists, and automatic ones for recently added
   songs and music styles.
 - **Settings** has switches for what the plugin does in the game: your songs and their tab, ScoreSaber scores, skipping the health warning and hiding
-  the shop banner. **Mods (experimental)** plays maps made for Noodle Extensions, Mapping Extensions or Chroma; heavy ones can run slowly or crash
+  the shop banner. **Maps with mods (experimental)** plays maps made for Noodle Extensions, Mapping Extensions or Chroma; heavy ones can run slowly or crash
   the game. Without the tab, your songs are the **OrBeats** pack next to the game's packs. Changes apply the next time the game starts.
+- **In the game:** the **Mods** page is left of the main menu. Choose sabers, stages and characters there, and what the TV shows. Songs that you
+  finished have a **Replay** button next to Play. Models need [a converter on a computer](plugin/addons/README.md#use) for now. The camera for the TV
+  is off until you turn it on in Settings, because it can lower the frame rate.
 - **PS Move:** hold the Move button and turn your wrist to browse, and pull the trigger to select. Select and Start change the page.
 
 OrBeats asks GitHub about once a day whether there is a new version, and tells you once. It only connects to BeatSaver and GitHub, and the plugin to
@@ -66,6 +70,9 @@ OrBeats retains and modifies upstream code under [GPL-3.0](LICENSE). See also [w
 
 The tab for your songs, the way their covers are loaded and the [mod support](plugin/mods/README.md) come from [Custom4Saber by Mateusz Dera](https://github.com/Mateusz-Dera/Custom4Saber)
 (GPL-3.0), with parts of Heck, Chroma and Noodle Extensions by Aeroluna and Mapping Extensions by Kyle1413 (MIT).
+
+The [add-ons inside the game](plugin/addons/README.md) are by **HyperNfs**: the Mods page, custom models, replays, and the TV camera, which is a port of
+[Camera2 by Kinsi](https://github.com/kinsi55/CS_BeatSaber_Camera2) (MIT).
 
 Thanks to the GoldHEN, OpenOrbis and BeatSaver projects. OrBeats is not affiliated with Beat Games, Meta or Sony. Game files, music and DLC are not
 distributed; song creators retain the rights to their work.

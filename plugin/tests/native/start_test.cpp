@@ -44,6 +44,8 @@ int sceKernelMprotect(const void*, size_t, int) { return -1; }
 }
 void start_extras(const OrBeatsSettings& s, void (*)(const char*), const BsdAdditive::RuntimeLibrary* songs) { assert(songs == &g_library), extras = s; }
 bool stop_extras() { return true; }
+extern "C" void addons_start(const addons_wanted*, uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*), void (*)(const char*)) {}
+extern "C" void addons_remove() {}
 
 static void put(const std::string& path, const std::string& text) {
     std::filesystem::create_directories(std::filesystem::path(root + path).parent_path());
@@ -66,12 +68,13 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(root + "/data/GoldHEN/plugins");
     if (scenario == "settings") {
         assert(parse_settings("").songs && parse_settings("not json").scoresaber && parse_settings("{}").own_tab && parse_settings("{\"songs\":true}").songs);
-        put(FOLDER "/settings.json", "{\n  \"songs\": false,\n  \"own_tab\": false,\n  \"scoresaber\":false, \"mods\" : true, \"skip_health_warning\" : true\n}\n");
+        assert(parse_settings("{}").mods_page && !parse_settings("{}").camera && parse_settings("{\"camera\": true}").camera && !parse_settings("{\"replays\": false}").replays);
+        put(FOLDER "/settings.json", "{\n  \"songs\": false,\n  \"own_tab\": false,\n  \"scoresaber\":false, \"mods\" : true, \"skip_health_warning\" : true, \"custom_models\": false\n}\n");
         put(LOG_PATH, "before\n");
         assert(module_start(0, nullptr) == 0);
         assert(!g_settings.songs && !g_settings.own_tab && !extras.scoresaber && extras.skip_health_warning && extras.hide_promotion);
         assert(get(FOLDER "/log-previous.txt") == "before\n");
-        assert(get(LOG_PATH) == "[  12.345] === OrBeats " PLUGIN_VERSION " started ===\n[  12.345] settings: songs=0 own_tab=0 scoresaber=0 skip_health_warning=1 hide_promotion=1 mods=1\n");
+        assert(get(LOG_PATH) == "[  12.345] === OrBeats " PLUGIN_VERSION " started ===\n[  12.345] settings: songs=0 own_tab=0 scoresaber=0 skip_health_warning=1 hide_promotion=1 mods=1 mods_page=1 custom_models=0 replays=1 camera=0\n");
         assert(notices.size() == 1 && notices[0].find("turned off") != std::string::npos);
         assert(module_stop(0, nullptr) == 0);
         return 0;

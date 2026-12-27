@@ -81,7 +81,7 @@ std::string pluginVersion(const Bytes& file) {
 static bool fitsThisApp(const Bytes& file) {
     Bytes elf = plainElf(file);
     return elf.find("ORB_MODES_V1") != elf.npos && elf.find("ORB_NATIVE_MAPS_V1") != elf.npos && elf.find("ORB_SETTINGS_V1") != elf.npos &&
-           elf.find("ORB_SONGS_500") != elf.npos;
+           elf.find("ORB_SONGS_500") != elf.npos && elf.find("ORB_ADDONS_V1") != elf.npos;
 }
 
 // ---- plugins.ini -------------------------------------------------------------------------------

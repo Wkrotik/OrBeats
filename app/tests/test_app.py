@@ -128,20 +128,21 @@ def test_from_two_plugins(console, reader):
     assert state["fits"] and state["enabled"] and console.plugin.read_bytes() == current
     assert (console.own / "previous-orbeats.prx").read_bytes() == older
     assert not [p for p in gone if p.exists()] and other.exists()
-    assert reader(console)[2] == "111010"  # The health warning had been kept on purpose.
+    assert reader(console)[2] == "1110101110"  # The health warning had been kept on purpose.
 
 
-def test_update_from_0_6(console, reader, maps):
-    """The plugin of 0.6.0 takes 64 songs only, so the app asks for its update first. The songs stay."""
+@pytest.mark.parametrize("before, new", [("0.6.0", b" ORB_SONGS_500"), ("0.7.0", b" ORB_ADDONS_V1")])
+def test_update_from(console, reader, maps, before, new):
+    """The plugin of 0.6.0 takes 64 songs only, and the one of 0.7.0 has no add-ons, so the app asks for its update first. The songs stay."""
     console.setup("plugin")
     song = console.run("install", maps[0]).split()[0]
     current = console.plugin.read_bytes()
     version = console.setup()["installed"].encode()
-    older = current.replace(b" ORB_SONGS_500", b"\0" * 14).replace(version + b" started", b"0.6.0 started")
+    older = current.replace(new, b"\0" * len(new)).replace(version + b" started", before.encode() + b" started")
     assert older != current and len(older) == len(current)
     console.plugin.write_bytes(older)
     state = console.setup()
-    assert not state["ready"] and not state["fits"] and state["installed"] == "0.6.0" and state["offer"] == version.decode()
+    assert not state["ready"] and not state["fits"] and state["installed"] == before and state["offer"] == version.decode()
     assert console.setup("plugin")["ready"] and console.plugin.read_bytes() == current and reader(console)[0] == [song]
 
 
@@ -400,12 +401,13 @@ def test_selection(console, reader, maps):
 @online
 def test_settings(console, reader):
     console.setup("plugin")
-    # Hide maps (off), your songs, their tab (off), packs by style (off), ScoreSaber, health warning (off), shop banner, mods (on)
-    steps = ["ui", "done", "r1", "r1", "cross", "down", "down", "cross", "down", "cross", "down", "down", "cross", "down", "down", "cross"]
+    # Hide maps (off), your songs, their tab (off), packs by style (off), ScoreSaber, health warning (off), shop banner, maps with mods (on), Mods page,
+    # models (off), replays, camera (on)
+    steps = ["ui", "done", "r1", "r1", "cross", "down", "down", "cross", "down", "cross", "down", "down", "cross", "down", "down", "cross", "down", "down", "cross", "down", "down", "cross"]
     console.run(*steps)
-    assert reader(console)[2] == "101011" and json.loads((console.own / "settings.json").read_text()) == {"hide_unsupported": False, "automatic_packs": False}
+    assert reader(console)[2] == "1010111011" and json.loads((console.own / "settings.json").read_text()) == {"hide_unsupported": False, "automatic_packs": False}
     console.run(*steps)
-    assert reader(console)[2] == "111110" and json.loads((console.own / "settings.json").read_text()) == {"hide_unsupported": True, "automatic_packs": True}
+    assert reader(console)[2] == "1111101110" and json.loads((console.own / "settings.json").read_text()) == {"hide_unsupported": True, "automatic_packs": True}
 
 
 @online

@@ -302,7 +302,7 @@ void App::loadMore() {
 bool App::playable(const MapCard& card) const { return settings.mods ? card.playableWithMods : card.playable; }
 Verdict App::verdictOf(const MapCard& card) {
     // BeatSaver knows which difficulties rely on mods that change what is played.
-    if (!playable(card)) return {Fit::No, {"every difficulty needs " + (card.mods.empty() ? "mods" : join(card.mods, ", ")) + (card.playableWithMods ? ". You can turn on Mods in Settings" : ", which the PS4 can't run")}};
+    if (!playable(card)) return {Fit::No, {"every difficulty needs " + (card.mods.empty() ? "mods" : join(card.mods, ", ")) + (card.playableWithMods ? ". You can turn on \"Maps with mods\" in Settings" : ", which the PS4 can't run")}};
     return checks.find(card.hash).value_or(Verdict{});
 }
 
@@ -819,7 +819,11 @@ std::vector<App::Row> App::settingRows() {
             {"", "ScoreSaber scores", "Shows the world's best scores for your songs.", &Settings::scoresaber, {}},
             {"", "Skip the health warning", "Goes straight to the menu when the game starts.", &Settings::skipHealthWarning, {}},
             {"", "Hide the shop banner", "Removes the advertisement for music packs from the main menu.", &Settings::hidePromotion, {}},
-            {"", "Mods (experimental)", "Plays maps for Noodle Extensions, Mapping Extensions and Chroma. Heavy ones can crash the game.", &Settings::mods, {}},
+            {"", "Maps with mods (experimental)", "Plays maps for Noodle Extensions, Mapping Extensions and Chroma. Heavy ones can crash the game.", &Settings::mods, {}},
+            {"Add-ons", "Mods page", "A page next to the main menu, where you choose your models, the camera and more while you play.", &Settings::modsPage, {}},
+            {"", "Custom sabers, stages and characters", "Uses the models in /data/bsmods. You choose them on the Mods page.", &Settings::customModels, {}},
+            {"", "Replays", "Records the songs you finish. A Replay button next to Play shows them again.", &Settings::replays, {}},
+            {"", "Camera for the TV", "Gives the TV a smooth or third-person view of its own. This can lower the frame rate.", &Settings::camera, {}},
             {"Updates", offer.empty() ? "OrBeats" : "New plugin", text, nullptr, update}};
 }
 

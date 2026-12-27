@@ -1,7 +1,8 @@
 # Plugin branding and selected native extensions — feasibility notes
 
 > Written for the plugin before version 0.8081. Anonymous ScoreSaber scores and skipping the health warning are implemented and part
-> of the plugin now. The menu and the ports below are still ideas.
+> of the plugin now. Since 0.8.0 the game also has a Mods page, custom models,
+> replays and a camera for the TV: see [plugin/addons](../plugin/addons/README.md). The other ports below are still ideas.
 
 ## Custom4Saber: a base for mod support
 

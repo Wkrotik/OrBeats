@@ -33,6 +33,8 @@ uint64_t sceKernelGetProcessTime() { return 0; }
 bool mods_install(uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*)) { return false; }
 bool mods_verify() { return false; }
 void mods_remove() {}
+extern "C" void addons_start(const addons_wanted*, uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*), void (*)(const char*)) {}
+extern "C" void addons_remove() {}
 int sceKernelMkdir(const char*, int) { return 0; }
 int sceKernelRename(const char*, const char*) { return 0; }
 int sceKernelUnlink(const char*) { return 0; }

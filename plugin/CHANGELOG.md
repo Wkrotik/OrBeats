@@ -2,6 +2,15 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.8.0 — add-ons inside the game
+
+- New, made by HyperNfs as separate plugins and now part of this one (`addons/README.md`): the Mods page next to the main menu, custom sabers, stages
+  and characters, a camera for the TV, and replays. Each has a switch: `mods_page`, `custom_models`, `replays` and `camera`; the camera is off by default.
+- They start on the game's own thread before the menu is there, instead of from threads of their own while the game runs. An add-on that does not find
+  everything it needs, or finds another plugin in its place, stays off with a notification and changes nothing.
+- They also work without songs, and with songs turned off.
+- The separate plugins worked on a PS4. This merged version has not run on one yet.
+
 ## 0.7.0 — room for 500 songs
 
 - Up to 500 songs instead of 64. The song list may be 1 MB and the list of packs 512 KB.
@@ -12,7 +21,8 @@ The plugin has the same version as the app since 0.5.0. Before that it had its o
 - The colours of songs are set up with one search for the game's environments instead of one for each song.
 - ScoreSaber uses the song list that is already loaded instead of a copy of its own.
 - With Mods on, cutting an ordinary note no longer writes a line to the log on the disk.
-- Not tested on a PS4 yet.
+- Tested on a PS4: 54 songs in 12 packs are registered, and the game loads the covers and previews with its own loaders. The first start after
+  installing many songs takes longer, because every new file is read once: about 7.6 seconds for these.
 
 ## 0.6.0 — packs, mods and a faster start
 
@@ -24,8 +34,7 @@ The plugin has the same version as the app since 0.5.0. Before that it had its o
 - Faster start: the plugin read every song file completely each time the game started. Now it does so only when a file is new or has changed. Covers
   and previews are read once instead of twice, and the logo is decoded once instead of once per song.
 - `start-times.txt` keeps how long each start took, and every line of `log.txt` has a time.
-- Tested on a PS4: the game starts, the songs have their tab and scores, and all 41 functions for the mods are hooked. How maps that need mods look
-  and run is not confirmed yet. The main menu came after 41 seconds; this plugin's part of that was about 0.6 seconds with six songs.
+- Tested on a PS4: the game starts, the songs have their tab and scores, and maps that need mods play. The main menu came after 41 seconds; this plugin's part of that was about 0.6 seconds with six songs.
 
 ## 0.5.0 — works next to other plugins
 

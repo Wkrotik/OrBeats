@@ -1,4 +1,4 @@
-"""Builds the C++ test programs in native/, each once and side by side, with memory and undefined-behaviour checks."""
+"""Builds the C and C++ test programs in native/, each once and side by side, with memory and undefined-behaviour checks."""
 import os
 import shutil
 import subprocess
@@ -11,6 +11,9 @@ PLUGIN = Path(__file__).resolve().parents[1]
 NATIVE = PLUGIN / "tests/native"
 VERSION = (PLUGIN.parent / "VERSION").read_text().strip()
 CHECKS = [f'-DPLUGIN_VERSION="v{VERSION}"', "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-pthread"]
+HDE = PLUGIN.parent / ".tools/goldhen-sdk/source/HDE64.c"  # Reads machine code. From setup-tools.sh.
+ADDON_FLAGS = ["-I" + str(NATIVE / "sdk-addons"), "-I" + str(HDE.parent.parent / "include"), "-Wno-missing-braces", "-Wno-missing-field-initializers", "-Wno-unused-function"]
+ADDON_TESTS = ["addon_base", "addon_camera", "addon_replay", "addon_fx", "addon_bsm", "addon_body"]
 ENV = {**os.environ, "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1", "UBSAN_OPTIONS": "halt_on_error=1"}
 
 
@@ -47,14 +50,36 @@ class Programs:
     def __init__(self, folder):
         self.folder = folder
         subprocess.run(["clang", *CHECKS, "-DCJSON_NESTING_LIMIT=16", "-c", PLUGIN / "third_party/cjson/cJSON.c", "-o", folder / "json.o"], check=True)
+        if HDE.exists():  # Not our code: without the checks.
+            subprocess.run(["clang", "-w", "-I" + str(HDE.parent.parent / "include"), "-c", HDE, "-o", folder / "hde.o"], check=True)
         with ThreadPoolExecutor(os.cpu_count()) as pool:
-            mods = pool.submit(self.build_mods)
+            c = [pool.submit(self.build_mods), pool.submit(self.build_game), *(pool.submit(self.build_addon, x) for x in ADDON_TESTS)]
             list(pool.map(lambda item: self.build(item[0], *item[1]), programs().items()))
-            mods.result()
+            for one in c:
+                one.result()
 
     def build_mods(self):  # In C, and mostly not our own code.
         subprocess.run(["clang", "-std=gnu11", *(x for x in CHECKS if x != "-Wextra"), "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-but-set-variable",
                         "-I" + str(NATIVE / "sdk-c"), NATIVE / "mods_test.c", "-lm", "-o", self.folder / "mods"], check=True)
+
+    # The add-ons are in C, too. C++ calls their functions through other types than C knows, so that one check is off.
+    def build_addon(self, name):
+        needs_tools = name == "addon_base"
+        if needs_tools and not HDE.exists():
+            return
+        subprocess.run(["clang", "-std=gnu11", *CHECKS, *ADDON_FLAGS, NATIVE / f"{name}_test.c", *([self.folder / "hde.o"] if needs_tools else []), "-lm", "-o", self.folder / name], check=True)
+
+    def build_game(self):
+        if not HDE.exists():
+            return
+        folder = self.folder / "game"
+        folder.mkdir()
+        checks = [*CHECKS, *ADDON_FLAGS, "-fno-sanitize=function"]
+        jobs = [["clang", "-std=gnu11", *checks, "-c", x, "-o", folder / (x.stem + ".o")] for x in sorted((PLUGIN / "addons").glob("*.c"))]
+        jobs.append(["clang++", "-std=c++20", *checks, "-c", NATIVE / "addons_game.cpp", "-o", folder / "game.o"])
+        with ThreadPoolExecutor(len(jobs)) as pool:
+            list(pool.map(lambda job: subprocess.run(job, check=True), jobs))
+        subprocess.run(["clang++", *checks, *(job[-1] for job in jobs), self.folder / "hde.o", "-lm", "-o", self.folder / "addons_game"], check=True)
 
     def build(self, name, extra, extracted, include=()):
         folder = self.folder / (name + "-src")
@@ -65,8 +90,10 @@ class Programs:
         subprocess.run(["clang++", "-std=c++17", *CHECKS, *["-I" + str(x) for x in (*include, folder, PLUGIN / "include", NATIVE, NATIVE / "sdk")],
                         source, *extra, "-o", self.folder / name], check=True)
 
-    def __call__(self, name, *arguments, check=True, **options):
-        return subprocess.run([self.folder / name, *arguments], check=check, timeout=30, env=ENV, capture_output=True, **options)
+    def __call__(self, name, *arguments, check=True, leaks=True, **options):
+        if not (self.folder / name).exists():
+            pytest.skip("needs the tools from setup-tools.sh")
+        return subprocess.run([self.folder / name, *arguments], check=check, timeout=60, env=ENV if leaks else {**ENV, "ASAN_OPTIONS": "detect_leaks=0"}, capture_output=True, **options)
 
 
 @pytest.fixture(scope="session")

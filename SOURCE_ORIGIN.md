@@ -14,6 +14,10 @@ in `app/ps4/platform_ps4.cpp` are from there too.
 `plugin/mods/` is the mod support of the same commit of Custom4Saber, with changes. It contains parts of Heck (MIT) and Mapping Extensions (MIT).
 `plugin/mods/README.md` lists what was changed; the licences are next to it.
 
+`plugin/addons/` and `tools/convert-model.py` were written by HyperNfs as separate plugins and merged on 2026-12-27. The hooks in `base.c` and
+`relocate.h` are adapted from Custom4Saber (GPL-3.0), and `camera.c` and `camera.h` are a port of Camera2 (MIT, `plugin/addons/LICENSE.camera2`):
+https://github.com/kinsi55/CS_BeatSaber_Camera2. `plugin/addons/README.md` lists what was changed.
+
 The app is written for OrBeats. `app/ps4/link.ld`, `app/ps4/startup.cpp` and `app/ps4/elf_check.py` are based on OpenOrbis. Third-party parts:
 mbedTLS (Apache-2.0), miniz (MIT), stb (public domain), minimp3 (CC0), dlmalloc (MIT-0), musl through OpenOrbis (MIT), cJSON (MIT) and the Archivo font (OFL-1.1).
 Their licences are in `app/licenses/` and `plugin/third_party/`.

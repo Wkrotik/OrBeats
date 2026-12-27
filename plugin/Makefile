@@ -6,7 +6,7 @@ PYTHON ?= python3
 VERSION := $(shell cat ../VERSION)
 # -mstackrealign: GoldHEN starts plugins with a stack that is not aligned. Other plugins call our open() hook with it too, so every function aligns its own.
 FLAGS := --target=x86_64-pc-freebsd12-elf -mstackrealign -fPIC -funwind-tables -O2 -Wall -Wextra -Werror -isysroot $(SDK) -isystem $(SDK)/include -Iinclude -DORBEATS_PS4 -DPLUGIN_VERSION='"v$(VERSION)"' -MMD -MP
-OBJ   := $(patsubst src/%.cpp,$(BUILD)/%.o,$(wildcard src/*.cpp)) $(BUILD)/cJSON.o $(BUILD)/mods.o
+OBJ   := $(patsubst src/%.cpp,$(BUILD)/%.o,$(wildcard src/*.cpp)) $(BUILD)/cJSON.o $(BUILD)/mods.o $(patsubst addons/%.c,$(BUILD)/addon-%.o,$(wildcard addons/*.c))
 
 orbeats.prx: $(OBJ) link.x
 	ld.lld -m elf_x86_64 -pie -e _init --script link.x --eh-frame-hdr -L$(SDK)/lib $(SDK)/lib/crtprx.o $(OBJ) \
@@ -19,6 +19,8 @@ $(BUILD)/cJSON.o: third_party/cjson/cJSON.c Makefile | $(BUILD)
 # Taken over from Custom4Saber, so without the warnings about what we don't use.
 $(BUILD)/mods.o: mods/mods.c Makefile | $(BUILD)
 	clang $(filter-out -Wextra,$(FLAGS)) -std=gnu11 -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -ffp-contract=off -c -o $@ $<
+$(BUILD)/addon-%.o: addons/%.c Makefile | $(BUILD)
+	clang $(FLAGS) -std=gnu11 -fvisibility=hidden -Wno-missing-braces -Wno-missing-field-initializers -c -o $@ $<
 $(BUILD):
 	mkdir -p $@
 check: $(if $(wildcard $(SDK)),orbeats.prx)

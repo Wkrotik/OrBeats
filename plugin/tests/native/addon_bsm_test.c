@@ -1,0 +1,63 @@
+// Reads model files with the mod's own reader, then every shortened version and thousands of damaged ones.
+// Usage: bsm-test file.bsm [more.bsm ...]
+#include "../../addons/bsm.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static struct bsm b;
+
+static uint8_t *load(const char *path, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    assert(f);
+    fseek(f, 0, SEEK_END);
+    *len = ftell(f);
+    rewind(f);
+    uint8_t *data = malloc(*len);
+    assert(fread(data, 1, *len, f) == *len);
+    fclose(f);
+    return data;
+}
+
+int main(int argc, char **argv) {
+    assert(stage_part("BasicGameHUD") == PART_KEEP && stage_part("PlayersPlace") == PART_PLATFORM);
+    assert(stage_part("SmallTrackLaneRings") == PART_SMALL_RINGS && stage_part("BigTrackLaneRing(Clone)") == PART_BIG_RINGS);
+    assert(stage_part("DoubleColorLaserR (1)") == PART_DOUBLE_LASERS && stage_part("RotatingLasersPair") == PART_ROTATING_LASERS);
+    assert(stage_part("FrontLights") == PART_BACK_LASERS && stage_part("TrackMirror") == PART_HIGHWAY);
+    assert(stage_part("NearBuildingLeft (1)") == PART_TOWERS && stage_part("LightGroup12") == PART_TRACK_LIGHTS);
+    for (int a = 1; a < argc; a++) {
+        size_t len;
+        uint8_t *data = load(argv[a], &len);
+        const char *wrong = bsm_read(&b, data, len);
+        if (wrong) { printf("%s: %s\n", argv[a], wrong); return 1; }
+        printf("%s: ok, %u textures, %u materials, %u meshes, %u effects\n", argv[a], b.ntex, b.nmat, b.nmesh, b.nfx);
+        uint32_t nfx = b.nfx;
+        if (b.kind == 2) {  // The last four numbers are how the right hand is turned. Nothing is turned by "0 0 0 0".
+            uint8_t *bad = malloc(len);
+            memcpy(bad, data, len);
+            memset(bad + len - 16, 0, 16);
+            assert(bsm_read(&b, bad, len) && !bsm_read(&b, data, len));
+            free(bad);
+        }
+        if (len < 20000) {  // each on its own allocation, so that reading one byte too far is caught
+            for (size_t n = 0; n < len; n += n < len - 300 && len > 2000 ? 7 : 1) {
+                uint8_t *cut = malloc(n ? n : 1);
+                memcpy(cut, data, n);
+                const char *bad = bsm_read(&b, cut, n);
+                assert(bad || (nfx && !b.nfx));  // cut off exactly where the effects begin: a file without effects
+                free(cut);
+            }
+            srand(1);
+            for (int i = 0; i < 20000; i++) {
+                uint8_t *bad = malloc(len);
+                memcpy(bad, data, len);
+                for (int j = 0; j < 3; j++) bad[rand() % (j ? len : 256 < len ? 256 : len)] = (uint8_t)rand();
+                bsm_read(&b, bad, len);  // may be accepted or refused, but must not read outside the file
+                free(bad);
+            }
+        }
+        free(data);
+    }
+    puts("bsm: all good");
+    return 0;
+}

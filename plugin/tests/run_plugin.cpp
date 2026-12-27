@@ -1,5 +1,6 @@
-// run_plugin <orbeats.elf> <root folder> [straight|shifted] [functions]
+// run_plugin <orbeats.elf> <root folder> [straight|shifted] [functions] [names]
 // functions: lines with the address and the first bytes of the game functions that the mods hook. Each one is called afterwards.
+// names: lines with "class method arguments" for the game's methods that the add-ons hook or call. With them, the game loads its song list, which starts the add-ons.
 // Starts the finished plugin on this computer the way GoldHEN and Beat Saber do, with stand-ins for the system and for the game's code.
 // The other tests run the plugin's source; this one runs what the compiler and the linker made of it. Two things are as on the console:
 // the stack is not aligned when the plugin is started and when other plugins open files (seen in crash reports), and open() begins like the system's own, which saves
@@ -121,6 +122,7 @@ static long k_write(int f, const void* p, size_t n) { return sce(write(f, p, n))
 static int k_close(int f) { return sce(close(f)); }
 static int k_fchmod(int f, int mode) { return sce(fchmod(f, mode_t(mode))); }
 static int k_mkdir(const char* p, int mode) { return sce(mkdir(at(p).c_str(), mode_t(mode))); }
+static int k_chmod(const char* p, int mode) { return sce(chmod(at(p).c_str(), mode_t(mode))); }
 static int k_rename(const char* a, const char* b) { return sce(rename(at(a).c_str(), at(b).c_str())); }
 static int k_unlink(const char* p) { return sce(unlink(at(p).c_str())); }
 static int k_stat(const char* p, void* out) { return ps4_stat(at(p).c_str(), out); }
@@ -156,15 +158,54 @@ static void put(uint64_t rva, std::initializer_list<int> bytes) {
 static void make_game() {
     game = static_cast<unsigned char*>(mmap(nullptr, GAME_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
     put(0x986e00, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x38});
+    put(0x986e11, {0x48, 0x83, 0xc4, 0x38, 0x5b, 0x41, 0x5c, 0x41, 0x5d, 0x41, 0x5e, 0x41, 0x5f, 0x5d, 0xc3});  // And back at once.
     put(0x987770, {0x48, 0x8b, 0x47, 0x50, 0x48, 0x8b, 0x40, 0x10, 0xc3});
     put(0x977d50, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18});
     put(0x9784f0, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x58});
     memcpy(game + BsdAdditive::kTabSwitchRva, BsdAdditive::kTabSwitch, sizeof BsdAdditive::kTabSwitch);
     memcpy(game + BsdAdditive::kFromResultRva, BsdAdditive::kFromResult, sizeof BsdAdditive::kFromResult);
 }
+// The game's names, as far as the add-ons look at them.
+struct Named { void* code; string type, name; int arguments; };
+static std::vector<Named> named;
+static const uint64_t NAMED = 0x3000000;  // Their code: a usual start, then "return 0".
+static void make_names(const char* path) {
+    std::ifstream in(path);
+    for (Named n; in >> n.type >> n.name >> n.arguments; named.push_back(n)) {
+        uint64_t rva = NAMED + 64 * named.size();
+        put(rva, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x5b, 0x41, 0x5c, 0x41, 0x5d, 0x41, 0x5e, 0x41, 0x5f, 0x5d, 0x31, 0xc0, 0xc3});
+        n.code = game + rva;
+    }
+}
+static std::map<string, void*> runtime() {
+    static std::map<string, string> types;  // A class is an entry here.
+    using Type = const std::pair<const string, string>;
+    std::map<string, void*> out;
+    auto set = [&](const char* name, auto function) { out[string("il2cpp_") + name] = reinterpret_cast<void*>(+function); };
+    set("domain_get_assemblies", [](void*, size_t* count) { static void* all[2] = {all, nullptr}; return *count = 1, all; });
+    set("assembly_get_image", [](void* a) { return a; });
+    set("class_from_name", [](void*, const char* ns, const char* name) -> Type* { return &*types.emplace((*ns ? string(ns) + "." : "") + name, "").first; });
+    set("class_get_nested_types", [](Type* t, void** it) -> Type* { return *it ? nullptr : (*it = game, &*types.emplace(t->first + "/<>c__DisplayClass5_0", "<>c__DisplayClass5_0").first); });
+    set("class_get_name", [](Type* t) { return t->second.c_str(); });
+    set("class_get_methods", [](Type* t, void** it) -> Named* {
+        auto& i = *reinterpret_cast<size_t*>(it);
+        while (i < named.size() && named[i].type != t->first) ++i;
+        return i < named.size() ? &named[i++] : nullptr;
+    });
+    set("method_get_name", [](Named* n) { return n->name.c_str(); });
+    set("method_get_param_count", [](Named* n) { return unsigned(n->arguments); });
+    set("method_is_generic", [](Named*) { return false; });
+    set("class_get_field_from_name", [](Type*, const char* name) { return strdup(name); });
+    set("field_get_offset", [](const char* name) { return size_t(!strcmp(name, "_smallCubes") ? 0x2b : 0x10); });
+    return out;
+}
 static int m_list(OrbisKernelModule* out, size_t, size_t* count) {  // The system's modules are there from the start.
     for (int i = 0; i < 40; ++i) out[i] = i + 1;
     return out[40] = 100, *count = loaded ? 41 : 40, 0;
+}
+static void engine() {  // What the camera looks for in the program itself, which is the first module.
+    put(0x5F89A7, {0x85, 0xFF, 0x0F, 0x95, 0xC0, 0x45, 0x31, 0xF6, 0x38, 0x05, 0x00, 0x01, 0x00, 0x00});
+    game[0x5F89A7 + 14 + 0x100] = 1;
 }
 static int m_info(OrbisKernelModule module, OrbisKernelModuleInfo* info) {
     strcpy(info->name, module == 100 ? "Il2CppUserAssemblies.prx" : "libkernel.sprx");
@@ -172,11 +213,24 @@ static int m_info(OrbisKernelModule module, OrbisKernelModuleInfo* info) {
     info->segmentInfo[0] = {game, uint32_t(GAME_SIZE), 5};
     return 0;
 }
-static int m_find(OrbisKernelModule, const char* symbol, void** out) {  // Any il2cpp function: a place in the module that returns at once.
+static void place32(uint64_t rva, uint64_t target) {  // The distance from the end of these four bytes.
+    int32_t distance = int32_t(int64_t(target) - int64_t(rva + 4));
+    memcpy(game + rva, &distance, 4);
+}
+static int m_find(OrbisKernelModule, const char* symbol, void** out) {  // Any il2cpp function: code in the module.
     static std::map<string, int> known;
+    static int socialScreen = 0;
+    static const std::map<string, void*> names = runtime();
+    if (!strcmp(symbol, "g_SocialScreenEnabled")) return *out = &socialScreen, 0;
     if (strncmp(symbol, "il2cpp_", 7)) return int(0x80020003);
-    int at = 0x1000 + 16 * known.emplace(symbol, int(known.size())).first->second;
-    return put(uint64_t(at), {0x31, 0xc0, 0xc3}), *out = game + at, 0;  // And answers with nothing.
+    int at = 0x1000 + 32 * known.emplace(symbol, int(known.size())).first->second;
+    *out = game + at;
+    if (!strcmp(symbol, "il2cpp_domain_get")) {  // mov rax, [rip+...]; ret. The domain is at 0x300.
+        put(uint64_t(at), {0x48, 0x8b, 0x05}), place32(uint64_t(at) + 3, 0x300), put(uint64_t(at) + 7, {0xc3});
+    } else if (auto n = names.find(symbol); !named.empty() && n != names.end()) {
+        put(uint64_t(at), {0x48, 0xb8}), memcpy(game + at + 2, &n->second, 8), put(uint64_t(at) + 10, {0xff, 0xe0});  // mov rax, function; jmp rax
+    } else put(uint64_t(at), {0x31, 0xc0, 0xc3});  // Answers with nothing.
+    return 0;
 }
 static int m_memory(void* p, void** from, void** to, int32_t* protection) {
     if (static_cast<unsigned char*>(p) < game || static_cast<unsigned char*>(p) >= game + GAME_SIZE) return int(0x8002000D);
@@ -223,7 +277,7 @@ static int offline() { return int(0x80410101); }
 #define F(name, function) {name, reinterpret_cast<void*>(function)}
 static const std::map<string, void*> SYSTEM{
     F("open", ps4_open), F("sceKernelOpen", ps4_kernel_open), F("sceKernelRead", k_read), F("sceKernelWrite", k_write), F("sceKernelClose", k_close), F("sceKernelFchmod", k_fchmod),
-    F("sceKernelMkdir", k_mkdir), F("sceKernelRename", k_rename), F("sceKernelUnlink", k_unlink), F("sceKernelStat", k_stat), F("sceKernelUsleep", k_usleep), F("sceKernelGetProcessTime", k_time),
+    F("sceKernelMkdir", k_mkdir), F("sceKernelChmod", k_chmod), F("sceKernelRename", k_rename), F("sceKernelUnlink", k_unlink), F("sceKernelStat", k_stat), F("sceKernelUsleep", k_usleep), F("sceKernelGetProcessTime", k_time),
     F("sceKernelMmap", k_map), F("sceKernelMunmap", k_unmap), F("sceKernelMprotect", k_protect), F("sceKernelSendNotificationRequest", k_notify), F("sceKernelGetModuleList", m_list),
     F("sceKernelGetModuleInfo", m_info), F("sceKernelDlsym", m_find), F("sceKernelQueryMemoryProtection", m_memory), F("scePthreadCreate", t_create), F("scePthreadJoin", t_join),
     F("scePthreadMutexInit", lock_init), F("scePthreadMutexLock", lock_take), F("scePthreadMutexUnlock", lock_give), F("sceKernelGetDirectMemorySize", memory_size),
@@ -282,6 +336,8 @@ int main(int argc, char** argv) {
         if (parts[i].p_type == PT_LOAD && parts[i].p_flags & PF_X) mprotect(base + parts[i].p_vaddr, (parts[i].p_memsz + 0x3FFF) & ~0x3FFFul, PROT_READ | PROT_EXEC);
     make_game();
     if (argc > 4) make_mod_functions(argv[4]);
+    if (argc > 5) make_names(argv[5]);
+    engine();
     static unsigned char original[64][32];
     for (size_t i = 0; i < modFunctions.size(); ++i) memcpy(original[i], game + modFunctions[i], 32);
     static char alternate[65536];
@@ -302,7 +358,7 @@ int main(int argc, char** argv) {
     auto kernel_open = start == start_shifted ? shifted_open : ps4_kernel_open;
     for (int i = 0; i < 206; ++i) {
         loaded = i >= 200;
-        if (i == 200) usleep(60000);  // The helper thread sees the game's code first.
+        if (i == 200) usleep(60000), memcpy(game + 0x300, &base, 8), usleep(20000);  // The helper thread sees the game's code first, then the engine starts.
         int f = i % 2 ? ps4_open("/app0/file", 0) : kernel_open("/app0/file", 0, 0);
         wrong += check(f >= 0 && !close(f), "a file of the game does not open");
         wrong += check(kernel_open("/app0/none", 0, 0) == int(0x80020002), "a missing file has another error");
@@ -312,6 +368,10 @@ int main(int argc, char** argv) {
     for (uint64_t rva : {0x986e00ul, 0x977d50ul, 0x9784f0ul, (unsigned long)BsdAdditive::kFromResultRva})
         fprintf(stderr, "[game] %#lx %s\n", (unsigned long)rva, game[rva] == 0xff ? "hooked" : "as it was");
     wrong += check(!memcmp(game + BsdAdditive::kTabSwitchRva, BsdAdditive::kTabSwitch, sizeof BsdAdditive::kTabSwitch), "the tab is on before there are songs");
+    for (int i = 0; i < 2 && !named.empty(); ++i) reinterpret_cast<void (*)(void*, void*)>(game + 0x986e00)(nullptr, nullptr);
+    int addons = 0;
+    for (size_t i = 0; i < named.size(); ++i) addons += game[NAMED + 64 * i] == 0xff;
+    fprintf(stderr, "[game] add-ons: %d functions, TV screen %d\n", addons, 1 - game[0x5F89A7 + 14 + 0x100]);
     int hooked = 0, called = 0;
     static void* object[8192];  // Every part of it points to itself.
     for (void*& part : object) part = object;
@@ -327,6 +387,7 @@ int main(int argc, char** argv) {
     memcpy(after, game + 0x986e00, 1);
     wrong += check(after[0] == 0x55 && game[BsdAdditive::kFromResultRva] == 0x55, "the game's code is not restored");
     wrong += check(!locks, "a lock is still taken");
+    for (size_t i = 0; i < named.size(); ++i) wrong += check(game[NAMED + 64 * i] == 0x55, "a function for the add-ons is not restored");
     for (size_t i = 0; i < modFunctions.size(); ++i) wrong += check(!memcmp(original[i], game + modFunctions[i], 32), "a function for the mods is not restored");
     fprintf(stderr, "[system] finished, %d problems\n", wrong);
     fflush(nullptr);
