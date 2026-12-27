@@ -144,6 +144,7 @@ static void write_hooks(bool wanted) {
 
 extern const struct bs_settings models_settings;
 bool page_start(void), models_start(void);
+void models_defaults(void);
 
 enum { MODELS, PAGE, ADDONS };
 static const struct { const char *log, *title; bool (*start)(void); } g_addon[ADDONS] = {
@@ -183,6 +184,18 @@ const struct bs_settings *bs_own_settings(int n) {
     if (!n) own_rows(1, MODELS, &models_settings);
     _Static_assert(offsetof(struct own_mod, list) == offsetof(struct bs_settings, list), "the same layout");
     return (const struct bs_settings *)&g_mod[n];
+}
+
+bool bs_defaults(const struct bs_settings *settings, bool apply) {
+    if (settings == (const struct bs_settings *)&g_mod[0]) {
+        if (apply && !g_is_on("own_tab")) g_turn("own_tab", true);
+        return true;
+    }
+    if (settings == (const struct bs_settings *)&g_mod[1]) {
+        if (apply && g_running[MODELS]) models_defaults();
+        return g_running[MODELS];
+    }
+    return mods_defaults(settings, apply);
 }
 
 void addons_start(const struct addons_wanted *wanted, uint64_t text, uint64_t size, void *(*symbol)(const char *name), void (*log)(const char *line),

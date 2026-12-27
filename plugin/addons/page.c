@@ -122,12 +122,12 @@ static void find_mods(void) {
 
 // ---------------------------------------------------------------- the page
 
-enum { OWN = 3 };  // the copied window has three buttons itself; they stay hidden, and ours come after them
+enum { OWN = 3, RESET = -2 };  // the copied window has three buttons itself; they stay hidden, and ours come after them
 struct row { int mod; const struct bs_setting *setting; void *go, *name, *text, *view, *toggle, *image; };  // text for < value >, image for a picture, the others for a switch
 struct click { int open; struct row *row; int step; };  // a row's button, or one that opens a mod's settings (-1: the list)
 static struct row g_row[MAX_MODS * (MAX_ROWS + 1)];  // and a picture each
-static struct click g_click[OWN + MAX_MODS + 1 + 2 * MAX_MODS * MAX_ROWS];
-static void *g_click_button[sizeof(g_click) / sizeof(*g_click)], *g_mod_go[MAX_MODS], *g_back_go;
+static struct click g_click[OWN + MAX_MODS + 2 + 2 * MAX_MODS * MAX_ROWS];
+static void *g_click_button[sizeof(g_click) / sizeof(*g_click)], *g_mod_go[MAX_MODS], *g_back_go, *g_reset_go;
 static int g_rows, g_clicks, g_open = -1;
 static void *g_page, *g_owner;
 static uint32_t g_handle, g_array_handle;
@@ -166,6 +166,7 @@ static void show(int mod) {
          str(g_mods ? "" : "None of your installed mods have settings"), NULL, NULL, NULL, NULL);
     for (int i = 0; i < g_mods; i++) CALL(go_active, void, (void *, bool), g_mod_go[i], mod < 0);
     CALL(go_active, void, (void *, bool), g_back_go, mod >= 0);
+    CALL(go_active, void, (void *, bool), g_reset_go, mod >= 0 && bs_defaults(g_mod[mod], false));
     for (int i = 0; i < g_rows; i++) {
         if (g_row[i].mod == mod) refresh(&g_row[i]);
         CALL(go_active, void, (void *, bool), g_row[i].go, g_row[i].mod == mod);
@@ -276,6 +277,7 @@ static bool make_page(void *menu) {
     void *look = item(own, 1);
     for (int i = 0; i < g_mods; i++) g_mod_go[i] = add_button(look, tr, g_mod[i]->title, (float)(i % 3 - 1) * 37, 18 + (float)(i / 3) * 11, i);
     g_back_go = add_button(look, tr, "Back", 0, 74, -1);
+    g_reset_go = add_button(look, tr, "Reset to defaults", 38, 74, RESET);
     void *from[2] = { find_row(false), find_row(true) };
     for (int m = 0; m < g_mods; m++) {
         int n = 0;
@@ -307,6 +309,10 @@ static void hk_button(void *self, const BsMethod *method) {
     if (!g_page || BS_FIELD(void *, self, f_clicked_on) != g_page) { o_button(self, method); return; }
     int i = BS_FIELD(int, self, f_clicked);
     if (i < OWN || i >= g_clicks) return;
+    if (g_click[i].open == RESET) {
+        if (g_open >= 0 && bs_defaults(g_mod[g_open], true)) show(g_open);
+        return;
+    }
     if (!g_click[i].row) { show(g_click[i].open); return; }
     g_click[i].row->setting->step(g_click[i].step);
     refresh(g_click[i].row);

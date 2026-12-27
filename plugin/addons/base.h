@@ -36,6 +36,8 @@ bool bs_option_read(const char *name, char *out, size_t size);  // The player's 
 void bs_option_write(const char *name, const char *text);
 void bs_option_register(const char *name);  // For a mod with custom rows that opens the file itself.
 
+bool bs_defaults(const struct bs_settings *settings, bool apply);  // The Mods page checks before offering Reset.
+
 // ---- IL2CPP
 
 #define BS_IL2CPP(X) \
