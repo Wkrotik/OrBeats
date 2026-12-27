@@ -69,7 +69,7 @@ struct Http::Connection {
         mbedtls_ssl_init(&ssl);
         try {
             socket = platform::connectTo(host, 443);
-            if (socket < 0) throw Refuse("Could not connect to " + host + ". Check the PS4's internet connection.");
+            if (socket < 0) throw NoConnection("Could not connect to " + host + ". Check the PS4's internet connection.");
             if (mbedtls_ssl_setup(&ssl, &tls.config) || mbedtls_ssl_set_hostname(&ssl, host.c_str())) throw Refuse("Secure connections could not be started.");
             mbedtls_ssl_set_bio(
                 &ssl, this,
@@ -85,9 +85,9 @@ struct Http::Connection {
             if (int error = mbedtls_ssl_handshake(&ssl)) {
                 uint32_t flags = mbedtls_ssl_get_verify_result(&ssl);
                 if (error == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED && flags & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE))
-                    throw Refuse("The connection to " + host + " could not be verified. Check the date and time in the PS4 settings.");
+                    throw NoConnection("The connection to " + host + " could not be verified. Check the date and time in the PS4 settings.");
                 platform::log(format("tls %s: -0x%04x flags 0x%x", host.c_str(), unsigned(-error), flags));
-                throw Refuse("The secure connection to " + host + " failed.");
+                throw NoConnection("The secure connection to " + host + " failed.");
             }
         } catch (...) {
             close();
@@ -106,7 +106,7 @@ struct Http::Connection {
         for (size_t done = 0; done < text.size();) {
             int n = mbedtls_ssl_write(&ssl, reinterpret_cast<const unsigned char*>(text.data()) + done, text.size() - done);
             if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-            if (n <= 0) throw Refuse("The connection to " + host + " was lost.");
+            if (n <= 0) throw NoConnection("The connection to " + host + " was lost.");
             done += size_t(n);
         }
     }
@@ -116,7 +116,7 @@ struct Http::Connection {
             int n = mbedtls_ssl_read(&ssl, buffer, sizeof buffer);
             if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
             if (n == 0 || n == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || n == MBEDTLS_ERR_SSL_CONN_EOF) return false;
-            if (n < 0) throw Refuse("The connection to " + host + " was lost.");
+            if (n < 0) throw NoConnection("The connection to " + host + " was lost.");
             pending.append(reinterpret_cast<char*>(buffer), size_t(n));
             return true;
         }
@@ -124,7 +124,7 @@ struct Http::Connection {
     std::string line() {
         size_t end;
         while ((end = pending.find("\r\n")) == pending.npos)
-            if (pending.size() > 65536 || !more()) throw Refuse(host + " sent an unreadable reply.");
+            if (pending.size() > 65536 || !more()) throw NoConnection(host + " sent an unreadable reply.");
         std::string out = pending.substr(0, end);
         pending.erase(0, end + 2);
         return out;
@@ -155,6 +155,7 @@ Bytes Http::request(const std::string& first, size_t limit, const Progress& prog
         if (cancel && *cancel) throw Cancelled();
     };
     std::string url = first;
+    int pauses = 0;
     for (int hop = 0; hop < 6; ++hop) {
         check();
         if (!startsWith(url, "https://")) throw Refuse("An unsafe download address was refused.");
@@ -213,7 +214,7 @@ Bytes Http::request(const std::string& first, size_t limit, const Progress& prog
             if (size > limit - body.size()) throw Refuse("The download from " + host + " is larger than expected.");
             for (size_t left = size; left;) {
                 check();
-                if (c.pending.empty() && !c.more()) throw Refuse("The download from " + host + " ended too early.");
+                if (c.pending.empty() && !c.more()) throw NoConnection("The download from " + host + " ended too early.");
                 size_t n = std::min(left, c.pending.size());
                 body.append(c.pending, 0, n);
                 c.pending.erase(0, n);
@@ -250,9 +251,14 @@ Bytes Http::request(const std::string& first, size_t limit, const Progress& prog
             url = location[0] == '/' ? "https://" + host + location : location;
             continue;
         }
+        if ((code == 403 || code == 429) && pauses < 2) {  // Too many requests. That is usually over after a moment.
+            ++pauses, --hop;
+            for (int i = 0; i < 15 * pauses; ++i) check(), platform::sleepMs(100);
+            continue;
+        }
         if (code == 404) throw Refuse(host + " does not have this file any more.");
-        if (code == 403 || code == 429) throw Refuse(host + " is limiting requests. Try again in a few minutes.");
-        throw Refuse(format("%s answered with error %d. Try again later.", host.c_str(), code));
+        if (code == 403 || code == 429) throw NoConnection(host + " is limiting requests. Try again in a few minutes.");
+        throw NoConnection(format("%s answered with error %d. Try again later.", host.c_str(), code));
     }
     throw Refuse("The download was redirected too many times.");
 }

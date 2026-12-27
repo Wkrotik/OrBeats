@@ -1,4 +1,4 @@
-// Background work: one thread for jobs and one for cover pictures. Results return to the UI thread.
+// Background work, each kind on a thread of its own. Results return to the UI thread.
 #pragma once
 #include <deque>
 #include <functional>
@@ -58,6 +58,30 @@ private:
     std::map<Key, std::shared_ptr<const Picture>> pictures;  // Null for failed ones.
     std::deque<Key> order;                                   // Oldest first.
     std::atomic<bool> stop{false}, arrived{false};
+    void* thread = nullptr;
+};
+
+// Plays the preview of one song at a time.
+class Player {
+public:
+    Player();
+    ~Player();
+    enum State { Silent, Loading, Playing, Failed };
+    void play(const std::string& address);  // "https://..." or a file on the PS4. Ends what was playing.
+    void stop();
+    State state() { return State(status.load()); }
+    double position() { return progress; }  // From 0 to 1.
+
+private:
+    static void* start(void* self);
+    void loop();
+    void perform(Http& http, const std::string& address, unsigned number);
+    platform::Mutex mutex;
+    std::string wanted;
+    std::atomic<unsigned> turn{0};  // Goes up with every play() and stop().
+    std::atomic<bool> quit{false}, cancel{false};
+    std::atomic<int> status{Silent};
+    std::atomic<double> progress{0};
     void* thread = nullptr;
 };
 

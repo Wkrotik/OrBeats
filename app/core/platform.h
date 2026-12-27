@@ -44,6 +44,12 @@ void* startThread(const char* name, void* (*run)(void*), void* argument);  // Th
 void waitForThread(void* thread);
 void sleepMs(int milliseconds);
 
+// Sound: 16-bit stereo at 48 kHz, in blocks of SOUND_BLOCK frames.
+inline constexpr size_t SOUND_BLOCK = 1024;
+int openSound();                                    // Throws Refuse. Used by one thread, one at a time.
+bool playSound(int sound, const int16_t* block);    // Returns when there is room for the next block.
+void closeSound(int sound);                         // After the last block was heard.
+
 int64_t unixTime();
 bool randomBytes(void* out, size_t size);
 std::string resource(const char* name);    // Path of a file that ships with the app.

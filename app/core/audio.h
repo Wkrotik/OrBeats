@@ -17,4 +17,8 @@ SongAudio storeAudio(const Bytes& ogg);
 // Menu clip as 16-bit stereo WAV at 44.1 kHz.
 Bytes previewWav(const Bytes& ogg, double start, double seconds);
 
+// A preview, ready to be played: 16-bit stereo at 48 kHz. Takes BeatSaver's MP3 files and the WAV files made above.
+inline constexpr int CLIP_RATE = 48000;
+std::vector<int16_t> decodeClip(const Bytes& file);
+
 }  // namespace orb

@@ -11,6 +11,8 @@ struct MenuApis {
     void* (*class_from_name)(void*,const char*,const char*);
     void* (*object_unbox)(void*);
     int32_t (*class_value_size)(void*,uint32_t*);
+    const void* (*field_get_type)(void*);  // These two only for additive_media_loader.h.
+    void* (*class_from_type)(const void*);
 };
 struct MediaBytes { const unsigned char* data; size_t size; };
 inline uint16_t media_u16(const unsigned char* p){return (uint16_t)(p[0]|(p[1]<<8));}
@@ -41,6 +43,20 @@ inline bool media_named(const Api& a,void* klass,const char* ns,const char* name
     const char* n=a.class_get_name(klass);const char* s=a.class_get_namespace(klass);
     return n&&s&&!strcmp(n,name)&&!strcmp(s,ns);
 }
+// The class with exactly this name, if all of the game's assemblies together have one.
+inline void* find_class(const Api& a,const MenuApis& e,const char* ns,const char* name){
+    size_t n=0;void* domain=e.domain_get();if(!domain)return NULL;
+    const void** assemblies=e.domain_get_assemblies(domain,&n);
+    if(!assemblies||!n||n>256)return NULL;
+    void* result=NULL;
+    for(size_t i=0;i<n;++i){
+        void* image=e.assembly_get_image(assemblies[i]);if(!image)continue;
+        void* c=e.class_from_name(image,ns,name);if(!c)continue;
+        if(!media_named(a,c,ns,name)||(result&&result!=c))return NULL;
+        result=c;
+    }
+    return result;
+}
 // Persistent handles intentionally last until title exit. Partial failures are
 // bounded and NOT retried: Unity native resources cannot safely be destroyed
 // from module_stop on an arbitrary thread. No repeated-load cache growth.
@@ -52,19 +68,7 @@ struct MenuMedia {
         uint32_t h=a.gchandle_new(o,true);if(!h)return false;
         handles[handle_count++]=h;return true;
     }
-    void* find(const Api& a,const MenuApis& e,const char* ns,const char* name){
-        size_t n=0;void* domain=e.domain_get();if(!domain)return NULL;
-        const void** assemblies=e.domain_get_assemblies(domain,&n);
-        if(!assemblies||!n||n>256)return NULL;
-        void* result=NULL;
-        for(size_t i=0;i<n;++i){
-            void* image=e.assembly_get_image(assemblies[i]);if(!image)continue;
-            void* c=e.class_from_name(image,ns,name);if(!c)continue;
-            if(!media_named(a,c,ns,name)||(result&&result!=c))return NULL;
-            result=c;
-        }
-        return result;
-    }
+    void* find(const Api& a,const MenuApis& e,const char* ns,const char* name){return find_class(a,e,ns,name);}
     void* array(const Api& a,Roots& roots,void* elem,size_t n,size_t width){
         void* o=a.array_new(elem,n);if(!roots.keep(o))return NULL;
         void* c=a.object_get_class(o);size_t header=0;void* bounds=NULL;
@@ -134,9 +138,8 @@ struct MenuMedia {
         if(pack_sprite)state=1;
         return pack_sprite;
     }
-    // The picture of the pack is the same for every song: only the first one gets the data for it.
-    Result build(const Api& a,const MenuApis& e,MediaBytes song,MediaBytes pack,
-                 MediaBytes wav,Diagnostic* d){
+    // Cover and preview of a song, kept in memory. Only for a game without the loaders in additive_media_loader.h.
+    Result build(const Api& a,const MenuApis& e,MediaBytes song,MediaBytes wav,Diagnostic* d){
         if(state==1)return Added;
         if(state<0)return refuse(d,"menu-previous-build-failed-no-retry");
         state=-1;
@@ -163,9 +166,6 @@ struct MenuMedia {
         if(d)d->stage="menu-song-sprite";
         void* cover=sprite(a,e,roots,song,tc,ic,sc,bc,&threw);
         if(!cover)return threw?ManagedException:refuse(d,"menu-song-sprite");
-        if(d)d->stage="menu-pack-sprite";
-        void* pack_image=pack.data?sprite(a,e,roots,pack,tc,ic,sc,bc,&threw):NULL;
-        if(pack.data&&!pack_image)return threw?ManagedException:refuse(d,"menu-pack-sprite");
         void* name=a.string_new("BSD custom preview");if(!roots.keep(name))return AllocationFailed;
         int32_t frames=(int32_t)(samples/2),channels=2,frequency=44100;bool stream=false;
         void* args[]={name,&frames,&channels,&frequency,&stream};
@@ -196,7 +196,7 @@ struct MenuMedia {
         if(d)d->stage="menu-preview-ctor";
         void* ctor_args[]={cover,clip};invoke(a,ctor,media,ctor_args,&threw);if(threw)return ManagedException;
         if(read_ref(a,media,cf)!=cover||read_ref(a,media,af)!=clip)return refuse(d,"menu-preview-readback");
-        preview=media;pack_sprite=pack_image;state=1;
+        preview=media;state=1;
         if(d)d->stage="menu-media-ready-cached";
         return Added;
     }

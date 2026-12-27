@@ -44,10 +44,11 @@ App::App() : medium(asset("archivo-medium.ttf")), bold(asset("archivo-bold.ttf")
     reloadSetup();
     startSearch();
     if (setup.ready()) worker.run([](Http&) { updatePacks(); }, {});  // The first start after an update of the app.
+    lookForNews();
 }
 App::~App() = default;
 
-bool App::working(bool pictures) { return worker.busy() || (pictures && (covers.loading() || checks.working())); }
+bool App::working(bool pictures) { return worker.busy() || quiet.busy() || (pictures && (covers.loading() || checks.working())); }
 
 // ---- Input -------------------------------------------------------------------------------------
 
@@ -61,9 +62,14 @@ void App::update(uint32_t held, double seconds) {
     for (uint32_t bit = 1; bit <= R1; bit <<= 1)
         if (fresh & bit) press(bit), dirty = true;
     dirty |= worker.collect();
+    dirty |= quiet.collect();
+    if (newsToTell && now > 1 && tab == DISCOVER && !dialog && !keyboard && !map && step == Step::None) tellNews();
+    if (!map) player.stop();
+    dirty |= player.state() != Player::Silent;
     dirty |= covers.changed();
     if (checks.changed()) refreshShown(), dirty = true;
-    if (tab == DISCOVER && searchError.empty() && focus() + 3 * COLUMNS >= int(shown.size())) loadMore();
+    // More for scrolling on. Of a playlist, everything that can be installed.
+    if (tab == DISCOVER && results.error.empty() && (openList && results.found.size() < MAX_SONGS ? true : focus() + 3 * COLUMNS >= resultCount())) loadMore();
 
     int row = tab == SETTINGS ? 0 : focus() / COLUMNS;
     double wanted = std::max(0, (row + 1) * ROW - 22 - (BOTTOM - TOP)), low = row * ROW, &at = scrollOf[tab];
@@ -76,7 +82,7 @@ void App::update(uint32_t held, double seconds) {
     double target = at < wanted ? wanted : at > low ? low : at, step_ = (target - at) * std::min(1.0, seconds * 16);
     if (std::fabs(target - at) < 0.6) step_ = target - at;
     if (step_ != 0) at += step_, dirty = true;
-    if (step != Step::None || settingUp || searching || checkingUpdates) dirty = true;  // Spinners turn.
+    if (step != Step::None || settingUp || results.loading || checkingUpdates) dirty = true;  // Spinners turn.
 }
 
 void App::press(uint32_t button) {
@@ -94,8 +100,8 @@ void App::press(uint32_t button) {
         }
         return;
     }
-    if (step != Step::None) {  // Only a download can be stopped.
-        if (button == CIRCLE && step == Step::Downloading) worker.cancel = true;
+    if (step != Step::None) {  // Only downloads can be stopped.
+        if (button == CIRCLE && (step == Step::Downloading || step == Step::Batch)) worker.cancel = true;
         return;
     }
     if (settingUp) return;
@@ -105,6 +111,7 @@ void App::press(uint32_t button) {
         auto actions = mapActions();
         int count = int(actions.size());
         if (button == CIRCLE) map.reset();
+        else if (button == TRIANGLE && !map->previewUrl.empty()) player.state() == Player::Loading || player.state() == Player::Playing ? player.stop() : player.play(map->previewUrl);
         else if (button == LEFT) mapFocus = std::max(0, mapFocus - 1);
         else if (button == RIGHT) mapFocus = std::min(count - 1, mapFocus + 1);
         else if (button == CROSS && count) actions[size_t(std::clamp(mapFocus, 0, count - 1))].run();
@@ -136,17 +143,15 @@ void App::press(uint32_t button) {
         if (button & (UP | DOWN | LEFT | RIGHT) || focus() >= count) return moveInGrid(button, count);
         const std::string& id = focusedSong()->entry.id;
         if (!selecting) {
-            if (button == CROSS) mapFromLibrary = true, openMap(cards[listed()[size_t(focus())]]);
+            if (button == CROSS) mapFromLibrary = true, openMap(focusedSong()->card);
             else if (button == SQUARE) selecting = true, marked = {id};
         } else if (button == CROSS) {
-            auto at = std::find(marked.begin(), marked.end(), id);
-            if (at == marked.end()) marked.push_back(id);
-            else marked.erase(at);
+            if (!marked.erase(id)) marked.insert(id);
         } else if (button == TRIANGLE) {
             bool all = int(marked.size()) == count;
             marked.clear();
             if (!all)
-                for (size_t i : listed()) marked.push_back(songs[i].entry.id);
+                for (size_t i : listed()) marked.insert(songs[i].entry.id);
         } else if (button == SQUARE && !marked.empty()) {
             songMenu();
         } else if (button == CIRCLE) {
@@ -154,13 +159,21 @@ void App::press(uint32_t button) {
         }
         return;
     }
-    if (button == TRIANGLE) keyboard = Keyboard{"Search BeatSaver", query.text};
-    else if (button == SQUARE) query.sort = (query.sort + 1) % int(std::size(SORTS)), startSearch();
-    else if (button == CIRCLE && !query.text.empty()) query.text.clear(), startSearch();
-    else if (button == CROSS && shown.empty() && !searchError.empty()) startSearch();
-    else if (button == CROSS && focus() < int(shown.size())) mapFromLibrary = false, openMap(found[shown[size_t(focus())]]);
-    else moveInGrid(button, int(shown.size()));
-    if (!searchError.empty() && button == DOWN) searchError.clear();  // Tries to load more once more.
+    const int count = resultCount();
+    if (button == CROSS && !count && !results.error.empty()) startSearch();
+    else if (button == CROSS && focus() < count) {
+        if (showsLists()) openPlaylist(results.lists[size_t(focus())]);
+        else mapFromLibrary = false, openMap(results.found[results.shown[size_t(focus())]]);
+    } else if (openList && button == CIRCLE) closePlaylist();
+    else if (openList && button == SQUARE) askInstallAll();
+    else if (!openList && button == TRIANGLE) keyboard = Keyboard{showsLists() ? "Search playlists on BeatSaver" : "Search BeatSaver", query.text};
+    else if (!openList && button == SQUARE) {
+        do query.sort = (query.sort + 1) % int(std::size(SORTS));
+        while (query.sort == BEST_MATCH && query.text.empty());
+        startSearch();
+    } else if (!openList && button == CIRCLE && !query.text.empty()) query.text.clear(), startSearch();
+    else moveInGrid(button, count);
+    if (!results.error.empty() && button == DOWN) results.error.clear();  // Tries to load more once more.
 }
 
 void App::typed(const std::optional<std::string>& text) {
@@ -174,7 +187,7 @@ void App::typed(const std::optional<std::string>& text) {
     }
     if (!text || trim(*text) == query.text) return;
     query.text = trim(*text);
-    query.sort = query.text.empty() ? 0 : 3;
+    if (query.sort != PLAYLISTS) query.sort = query.text.empty() ? 0 : BEST_MATCH;
     startSearch();
 }
 
@@ -216,50 +229,71 @@ void App::openMap(const MapCard& card) {
         [](const std::string&) {});  // Offline: the installed song is still shown.
 }
 
+void App::openPlaylist(const ListCard& card) {
+    behind = std::move(results);
+    behind.focus = focusOf[DISCOVER], behind.scroll = scrollOf[DISCOVER];
+    openList = card;
+    startSearch();
+}
+void App::closePlaylist() {
+    openList.reset();
+    results = std::move(behind);
+    results.loading = false, ++searchNumber;  // Whatever is still on its way is not wanted any more.
+    focusOf[DISCOVER] = results.focus, scrollOf[DISCOVER] = results.scroll;
+}
+
 void App::message(const std::string& title, const std::string& text, bool warning) {
     dialog = Dialog{title, {text}, {}, {"OK"}, {}, warning};
     dirty = true;
 }
 
 const Installed* App::installedMap(const std::string& mapId) const {
-    for (const Installed& s : songs)
-        if (!mapId.empty() && s.mapId == mapId) return &s;
-    return nullptr;
+    auto song = songOfMap.find(mapId);
+    return song == songOfMap.end() ? nullptr : &songs[song->second];
 }
 
 // ---- Work --------------------------------------------------------------------------------------
 
 void App::startSearch() {
-    found.clear(), shown.clear();
+    results = {};
     focusOf[DISCOVER] = 0, scrollOf[DISCOVER] = 0;
-    nextPage = 0, searchEnded = searching = false;
-    searchError.clear();
     ++searchNumber;
     loadMore();
 }
 
 void App::loadMore() {
-    if (searching || searchEnded) return;
-    searching = true;
+    if (results.loading || results.ended) return;
+    results.loading = true;
     int number = searchNumber;
     worker.run(
-        [this, number, wanted = query, page = nextPage](Http& http) {
-            auto list = std::make_shared<std::vector<MapCard>>();
-            if (!page)
-                if (auto exact = mapByKey(http, wanted.text)) list->push_back(std::move(*exact));
-            std::vector<MapCard> part = search(http, wanted, page);
-            const bool ended = part.empty();
-            for (MapCard& m : part) list->push_back(std::move(m));
-            worker.post([this, number, list, page, ended] {
+        [this, number, wanted = query, list = openList ? openList->id : "", page = results.nextPage](Http& http) {
+            if (number != searchNumber) return;  // Another search was started meanwhile.
+            auto part = std::make_shared<Results>();
+            if (!list.empty()) {
+                part->found = listMaps(http, list, page, part->ended);
+            } else if (wanted.sort == PLAYLISTS) {
+                part->lists = searchLists(http, wanted.text, page, part->ended);
+            } else {
+                part->found = search(http, wanted, page);
+                part->ended = part->found.empty();
+                if (!page)
+                    if (auto exact = mapByKey(http, wanted.text)) part->found.insert(part->found.begin(), std::move(*exact));
+            }
+            worker.post([this, number, part, page] {
                 if (number != searchNumber) return;
-                for (MapCard& m : *list)  // A new upload can move a map to the next page.
-                    if (std::none_of(found.begin(), found.end(), [&](const MapCard& f) { return f.id == m.id; })) found.push_back(std::move(m));
-                nextPage = page + 1, searchEnded = ended, searching = false;
+                std::set<std::string> known;  // Something new can move the others to the next page.
+                for (const MapCard& m : results.found) known.insert(m.id);
+                for (const ListCard& l : results.lists) known.insert(l.id);
+                for (MapCard& m : part->found)
+                    if (known.insert(m.id).second) results.found.push_back(std::move(m));
+                for (ListCard& l : part->lists)
+                    if (known.insert(l.id).second) results.lists.push_back(std::move(l));
+                results.nextPage = page + 1, results.ended = part->ended, results.loading = false;
                 refreshShown();
             });
         },
         [this, number](const std::string& error) {
-            if (number == searchNumber) searching = false, searchError = error;
+            if (number == searchNumber) results.loading = false, results.error = error;
         });
 }
 
@@ -275,9 +309,10 @@ Verdict App::verdictOf(const MapCard& card) {
 void App::refreshShown() {
     // Nothing disappears from under the player's eyes: maps on the screen and above it stay where they are.
     size_t seen = size_t(int(scrollOf[DISCOVER]) / ROW + (BOTTOM - TOP) / ROW + 2) * COLUMNS;
+    std::vector<size_t>& shown = results.shown;
     shown.resize(std::min(shown.size(), std::max(seen, size_t(focusOf[DISCOVER]) + 1)));
-    for (size_t i = shown.empty() ? 0 : shown.back() + 1; i < found.size(); ++i)
-        if (!settings.hideUnsupported || verdictOf(found[i]).fit != Fit::No) shown.push_back(i);
+    for (size_t i = shown.empty() ? 0 : shown.back() + 1; i < results.found.size(); ++i)
+        if (!settings.hideUnsupported || verdictOf(results.found[i]).fit != Fit::No) shown.push_back(i);
 }
 
 void App::flip(bool Settings::*field) {
@@ -294,34 +329,19 @@ void App::flip(bool Settings::*field) {
         long need = std::count_if(songs.begin(), songs.end(), [](const Installed& s) { return s.entry.mods != 0; });
         if (need && !settings.mods) message("Songs that need mods", format("%ld of your songs use%s mods. Beat Saber leaves %s out until you turn Mods on again.", need, need == 1 ? "s" : "", need == 1 ? "it" : "them"));
     }
-    if (field == &Settings::hideUnsupported || field == &Settings::mods) shown.clear(), focusOf[DISCOVER] = 0, scrollOf[DISCOVER] = 0, refreshShown();
+    if ((field == &Settings::hideUnsupported || field == &Settings::mods) && !showsLists()) results.shown.clear(), focusOf[DISCOVER] = 0, scrollOf[DISCOVER] = 0, refreshShown();
 }
 
 // ---- Library and setup -------------------------------------------------------------------------
 
 void App::reloadLibrary() {
-    songs.clear(), cards.clear();
+    songs.clear(), songOfMap.clear();
     libraryError.clear();
     try {
         songs = loadInstalled();
         std::reverse(songs.begin(), songs.end());  // Newest first.
-        for (const Installed& s : songs) {
-            MapCard card;
-            try {
-                card = parseCard(parseJson(platform::readFile(s.entry.mediaFolder() + "/map-info.json", 2'000'001).value_or("{}")));
-            } catch (const Refuse&) {  // Installed from a folder, for example.
-                card.bpm = s.entry.bpm, card.mapper = s.mapper;
-                for (size_t m = 0; m < 5; ++m)
-                    for (size_t d = 0; d < 5; ++d)
-                        if (s.entry.modes[m].mask & 1u << d)
-                            card.charts.push_back(chartLabel(std::string(MODES[m]), std::string(DIFFS[d])));
-            }
-            card.id = s.mapId;
-            card.title = s.entry.title, card.artist = s.entry.author;
-            card.seconds = int(s.entry.duration);
-            card.coverUrl = s.entry.mediaFolder() + "/song-cover.png";
-            cards.push_back(std::move(card));
-        }
+        for (size_t i = 0; i < songs.size(); ++i)
+            if (!songs[i].mapId.empty()) songOfMap.emplace(songs[i].mapId, i);
     } catch (const Refuse& e) {
         libraryError = e.what();
     }
@@ -355,7 +375,7 @@ void App::songMenu() {
     std::vector<Installed> chosen;
     std::vector<std::string> maps;
     for (size_t i : listed())
-        if (contains(marked, songs[i].entry.id)) chosen.push_back(songs[i]), maps.push_back(songs[i].mapId);
+        if (marked.count(songs[i].entry.id)) chosen.push_back(songs[i]), maps.push_back(songs[i].mapId);
     const Shown& view = packs[size_t(packShown)];
     std::vector<Action> rows{{"Add to a playlist", [this, maps] { choosePlaylist(maps); }}};
     auto edited = [this, name = view.name](auto change) {
@@ -462,29 +482,38 @@ void App::reloadSetup() {
     dirty = true;
 }
 
-void App::install(const MapCard& card) {
-    if (!setup.ready()) {
-        dialog = Dialog{"Set up OrBeats first", {"Beat Saber needs the OrBeats plugin to show your songs. Installing it takes a moment."}, {},
-                        {"Go to Setup", "Not now"}, [this](int choice) { if (!choice) openTab(SETTINGS); }};
-        return;
+bool App::needsSetup() {
+    if (setup.ready()) return false;
+    dialog = Dialog{"Set up OrBeats first", {"Beat Saber needs the OrBeats plugin to show your songs. Installing it takes a moment."}, {},
+                    {"Go to Setup", "Not now"}, [this](int choice) { if (!choice) openTab(SETTINGS); }};
+    return true;
+}
+
+std::shared_ptr<App::Pending> App::prepare(Http& http, const MapCard& card, bool mods) {
+    auto pending = std::make_shared<Pending>();
+    pending->card = card;
+    pending->files = download(http, card, [this](size_t done, size_t total) { worker.done = done, worker.total = total; });
+    worker.post([this] { if (step == Step::Downloading) step = Step::Converting; });
+    try {
+        pending->made = convertMap(pending->files, mods);
+    } catch (const Refuse& e) {
+        checks.add(card.hash, {Fit::No, {e.what()}});
+        throw;
     }
+    checks.add(card.hash, {pending->made.changes.empty() ? Fit::Full : Fit::Changes, pending->made.changes});
+    return pending;
+}
+
+void App::install(const MapCard& card) {
+    if (needsSetup()) return;
     const Installed* old = installedMap(card.id);
-    if (!old && songs.size() >= MAX_SONGS) return message("Your library is full", format("The PS4 can hold %d songs. Remove one first.", int(MAX_SONGS)));
+    if (!old && songs.size() >= MAX_SONGS) return message("Your library is full", format("There is room for %d songs. Remove one first.", int(MAX_SONGS)));
     step = Step::Downloading;
     checks.pause = true;
     worker.run(
         [this, card, mods = settings.mods, replaces = old ? old->entry.id : ""](Http& http) {
-            auto pending = std::make_shared<Pending>();
-            pending->card = card, pending->replaces = replaces;
-            pending->files = download(http, card, [this](size_t done, size_t total) { worker.done = done, worker.total = total; });
-            worker.post([this] { step = Step::Converting; });
-            try {
-                pending->made = convertMap(pending->files, mods);
-            } catch (const Refuse& e) {
-                checks.add(card.hash, {Fit::No, {e.what()}});
-                throw;
-            }
-            checks.add(card.hash, {pending->made.changes.empty() ? Fit::Full : Fit::Changes, pending->made.changes});
+            auto pending = prepare(http, card, mods);
+            pending->replaces = replaces;
             worker.post([this, pending] {
                 if (pending->made.changes.empty()) return save(pending);
                 std::vector<std::string> changes = pending->made.changes;
@@ -498,6 +527,142 @@ void App::install(const MapCard& card) {
             step = Step::None, checks.pause = false;
             if (!error.empty()) message("This map can't be installed", sentence(error));
         });
+}
+
+// ---- Whole playlists ---------------------------------------------------------------------------
+
+void App::askInstallAll() {
+    if (results.found.empty() || (!results.ended && results.found.size() < MAX_SONGS) || needsSetup()) return;
+    size_t mine = 0, full = 0, changed = 0, never = 0;
+    for (const MapCard& card : results.found) {
+        if (installedMap(card.id)) ++mine;
+        else if (Fit fit = verdictOf(card).fit; fit == Fit::Full) ++full;
+        else if (fit == Fit::Changes) ++changed;
+        else if (fit == Fit::No) ++never;
+    }
+    const size_t open = results.found.size() - mine - never, room = MAX_SONGS - std::min(MAX_SONGS, songs.size());
+    if (!open) return message("Nothing to install", mine ? "You already have every map of this playlist that works on the PS4." : "None of these maps work on the PS4.", false);
+    if (!room) return message("Your library is full", format("There is room for %d songs. Remove some first.", int(MAX_SONGS)));
+    std::vector<std::string> facts;
+    if (mine) facts.push_back(plural(mine, "map") + (mine == 1 ? " is" : " are") + " installed already.");
+    if (never) facts.push_back(plural(never, "map") + " can't be installed.");
+    if (changed) facts.push_back(plural(changed, "map") + (changed == 1 ? " plays" : " play") + " with changes.");
+    if (size_t unknown = open - full - changed) facts.push_back(plural(unknown, "map") + (unknown == 1 ? " is" : " are") + " not checked yet. OrBeats finds out on the way and skips what doesn't work.");
+    if (open > room) facts.push_back(format("There is only room for %zu more.", room));
+    const bool choice = open != full;
+    std::vector<std::string> buttons{"Install " + plural(open, "map")};
+    if (choice) buttons.push_back("Only what plays fully");
+    buttons.push_back("Cancel");
+    dialog = Dialog{"Install this playlist?", {"Its songs also become a playlist of yours, which is a pack in Beat Saber. A long one takes a while, and you can stop at any time."}, facts, buttons,
+                    [this, choice](int chosen) {
+                        if (chosen == 0 || (choice && chosen == 1)) installAll(chosen == 1);
+                    }};
+}
+
+void App::installAll(bool onlyFull) {
+    batch = {};
+    batch.name = playlistName(openList->name);
+    auto cards = std::make_shared<std::vector<MapCard>>();
+    const size_t room = MAX_SONGS - songs.size();
+    for (const MapCard& card : results.found) {
+        batch.maps.push_back(card.id);
+        if (installedMap(card.id) || verdictOf(card).fit == Fit::No) continue;
+        if (cards->size() < room) cards->push_back(card);
+        else ++batch.beyond;
+    }
+    batch.total = cards->size();
+    step = Step::Batch;
+    checks.pause = true;
+    worker.run(
+        [this, cards, onlyFull, mods = settings.mods, result = std::make_shared<Batch>(batch)](Http& http) {
+            try {
+                for (const MapCard& card : *cards) {
+                    if (worker.cancel) throw Cancelled();
+                    worker.done = worker.total = 0;
+                    worker.post([this, at = result->at, title = card.title] { batch.at = at, batch.title = title; });
+                    std::string why;
+                    try {
+                        std::shared_ptr<Pending> pending;
+                        for (int tries = 1; !pending; ++tries) {
+                            try {
+                                pending = prepare(http, card, mods);
+                            } catch (const NoConnection& e) {
+                                if (tries == 3) {
+                                    result->stopped = e.what();
+                                    break;
+                                }
+                                for (int i = 0; i < 20 && !worker.cancel; ++i) platform::sleepMs(100);
+                            }
+                        }
+                        if (!pending) break;
+                        const bool full = pending->made.changes.empty();
+                        if (full || !onlyFull) {
+                            Prepared song = prepareSong(pending->files, pending->made, card.details, card.hash);
+                            pending->files.clear();
+                            try {
+                                installSong(song, "");
+                            } catch (const Refuse& e) {  // The disk is full, for example: the next one would fail as well.
+                                result->stopped = e.what();
+                                break;
+                            }
+                            ++(full ? result->full : result->changed);
+                        } else {
+                            why = "it would play with changes";
+                        }
+                    } catch (const Refuse& e) {
+                        why = e.what();
+                    } catch (const std::bad_alloc&) {
+                        why = "it needs more memory than the PS4 has";
+                    }
+                    if (!why.empty()) result->left.push_back(card.title + ": " + sentence(why)), platform::log("left out " + card.id + ": " + why);
+                    ++result->at;
+                }
+            } catch (const Cancelled&) {
+                result->cancelled = true;
+            }
+            worker.post([this, result] { finishBatch(*result); });
+        },
+        [this](const std::string& error) {
+            step = Step::None, checks.pause = false;
+            reloadLibrary();
+            message("The playlist can't be installed", sentence(error));
+        });
+}
+
+void App::finishBatch(const Batch& result) {
+    step = Step::None, checks.pause = false;
+    reloadLibrary();
+    std::vector<Playlist> lists = playlists;
+    auto mine = std::find_if(lists.begin(), lists.end(), [&](const Playlist& p) { return p.name == result.name; });
+    std::vector<std::string> keys;
+    for (const std::string& id : result.maps)
+        if (installedMap(id) && (mine == lists.end() || !contains(mine->maps, id))) keys.push_back(id);
+    const size_t installed = result.full + result.changed;
+    bool listed_ = mine != lists.end();
+    if (!result.name.empty() && !keys.empty() && (listed_ || lists.size() < MAX_PLAYLISTS)) {
+        if (!listed_) mine = lists.insert(lists.end(), Playlist{result.name, {}});
+        mine->maps.insert(mine->maps.end(), keys.begin(), keys.end());
+        listed_ = true;
+        const int before_ = packShown;
+        changePlaylists(lists, result.name);
+        if (tab != LIBRARY && before_ < int(packs.size())) showPack(before_);
+    } else if (installed) {
+        worker.run([](Http&) { updatePacks(); }, {});
+    }
+    if (dialog) return;  // The playlist could not be saved.
+    std::vector<std::string> text;
+    if (installed) {
+        text.push_back((listed_ ? "You'll find " + std::string(installed == 1 ? "it" : "them") + " in your playlist “" + result.name + "”, which is a pack in Beat Saber the next time you start the game."
+                                : format("You already have %zu playlists, so these songs are only under All songs.", MAX_PLAYLISTS)));
+        if (result.changed) text.push_back(plural(result.changed, "map") + (result.changed == 1 ? " plays" : " play") + " with changes. The page of a song shows which.");
+    }
+    if (!result.stopped.empty()) text.push_back(sentence(result.stopped) + " You can install the rest later from the same playlist.");
+    if (result.beyond) text.push_back(format("Your library is full, so %zu more did not fit.", result.beyond));
+    if (!result.left.empty()) text.push_back("Not installed:");
+    if (text.empty()) text.push_back("Nothing was changed.");
+    std::string title = installed ? plural(installed, "map") + " installed" : "No maps were installed";
+    if (result.cancelled || !result.stopped.empty()) title = format("Stopped: %zu of %zu maps installed", installed, result.total);
+    dialog = Dialog{title, text, result.left, {"OK"}, {}, !result.stopped.empty()};
 }
 
 void App::save(std::shared_ptr<Pending> pending) {
@@ -588,6 +753,39 @@ void App::checkUpdates() {
             });
         },
         [this](const std::string& error) { checkingUpdates = false, updateError = error; });
+}
+
+// ---- New versions ------------------------------------------------------------------------------
+
+void App::lookForNews() {
+    news = loadNews();
+    if (isNewer(news.app, APP_VERSION)) setup.latestApp = news.app, newsToTell = news.told != news.app;
+    const int64_t today = platform::unixTime();
+    if (news.checked <= today && today - news.checked < 20 * 3600) return;
+    quiet.run(
+        [this, today](Http& http) {
+            SetupState state;
+            fetchLatest(http, state);
+            quiet.post([this, today, latest = state.latestApp] {
+                news.checked = today, news.app = latest;
+                if (isNewer(latest, APP_VERSION)) setup.latestApp = latest, newsToTell = news.told != latest;
+                try {
+                    saveNews(news);
+                } catch (const Refuse&) {  // It asks again next time.
+                }
+            });
+        },
+        {});  // Offline: nobody asked for it.
+}
+
+void App::tellNews() {
+    newsToTell = false;
+    news.told = setup.latestApp;
+    try {
+        saveNews(news);
+    } catch (const Refuse&) {
+    }
+    message("OrBeats " + setup.latestApp + " is available", "You have " APP_VERSION ". Get the new package from github.com/Wkrotik/Orbeats and install it over this one. Your songs stay.", false);
 }
 
 std::vector<App::Action> App::mapActions() {
@@ -684,7 +882,7 @@ void App::drawHeader(Canvas& c) {
         bool here = i == tab;
         int width = c.text(here ? bold : medium, 34, x, 100, NAMES[i], here ? INK : MUTED);
         if (here) c.fill({x, 118, width, 5}, BLUE, 2);
-        if (i == SETTINGS && !setup.ready()) c.ring(float(x + width + 14), 78, 6, 0, AMBER);
+        if (i == SETTINGS && (!setup.ready() || isNewer(setup.latestApp, APP_VERSION))) c.ring(float(x + width + 14), 78, 6, 0, AMBER);
         x += width + 52;
     }
     drawKey(c, R1, x - 14, 88);
@@ -706,6 +904,11 @@ void App::drawBadge(Canvas& c, float x, float y, float radius, Fit fit) {
 void App::drawCover(Canvas& c, const std::string& address, int x, int y, int size) {
     if (auto picture = covers.get(address, size)) return c.picture(*picture, x, y, 12);
     c.fill({x, y, size, size}, PANEL, 12);
+}
+
+bool App::onScreen(size_t card) const {
+    const int y = int(card) / COLUMNS * ROW - int(scrollOf[tab]);
+    return y + ROW > 0 && y < BOTTOM - TOP + ROW;
 }
 
 void App::drawGrid(Canvas& c, Rect area, const std::vector<Card>& list) {
@@ -752,58 +955,100 @@ void App::drawEmpty(Canvas& c, const std::string& title, const std::string& text
 }
 
 void App::drawDiscover(Canvas& c) {
-    Rect box{MARGIN, 160, 850, 68};
-    c.fill(box, PANEL, 14);
-    drawKey(c, TRIANGLE, box.x + 20, box.y + 34);
-    c.text(medium, 29, box.x + 74, box.y + 44, query.text.empty() ? "Search songs, artists and mappers" : query.text, query.text.empty() ? MUTED : INK, box.w - 100);
-    int x = box.right() + 40;
-    x += drawKey(c, SQUARE, x, box.y + 34) + 18;
-    for (int i = 0; i < int(std::size(SORTS)); ++i) {
-        bool on = i == query.sort || (query.sort == 3 && query.text.empty() && i == 0);
-        int width = Canvas::measure(medium, 27, SORTS[i].label);
-        if (on) c.fill({x, box.y + 8, width + 36, 52}, RAISED, 12);
-        c.text(medium, 27, x + 18, box.y + 44, SORTS[i].label, on ? INK : MUTED);
-        x += width + 40;
+    const bool lists = showsLists();
+    if (openList) {
+        std::string right = openList->owner.empty() ? "" : "by " + openList->owner + " · ";
+        right += plural(results.ended || openList->maps < 0 ? results.found.size() : size_t(openList->maps), "map");
+        if (size_t hidden = results.found.size() - results.shown.size(); hidden && results.ended) right += format(", %zu hidden", hidden);
+        const int width = Canvas::measure(medium, 28, right);
+        c.text(medium, 28, Canvas::W - MARGIN - width, 206, right, MUTED);
+        c.text(bold, 44, MARGIN, 208, openList->name, INK, WIDTH - width - 50);
+    } else {
+        Rect box{MARGIN, 160, 850, 68};
+        c.fill(box, PANEL, 14);
+        drawKey(c, TRIANGLE, box.x + 20, box.y + 34);
+        const char* empty = lists ? "Search playlists" : "Search songs, artists and mappers";
+        c.text(medium, 29, box.x + 74, box.y + 44, query.text.empty() ? empty : query.text, query.text.empty() ? MUTED : INK, box.w - 100);
+        int x = box.right() + 40;
+        x += drawKey(c, SQUARE, x, box.y + 34) + 18;
+        for (int i = 0; i < int(std::size(SORTS)); ++i) {
+            if (i == BEST_MATCH && query.text.empty()) continue;
+            int width = Canvas::measure(medium, 27, SORTS[i].label);
+            if (i == query.sort) c.fill({x, box.y + 8, width + 36, 52}, RAISED, 12);
+            c.text(medium, 27, x + 18, box.y + 44, SORTS[i].label, i == query.sort ? INK : MUTED);
+            x += width + 40;
+        }
     }
     std::vector<Card> list;
     std::vector<MapCard> soon;  // Checked first: what is on the screen, then the next rows.
     const size_t top = size_t(scrollOf[DISCOVER]) / size_t(ROW) * COLUMNS;
-    for (size_t i = 0; i < shown.size(); ++i) {
-        const MapCard& m = found[shown[i]];
-        list.push_back({m.title, m.mapper.empty() ? m.artist : m.artist + " · " + m.mapper, m.coverUrl, installedMap(m.id) != nullptr, verdictOf(m).fit, {}});
+    for (size_t i = 0; i < results.lists.size() && lists; ++i) {
+        const ListCard& l = results.lists[i];
+        const std::string count = l.maps < 0 ? "" : plural(size_t(l.maps), "map");
+        list.push_back(onScreen(i) ? Card{l.name, count + (count.empty() || l.owner.empty() ? "" : " · ") + l.owner, l.coverUrl, false, Fit::Unknown, {}} : Card{});
+    }
+    for (size_t i = 0; i < results.shown.size() && !lists; ++i) {
+        const MapCard& m = results.found[results.shown[i]];
+        list.emplace_back();
+        if (onScreen(i)) list.back() = {m.title, m.mapper.empty() ? m.artist : m.artist + " · " + m.mapper, m.coverUrl, installedMap(m.id) != nullptr, verdictOf(m).fit, {}};
         if (i >= top && i < top + 6 * COLUMNS && playable(m)) soon.emplace_back(), soon.back().hash = m.hash, soon.back().downloadUrl = m.downloadUrl, soon.back().seconds = m.seconds;
     }
     checks.want(soon);
     if (!list.empty()) drawGrid(c, {MARGIN, TOP, WIDTH, BOTTOM - TOP}, list);
-    else if (!searchError.empty()) drawEmpty(c, "BeatSaver can't be reached", searchError);
-    else if (searching || !searchEnded) drawSpinner(c, Canvas::W / 2, 580, 30);
-    else if (!found.empty()) drawEmpty(c, "No supported maps found", "These maps can't be installed on the PS4. To see them anyway, change it in Settings.");
-    else drawEmpty(c, "No maps found", "Try another word, or fewer words.");
-    std::vector<std::pair<Button, std::string>> hints{{CROSS, list.empty() && !searchError.empty() ? "Try again" : "Open"}, {TRIANGLE, "Search"}, {SQUARE, "Change order"}};
-    if (!query.text.empty()) hints.push_back({CIRCLE, "Clear search"});
+    else if (!results.error.empty()) drawEmpty(c, "BeatSaver can't be reached", results.error);
+    else if (results.loading || !results.ended) drawSpinner(c, Canvas::W / 2, 580, 30);
+    else if (!results.found.empty()) drawEmpty(c, "No supported maps found", "These maps can't be installed on the PS4. To see them anyway, change it in Settings.");
+    else if (openList) drawEmpty(c, "This playlist is empty", "Its maps are no longer on BeatSaver.");
+    else drawEmpty(c, lists ? "No playlists found" : "No maps found", "Try another word, or fewer words.");
+    if (step == Step::Batch) {
+        const bool stopping = worker.cancel;
+        const size_t done = worker.done, total = worker.total;
+        drawSpinner(c, MARGIN + 14, 1026, 13);
+        int x = MARGIN + 46;
+        x += c.text(bold, 26, x, 1035, stopping ? "Stopping after this map" : format("Installing %zu of %zu", batch.at + 1, batch.total), INK) + 20;
+        c.text(medium, 26, x, 1035, batch.title, MUTED, 1240 - x);
+        const double part = (double(batch.at) + (total ? 0.6 * double(done) / double(total) : 0)) / double(std::max<size_t>(1, batch.total));
+        c.fill({1270, 1021, 360, 10}, RAISED, 5);
+        c.fill({1270, 1021, std::max(10, int(360 * std::min(1.0, part))), 10}, BLUE, 5);
+        if (!stopping) x = 1680, x += drawKey(c, CIRCLE, x, 1026) + 12, c.text(medium, 26, x, 1035, "Stop", MUTED);
+        return;
+    }
+    std::vector<std::pair<Button, std::string>> hints{{CROSS, list.empty() && !results.error.empty() ? "Try again" : "Open"}};
+    if (openList) {
+        if (!results.found.empty() && (results.ended || results.found.size() >= MAX_SONGS)) hints.push_back({SQUARE, "Install all"});
+        hints.push_back({CIRCLE, "Back"});
+    } else {
+        hints.push_back({TRIANGLE, "Search"}), hints.push_back({SQUARE, "Change order"});
+        if (!query.text.empty()) hints.push_back({CIRCLE, "Clear search"});
+    }
     drawHints(c, hints);
-    if (list.empty() || moveInUse) return;
-    // What the badges mean, from right to left.
-    x = Canvas::W - MARGIN;
+    if (!list.empty() && !moveInUse && !lists) drawLegend(c);
+    else if (!list.empty() && results.loading) drawSpinner(c, Canvas::W - MARGIN - 14, 1026, 13);
+}
+
+void App::drawLegend(Canvas& c) {  // What the badges mean, from right to left.
+    int x = Canvas::W - MARGIN;
     for (auto [fit, label] : {std::pair(Fit::No, "Not supported"), std::pair(Fit::Changes, "With changes"), std::pair(Fit::Full, "Plays fully")}) {
         if (fit == Fit::No && settings.hideUnsupported) continue;
         x -= Canvas::measure(medium, 24, label);
         c.text(medium, 24, x, 1034, label, MUTED);
         x -= 28, drawBadge(c, float(x), 1026, 13, fit), x -= 40;
     }
-    if (searching) drawSpinner(c, float(x), 1026, 13);
+    if (results.loading) drawSpinner(c, float(x), 1026, 13);
 }
 
 void App::drawLibrary(Canvas& c) {
     size_t bytes = 0, chosen = 0;
     std::vector<Card> list;
     for (size_t i : listed()) {
-        const size_t size = sizeOf(songs[i].entry);
-        bytes += size;
-        Card card{cards[i].title, cards[i].artist + " · " + megabytes(size), cards[i].coverUrl, false, Fit::Unknown, {}};
-        if (selecting) card.marked = contains(marked, songs[i].entry.id);
-        if (selecting && *card.marked) chosen += size;
-        list.push_back(card);
+        const Installed& song = songs[i];
+        const size_t size = sizeOf(song.entry);
+        const bool on = selecting && marked.count(song.entry.id);
+        bytes += size, chosen += on ? size : 0;
+        list.emplace_back();
+        if (!onScreen(list.size() - 1)) continue;
+        list.back() = {song.card.title, song.card.artist + " · " + megabytes(size), song.card.coverUrl, false, Fit::Unknown, {}};
+        if (selecting) list.back().marked = on;
     }
     if (!libraryError.empty()) return drawEmpty(c, "Your library can't be read", libraryError);
     if (list.empty()) return drawEmpty(c, "No songs yet", "Find maps in Discover. Everything you install shows up here and in Beat Saber.");
@@ -859,11 +1104,22 @@ int App::drawButton(Canvas& c, int x, int y, const std::string& label, bool focu
     return width;
 }
 
+void App::drawPreview(Canvas& c, int x, int y, int width) {
+    const Player::State state = player.state();
+    if (state == Player::Silent) return;
+    if (state == Player::Failed) return void(c.text(medium, 25, x, y + 24, "This preview can't be played.", MUTED, width));
+    if (state == Player::Loading) drawSpinner(c, float(x + 14), float(y + 14), 11);
+    else c.fill({x, y + 9, 5, 12}, BLUE, 2), c.fill({x + 9, y, 5, 28}, BLUE, 2), c.fill({x + 18, y + 6, 5, 18}, BLUE, 2);
+    c.fill({x + 42, y + 10, width - 42, 8}, RAISED, 4);
+    if (state == Player::Playing) c.fill({x + 42, y + 10, std::max(8, int((width - 42) * player.position())), 8}, BLUE, 4);
+}
+
 void App::drawMap(Canvas& c) {
     const MapCard& m = *map;
     const Installed* mine = installedMap(m.id);
     if (!mine && mapFromLibrary) mine = focusedSong();
     drawCover(c, m.coverUrl, MARGIN, 190, 480);
+    drawPreview(c, MARGIN, 696, 480);
     int x = MARGIN + 480 + 64, width = Canvas::W - MARGIN - x, y = 236;
     for (const std::string& line : Canvas::wrap(bold, 56, m.title, width, 2)) c.text(bold, 56, x, y, line, INK, width), y += 66;
     c.text(medium, 34, x, y, m.artist, INK, width), y += 46;
@@ -898,7 +1154,7 @@ void App::drawMap(Canvas& c) {
     }
 
     if (step != Step::None) {
-        static const char* const LABELS[] = {"", "Downloading", "Converting for the PS4", "Saving", "Removing"};
+        static const char* const LABELS[] = {"", "Downloading", "Converting for the PS4", "Saving", "Removing", ""};
         size_t done = worker.done, total = worker.total;
         std::string label = LABELS[int(step)];
         if (step == Step::Downloading && total) label += " " + megabytes(done) + " of " + megabytes(total);
@@ -937,7 +1193,10 @@ void App::drawMap(Canvas& c) {
             y += 6;
         }
     }
-    drawHints(c, {{CROSS, "Select"}, {CIRCLE, "Back"}});
+    std::vector<std::pair<Button, std::string>> hints{{CROSS, "Select"}};
+    if (!m.previewUrl.empty()) hints.push_back({TRIANGLE, player.state() == Player::Loading || player.state() == Player::Playing ? "Stop" : "Listen"});
+    hints.push_back({CIRCLE, "Back"});
+    drawHints(c, hints);
 }
 
 void App::drawSetup(Canvas& c) {

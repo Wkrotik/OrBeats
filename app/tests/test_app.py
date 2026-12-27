@@ -3,7 +3,7 @@
 What the app writes is read back with the plugin's own code. The songs are made from sample-map, which belongs to this project.
 ORBEATS_ONLINE=1 adds the tests that ask BeatSaver and GitHub.
 """
-import hashlib, json, os, shutil, subprocess, wave
+import array, hashlib, json, os, re, shutil, struct, subprocess, time, wave
 from pathlib import Path
 
 import pytest
@@ -131,6 +131,20 @@ def test_from_two_plugins(console, reader):
     assert reader(console)[2] == "111010"  # The health warning had been kept on purpose.
 
 
+def test_update_from_0_6(console, reader, maps):
+    """The plugin of 0.6.0 takes 64 songs only, so the app asks for its update first. The songs stay."""
+    console.setup("plugin")
+    song = console.run("install", maps[0]).split()[0]
+    current = console.plugin.read_bytes()
+    version = console.setup()["installed"].encode()
+    older = current.replace(b" ORB_SONGS_500", b"\0" * 14).replace(version + b" started", b"0.6.0 started")
+    assert older != current and len(older) == len(current)
+    console.plugin.write_bytes(older)
+    state = console.setup()
+    assert not state["ready"] and not state["fits"] and state["installed"] == "0.6.0" and state["offer"] == version.decode()
+    assert console.setup("plugin")["ready"] and console.plugin.read_bytes() == current and reader(console)[0] == [song]
+
+
 def test_unknown_file_in_place_of_the_plugin(console):
     console.setup("plugin")
     console.plugin.write_bytes(b"something else")
@@ -211,6 +225,81 @@ def test_songs(console, reader, maps):
     assert reader(console)[0] == [] and sorted(p.name for p in console.additive.iterdir()) == ["library.bin"]
     console.run("install", maps[0])
     assert reader(console)[0] == [ids[0]] and not [p for p in console.files() if ".orbeats-new" in p]
+
+
+def fnv1a(data):
+    value = 0xCBF29CE484222325
+    for byte in data:
+        value = (value ^ byte) * 0x100000001B3 & (1 << 64) - 1
+    return value
+
+
+def fill(console, count):
+    """Turns a library with one song into one with `count`, all alike except for their ids."""
+    library = console.additive / "library.bin"
+    data = library.read_bytes()
+    first = data[28:65].decode()
+    assert struct.unpack_from("<I", data, 20)[0] == 1 and first.startswith("bsd_additive_")
+    names = [first] + [f"bsd_additive_{n:024x}" for n in range(1, count)]
+    body = struct.pack("<I", count) + b"".join(data[24:28] + name.encode() + data[65:] for name in names)
+    library.write_bytes(data[:8] + struct.pack("<IQ", len(body), fnv1a(body)) + body)
+    details = json.loads((console.additive / f"{first}-media/map-info.json").read_text())
+    score = (console.additive / f"{first}-score-source.bin").read_bytes()
+    for number, name in enumerate(names[1:], 1):
+        own = score[:8] + name.encode() + score[45:-8]
+        (console.additive / f"{name}-score-source.bin").write_bytes(own + struct.pack("<Q", fnv1a(own)))
+        shutil.copytree(console.additive / f"{first}-media", console.additive / f"{name}-media", copy_function=os.link)
+        info = console.additive / f"{name}-media/map-info.json"
+        info.unlink()
+        info.write_text(json.dumps(details | {"id": f"f{number:04x}"}))
+        os.link(console.additive / f"{first}.bundle", console.additive / f"{name}.bundle")
+    return names
+
+
+def test_full_library(console, reader, maps):
+    console.setup("plugin")
+    console.run("install", maps[0])
+    names = fill(console, 500)
+    assert reader(console)[0] == names
+    assert [line.split()[0] for line in console.run("library").splitlines()] == names
+    assert console.run("recode", console.additive / "library.bin") == "same\n"
+    before = (console.additive / "library.bin").read_bytes()
+    console.run("install", maps[1], fails="can hold 500 songs")
+    assert (console.additive / "library.bin").read_bytes() == before
+    assert not [p for p in console.additive.iterdir() if p.name.split(".")[0].removesuffix("-media").removesuffix("-score-source") not in names + ["library"]]
+    console.own.mkdir(exist_ok=True)
+    (console.own / "playlists.json").write_text(json.dumps({"playlists": [{"name": f"List {i}", "maps": [f"f{n:04x}" for n in range(1, 500)]} for i in range(12)]}))
+    console.run("packs")
+    assert [(name, len(re.findall("Sample", songs))) for _, name, songs in reader(console)[3]][:12] == [(f"List {i}", 499) for i in range(12)]
+    console.run("remove", *names[1:499])
+    assert reader(console)[0] == [names[0], names[499]]
+    console.run("install", maps[1])
+    assert len(reader(console)[0]) == 3
+
+
+def test_clips(console, maps, tmp_path):
+    """Previews: BeatSaver's MP3 files and our own WAV files, as they are played."""
+    def heard(source):
+        console.run("clip", source, tmp_path / "out")
+        samples = array.array("h", (tmp_path / "out").read_bytes())
+        assert len(samples) % 2 == 0 and samples[0::2] == samples[1::2]
+        return samples[0::2]
+    tone = heard(APP / "tests/tone.mp3")  # 1000 Hz for 1.5 seconds, in one channel at 44.1 kHz.
+    middle = tone[24000:48000]
+    ups = sum(a < 0 <= b for a, b in zip(middle, middle[1:]))
+    assert 1.5 <= len(tone) / 48000 < 1.6 and abs(ups - 500) <= 1 and 3000 < max(middle) < 6000
+    console.setup("plugin")
+    song = console.run("install", maps[0]).split()[0]
+    path = console.additive / f"{song}-media/preview.wav"
+    console.run("clip", path, tmp_path / "out")
+    with wave.open(str(path)) as clip:
+        assert abs((tmp_path / "out").stat().st_size / 4 / 48000 - clip.getnframes() / 44100) < 0.001
+    good = (APP / "tests/tone.mp3").read_bytes()
+    for number, bad in enumerate((b"", b"RIFF", path.read_bytes()[:46], path.read_bytes().replace(b"WAVEfmt ", b"WAVEfmt?", 1), b"\xff\xfb" * 40, b"\0" * 5000, good[:100])):
+        (tmp_path / "bad").write_bytes(bad)
+        console.run("clip", tmp_path / "bad", tmp_path / "out", fails="can't be played")
+    (tmp_path / "bad").write_bytes(good[:3000] + good[3200:] + b"x" * 999)
+    console.run("clip", tmp_path / "bad", tmp_path / "out")  # A damaged part is skipped.
 
 
 MODDED = PLUGIN / "tests/data/mods-v3.dat"
@@ -344,6 +433,45 @@ def test_playlists(console, reader, maps):
     assert packs() == [("Loud", ["1d ", "1c"])] and len(reader(console)[0]) == 5  # The playlist is gone, not its song.
     console.run(*library, "triangle", "square", "triangle", "square", "down", "down", "down", "down", "cross", "cross", "done")  # Remove its songs.
     assert packs() == [] and len(reader(console)[0]) == 3 and json.loads((console.own / "playlists.json").read_text()) == {"playlists": []}
+
+
+@online
+def test_beatsaver_playlists(console, reader):
+    console.setup("plugin")
+    # Curated playlists, a long one, "Install all", and stopped after a while.
+    lists = [line.rsplit(" | ", 1) for line in console.run("lists", "", 0).splitlines()[:-1]]
+    long = next(i for i, (_, maps) in enumerate(lists) if int(maps.split()[0]) > 25)
+    page = ["ui", "done", "square", "square", "square", "done", *["down"] * (long // 6), *["right"] * (long % 6), "cross", "done"]
+    kept = []
+    for _ in range(2):  # The second time goes on with what is missing.
+        console.run(*page, "square", "cross", "frames:900", "circle", "done", "cross", "done")
+        lists = json.loads((console.own / "playlists.json").read_text())["playlists"]
+        songs = [line.split(" | ")[2] for line in console.run("library").splitlines()]
+        assert len(lists) == 1 and len(songs) > len(kept) and songs[:len(kept)] == kept and lists[0]["maps"] == songs
+        packs = reader(console)[3]
+        assert packs[0][1] == lists[0]["name"] and len(reader(console)[0]) == len(songs)
+        kept = songs
+    console.run(*page, "square", "circle", "circle", "done", "r1", "done")  # Not now, and back.
+    assert [line.split(" | ")[2] for line in console.run("library").splitlines()] == kept
+
+
+@online
+def test_news(console):
+    """A newer version is announced once, and it asks GitHub about once a day."""
+    console.setup("plugin")
+    file = console.own / "updates.json"
+    console.run("ui", "done")
+    first = json.loads(file.read_text())
+    assert abs(first["checked"] - time.time()) < 100 and not first["told"]
+    file.write_text(json.dumps(first | {"app": "99.0.0"}))
+    console.run("ui", "frames:5", "done", "frames:70", "cross", "frames:5", "r1", "done")  # The first press only closes the message.
+    assert json.loads(file.read_text()) == first | {"app": "99.0.0", "told": "99.0.0"}
+    file.write_text("{damaged")
+    console.run("ui", "done")
+    assert json.loads(file.read_text())["told"] == ""
+    file.write_text(json.dumps(first | {"checked": 5, "app": "0.0.1"}))
+    console.run("ui", "done")
+    assert json.loads(file.read_text())["checked"] >= first["checked"] and not json.loads(file.read_text())["told"]
 
 
 @online

@@ -90,7 +90,7 @@ Bytes encodeLibrary(const std::vector<Entry>& songs) {
         }
         if (mods) whole(s.mods, 0, 7);
     }
-    if (out.size() + 20 > 131072) throw Refuse("The PS4's song list is full. Remove a song first.");
+    if (out.size() + 20 > MAX_LIST_BYTES) throw Refuse("The PS4's song list is full. Remove a song first.");
     Bytes file = mods ? "BSDALIB5" : modes ? "BSDALIB4" : looks ? "BSDALIB3" : stages ? "BSDALIB2" : "BSDALIB1";
     putLe(file, uint32_t(out.size())), putLe(file, fnv1a(out));
     return file + out;
@@ -100,7 +100,7 @@ std::vector<Entry> decodeLibrary(const Bytes& data) {
     auto check = [](bool ok) {
         if (!ok) throw Refuse("The song list on this PS4 is damaged. Nothing was changed.");
     };
-    check(data.size() >= 24 && data.size() <= 131072 && startsWith(data, "BSDALIB") && data[7] >= '1' && data[7] <= '5');
+    check(data.size() >= 24 && data.size() <= MAX_LIST_BYTES && startsWith(data, "BSDALIB") && data[7] >= '1' && data[7] <= '5');
     int version = data[7] - '0';
     check(readLe<uint32_t>(data, 8) == data.size() - 20 && readLe<uint64_t>(data, 12) == fnv1a(std::string_view(data).substr(20)));
     size_t at = 20;
@@ -171,31 +171,62 @@ void replaceFile(const std::string& path, const Bytes& data) {
 }
 
 std::vector<Entry> loadLibrary() {
-    if (auto data = readFile(BASE + "/library.bin", 131073)) return decodeLibrary(*data);
+    if (auto data = readFile(BASE + "/library.bin", MAX_LIST_BYTES + 1)) return decodeLibrary(*data);
     for (const std::string& name : listFolder(BASE))
         if (startsWith(name, "bsd_additive_") && endsWith(name, ".bundle"))
             throw Refuse("There are songs on this PS4 but their list is missing. Delete the folder " + BASE + " with a file manager, then install your songs again.");
     return {};
 }
 
+// What the files next to a song say, by its id. In a full library, reading them again after every change would take seconds.
+static Mutex detailsLock;
+static std::map<std::string, Installed> knownDetails;
+
+static void forgetDetails(const std::string& id) {
+    Locked lock(detailsLock);
+    knownDetails.erase(id);
+}
+static Installed readDetails(const Entry& entry) {
+    Installed song{entry};
+    MapCard& card = song.card;
+    try {
+        if (auto raw = readFile(entry.mediaFolder() + "/map-info.json", 2'000'001)) {
+            Value info = parseJson(*raw);
+            song.mapId = info.textOr("id", "");
+            if (info.count("versions")) song.mapHash = lower(info.at("versions").items()[0].textOr("hash", ""));
+            song.mapper = info.get("metadata", EMPTY_OBJECT).textOr("levelAuthorName", "");
+            for (const Value& change : info.get("orbeatsChanges", EMPTY_LIST).items()) song.changes.push_back(change.str());
+            if (const Value& tags = info.get("tags", EMPTY_LIST); tags.array())  // Maps without tags can have a null here.
+                for (const Value& tag : tags.items())
+                    if (tag.text()) song.tags.push_back(tag.str());
+            card = parseCard(info, false);
+        }
+    } catch (const Refuse&) {  // The song itself works without these details. It may come from a folder, for example.
+    }
+    if (card.charts.empty()) {
+        card.bpm = entry.bpm, card.mapper = song.mapper;
+        for (size_t m = 0; m < 5; ++m)
+            for (size_t d = 0; d < 5; ++d)
+                if (entry.modes[m].mask & 1u << d) card.charts.push_back(chartLabel(std::string(MODES[m]), std::string(DIFFS[d])));
+    }
+    card.id = song.mapId, card.title = entry.title, card.artist = entry.author, card.seconds = int(entry.duration);
+    card.coverUrl = entry.mediaFolder() + "/song-cover.png", card.previewUrl = entry.mediaFolder() + "/preview.wav";
+    return song;
+}
+
 std::vector<Installed> loadInstalled() {
     std::vector<Installed> out;
     for (Entry& entry : loadLibrary()) {
-        Installed song{std::move(entry)};
-        try {
-            if (auto raw = readFile(song.entry.mediaFolder() + "/map-info.json", 2'000'001)) {
-                Value info = parseJson(*raw);
-                song.mapId = info.textOr("id", "");
-                if (info.count("versions")) song.mapHash = lower(info.at("versions").items()[0].textOr("hash", ""));
-                song.mapper = info.get("metadata", EMPTY_OBJECT).textOr("levelAuthorName", "");
-                for (const Value& change : info.get("orbeatsChanges", EMPTY_LIST).items()) song.changes.push_back(change.str());
-                if (const Value& tags = info.get("tags", EMPTY_LIST); tags.array())  // Maps without tags can have a null here.
-                    for (const Value& tag : tags.items())
-                        if (tag.text()) song.tags.push_back(tag.str());
+        {
+            Locked lock(detailsLock);
+            if (auto known = knownDetails.find(entry.id); known != knownDetails.end() && known->second.entry.sha256 == entry.sha256) {
+                out.push_back(known->second), out.back().entry = std::move(entry);
+                continue;
             }
-        } catch (const Refuse&) {  // The song itself works without these details.
         }
-        out.push_back(std::move(song));
+        out.push_back(readDetails(entry));
+        Locked lock(detailsLock);
+        knownDetails[entry.id] = out.back();
     }
     return out;
 }
@@ -268,6 +299,7 @@ static void deleteSongFiles(const std::string& id) {
     for (const std::string& path : {BASE + "/" + id + ".bundle", BASE + "/" + id + "-score-source.bin", media + "/song-cover.png", media + "/preview.wav", media + "/map-info.json"})
         removeFile(path);
     removeFolder(media);
+    forgetDetails(id);
 }
 
 void installSong(const Prepared& song, const std::string& replacesId) {
@@ -284,6 +316,7 @@ void installSong(const Prepared& song, const std::string& replacesId) {
         replaceFile(e.mediaFolder() + "/song-cover.png", song.cover);
         replaceFile(e.mediaFolder() + "/preview.wav", song.preview);
         replaceFile(e.mediaFolder() + "/map-info.json", song.details);
+        forgetDetails(e.id);
         replaceFile(BASE + "/" + e.id + "-score-source.bin", song.score);
         replaceFile(BASE + "/library.bin", list);  // Last, so the game never sees a half-installed song.
     } catch (...) {

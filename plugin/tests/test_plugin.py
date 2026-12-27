@@ -17,7 +17,7 @@ DATA = Path(__file__).parent / "data"
 
 
 # ---- Songs -------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("name", ["additive_menu_files", "additive_menu_media", "additive_module_symbols", "additive_song_packs", "bundle_check", "routes", "song_tab", "playlists", "verified_files"])
+@pytest.mark.parametrize("name", ["additive_menu_files", "additive_menu_media", "additive_media_loader", "additive_module_symbols", "additive_song_packs", "bundle_check", "routes", "song_tab", "playlists", "verified_files"])
 def test_songs(run, name):
     assert b"pass" in run(name).stdout
 
@@ -105,10 +105,48 @@ def test_finished_plugin(tmp_path, tmp_path_factory, songs, stack):
         assert reads() == "1"
         bundle.write_bytes(bundle.read_bytes()[:-1] + b"x")
         refused = subprocess.run([program, plugin, tmp_path, stack], capture_output=True, text=True, timeout=30)
-        assert "present/unreadable probe file FAILED" in (game / "log.txt").read_text() and " hooked" not in refused.stderr
+        assert "is damaged and left out" in refused.stderr and "is damaged and left out" in (game / "log.txt").read_text() and " hooked" not in refused.stderr
         return
     log = (game / "log.txt").read_text()
     assert "no songs installed" in log and "[TAB]" not in log
+
+
+def song_list(folder, count):
+    """The files of many songs, as the app writes them, with a few bytes in place of each song."""
+    folder.mkdir(parents=True)
+    text = lambda s: struct.pack("<I", len(s)) + s.encode()
+    body = struct.pack("<I", count)
+    for n in range(count):
+        song, name = b"song %d" % n, f"bsd_additive_{n:024x}"
+        (folder / f"{name}.bundle").write_bytes(song)
+        body += text(name) + text("T" * 255) + text("A" * 255) + text(hashlib.sha256(song).hexdigest()) + struct.pack("<IQfffI", len(song), fnv(song), 120, 100, 10, 31)
+        body += struct.pack("<IIIff", 10, 0, 0, 10, 0) * 5 + struct.pack("<IQIQ", 1000, 1, 1000, 1) + text("BigMirrorEnvironment")
+        body += struct.pack("<ff", -14, 0) + (struct.pack("<I", 511) + struct.pack("<ffff", 1, 0, 0, 1) * 9) * 5
+        body += struct.pack("<I", 15) + (struct.pack("<I", 31) + struct.pack("<IIIff", 10, 0, 0, 10, 0) * 5) * 4 + struct.pack("<I", 0)
+    (folder / "library.bin").write_bytes(b"BSDALIB5" + struct.pack("<IQ", len(body), fnv(body)) + body)
+
+
+def test_finished_plugin_with_a_full_library(tmp_path, tmp_path_factory):
+    """As many and as large entries as the format allows. Then one song is damaged and one is missing."""
+    plugin, game = PLUGIN / "build/orbeats.elf", tmp_path / "data/GoldHEN/AFR/CUSA12878"
+    if not plugin.exists():
+        pytest.skip("not built")
+
+    def start():
+        done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, "shifted"], capture_output=True, text=True, timeout=30)
+        assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr
+        return int(re.search(r"song files read: (\d+)", done.stderr)[1]), done.stderr.count(" hooked"), done.stderr
+
+    song_list(game / "additive", 500)
+    assert start()[:2] == (500, 4)
+    assert start()[:2] == (0, 4)
+    (game / f"additive/bsd_additive_{7:024x}.bundle").write_bytes(b"x")
+    (game / f"additive/bsd_additive_{499:024x}.bundle").unlink()
+    read, hooked, said = start()
+    assert (read, hooked) == (2, 4) and "2 songs are damaged and left out" in said
+    shutil.rmtree(game / "additive")
+    song_list(game / "additive", 501)  # No app writes that.
+    assert start()[:2] == (0, 0) and "invalid/unreadable manifest" in (game / "log.txt").read_text()
 
 
 # ---- Mods -----------------------------------------------------------------------------------------------

@@ -33,15 +33,21 @@ inline Result environment_palette(const Api& a,Roots& roots,const PaletteApis* e
     if(!e||!e->domain_get||!e->domain_get_assemblies||!e->assembly_get_image||
        !e->class_from_name||!e->class_get_type||!e->type_get_object)
         return refuse(d,"palette-environment-apis");
-    void* ec=palette_class(a,*e,"","EnvironmentInfoSO");
-    void* rc=palette_class(a,*e,"UnityEngine","Resources");
-    if(!ec||!rc||!environment)return refuse(d,"palette-environment-classes");
-    const void* type=e->class_get_type(ec);if(!type)return refuse(d,"palette-environment-type");
-    void* reflection=e->type_get_object(type);if(!roots.keep(reflection))return AllocationFailed;
-    const void* find=a.class_get_method_from_name(rc,"FindObjectsOfTypeAll",1);
-    if(!find)return refuse(d,"palette-environment-find-method");
-    bool threw=false;void* args[]={reflection};void* all=invoke(a,find,NULL,args,&threw);
-    if(threw)return ManagedException;if(!roots.keep(all))return refuse(d,"palette-environment-array-null");
+    if(!roots.environments){
+        void* info=palette_class(a,*e,"","EnvironmentInfoSO");
+        void* rc=palette_class(a,*e,"UnityEngine","Resources");
+        if(!info||!rc)return refuse(d,"palette-environment-classes");
+        const void* type=e->class_get_type(info);if(!type)return refuse(d,"palette-environment-type");
+        void* reflection=e->type_get_object(type);if(!roots.keep(reflection))return AllocationFailed;
+        const void* find=a.class_get_method_from_name(rc,"FindObjectsOfTypeAll",1);
+        if(!find)return refuse(d,"palette-environment-find-method");
+        bool threw=false;void* args[]={reflection};void* found=invoke(a,find,NULL,args,&threw);
+        if(threw)return ManagedException;if(!found)return refuse(d,"palette-environment-array-null");
+        roots.environments_handle=a.gchandle_new(found,true);if(!roots.environments_handle)return AllocationFailed;
+        roots.environments=found;roots.environment_class=info;
+    }
+    void *all=roots.environments,*ec=roots.environment_class;
+    if(!environment)return refuse(d,"palette-environment-classes");
     void* ac=a.object_get_class(all);if(!ac)return refuse(d,"palette-environment-array-class");
     int rank=a.class_get_rank(ac);void* element=a.class_get_element_class(ac);
     const char* element_ns=element?a.class_get_namespace(element):NULL;

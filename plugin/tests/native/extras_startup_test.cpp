@@ -8,6 +8,8 @@
 #include <orbis/libkernel.h>
 #include <orbis/_types/errors.h>
 #include "health.h"
+#include "additive_runtime_library.h"
+static BsdAdditive::RuntimeLibrary library;
 static std::string scenario,logs;
 static unsigned lists=0,sleeps=0,creates=0,joins=0,installs=0;
 static void*(*pending)(void*)=nullptr;
@@ -39,7 +41,7 @@ extern "C" int scePthreadCreate(OrbisPthread* id,const void*,void*(*fn)(void*),v
 static void run_pending(){assert(pending);auto fn=pending;pending=nullptr;fn(nullptr);}
 extern "C" int scePthreadJoin(OrbisPthread id,void**){assert(id==(OrbisPthread)1);++joins;if(join_error)return -1;if(pending)run_pending();return 0;}
 namespace OrBeatsExtras {
-bool install_leaderboard(uintptr_t base,void*(*)(const char*),bool(*executable)(const void*,size_t),void(*logger)(const char*)){
+bool install_leaderboard(uintptr_t base,void*(*)(const char*),bool(*executable)(const void*,size_t),void(*logger)(const char*),const BsdAdditive::RuntimeLibrary* list){assert(list==&library);
     assert(base==(uintptr_t)image && executable(image,sizeof(image)));++installs;logger("fake leaderboard success");hooked=scenario!="promo-only";return hooked;
 }
 bool leaderboard_has_hooks(){return hooked;}
@@ -80,17 +82,17 @@ int main(int argc,char** argv){
     }
     if(scenario=="all-off"){ // Nothing to do: not even a thread.
         wanted.scoresaber=wanted.skip_health_warning=wanted.hide_promotion=false;
-        start_extras(wanted,write);assert(!creates && !startup_started && stop_extras());return 0;
+        start_extras(wanted,write,&library);assert(!creates && !startup_started && stop_extras());return 0;
     }
     if(scenario=="only-promo"){wanted.scoresaber=wanted.skip_health_warning=false;}
     else if(scenario=="only-scores"){wanted.hide_promotion=wanted.skip_health_warning=false;}
     else if(scenario!="health-guard")wanted.skip_health_warning=false; // The test image has no real code to hook.
-    start_extras(wanted,write);assert(creates==1);
+    start_extras(wanted,write,&library);assert(creates==1);
     if(scenario=="create-error"){
         assert(!pending && !startup_started && !installs && !lists);assert(logs.find("creation failed")!=std::string::npos);return 0;
     }
     assert(startup_started && pending && !lists && !installs); // loader never blocked
-    start_extras(wanted,write);assert(creates==1); // no duplicate startup worker
+    start_extras(wanted,write,&library);assert(creates==1); // no duplicate startup worker
     if(scenario=="cancel"){
         assert(stop_extras());assert(!pending && !lists && !installs && joins==1);assert(logs.find("cancelled")!=std::string::npos);return 0;
     }

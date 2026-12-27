@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "miniz.h"
+#include "minimp3.h"
 #define STB_VORBIS_HEADER_ONLY
 #include "stb_vorbis.c"
 
@@ -215,12 +216,12 @@ struct Decoder {
     }
 };
 
-// Windowed-sinc conversion to 44.1 kHz.
-std::vector<int16_t> to44100(const std::vector<int16_t>& in, int rate) {
-    if (rate == 44100 || in.empty()) return in;
+// Windowed-sinc conversion to another sample rate.
+std::vector<int16_t> resample(const std::vector<int16_t>& in, int rate, int wanted) {
+    if (rate == wanted || in.empty()) return in;
     constexpr int HALF = 16;
-    int g = std::gcd(rate, 44100), up = 44100 / g, down = rate / g;
-    double cutoff = std::min(1.0, 44100.0 / rate);
+    int g = std::gcd(rate, wanted), up = wanted / g, down = rate / g;
+    double cutoff = std::min(1.0, double(wanted) / rate);
     std::vector<float> taps(size_t(up) * HALF * 2);
     for (int phase = 0; phase < up; ++phase) {
         double sum = 0;
@@ -257,7 +258,7 @@ SongAudio decodeSong(const Bytes& ogg) {
     if (rate < 8000 || rate > 192000) throw Refuse("the song has an unsupported sample rate");
     std::vector<int16_t> pcm = decoder.read((MAX_SECONDS + 1) * rate);
     if (int64_t(pcm.size() / 2) > MAX_SECONDS * rate) throw Refuse("the song is longer than 10 minutes");
-    pcm = to44100(pcm, int(rate));
+    pcm = resample(pcm, int(rate), 44100);
     if (pcm.size() / 2 < 44100) throw Refuse("the song is shorter than one second");
     SongAudio out;
     out.original = false;
@@ -292,7 +293,7 @@ Bytes previewWav(const Bytes& ogg, double start, double seconds) {
     int rate = int(decoder.info.sample_rate);
     if (rate < 8000 || rate > 192000) throw Refuse("the song has an unsupported sample rate");
     if (start > 0 && !stb_vorbis_seek(decoder.handle, unsigned(start * rate))) stb_vorbis_seek_start(decoder.handle);
-    std::vector<int16_t> pcm = to44100(decoder.read(int64_t(std::ceil(seconds * rate)) + 1), rate);
+    std::vector<int16_t> pcm = resample(decoder.read(int64_t(std::ceil(seconds * rate)) + 1), rate, 44100);
     size_t wanted = size_t(std::nearbyint(seconds * 44100)) * 2;
     pcm.resize(std::min(wanted, pcm.size()));
     if (pcm.size() / 2 < 44100) throw Refuse("the song preview is shorter than one second");
@@ -304,6 +305,37 @@ Bytes previewWav(const Bytes& ogg, double start, double seconds) {
     out += "data";
     putLe(out, uint32_t(pcm.size() * 2));
     return out + raw(pcm);
+}
+
+std::vector<int16_t> decodeClip(const Bytes& file) {
+    constexpr size_t MOST_SECONDS = 60;
+    const auto bad = [] { return Refuse("this preview can't be played"); };
+    std::vector<int16_t> pcm;
+    int rate = 0;
+    if (startsWith(file, "RIFF")) {  // Always with the 44 bytes that previewWav() writes.
+        if (file.size() < 48 || file.compare(8, 8, "WAVEfmt ") || readLe<uint16_t>(file, 22) != 2 || readLe<uint16_t>(file, 34) != 16 || file.compare(36, 4, "data")) throw bad();
+        rate = int(readLe<uint32_t>(file, 24));
+        if (rate != 44100) throw bad();
+        pcm.resize(std::min((file.size() - 44) / 4, MOST_SECONDS * size_t(rate)) * 2);
+        memcpy(pcm.data(), file.data() + 44, pcm.size() * 2);
+    } else {
+        auto decoder = std::make_unique<mp3dec_t>();
+        mp3dec_init(decoder.get());
+        std::vector<int16_t> frame(MINIMP3_MAX_SAMPLES_PER_FRAME);
+        for (size_t at = 0; at < file.size() && file.size() < 1 << 26;) {
+            mp3dec_frame_info_t info{};
+            const int samples = mp3dec_decode_frame(decoder.get(), reinterpret_cast<const uint8_t*>(file.data()) + at, int(file.size() - at), frame.data(), &info);
+            if (info.frame_bytes <= 0) break;
+            at += size_t(info.frame_bytes);
+            if (samples <= 0) continue;
+            if (!rate) rate = info.hz;
+            if (info.hz != rate || info.channels < 1 || info.channels > 2) continue;
+            for (int i = 0; i < samples; ++i) pcm.push_back(frame[size_t(i * info.channels)]), pcm.push_back(frame[size_t(i * info.channels + info.channels - 1)]);
+            if (pcm.size() / 2 > MOST_SECONDS * size_t(rate)) break;
+        }
+    }
+    if (rate < 8000 || rate > 48000 || pcm.empty()) throw bad();
+    return resample(pcm, rate, CLIP_RATE);
 }
 
 }  // namespace orb

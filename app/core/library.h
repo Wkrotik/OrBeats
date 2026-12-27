@@ -1,12 +1,13 @@
 // The installed songs: the plugin's library file and the files next to it.
 #pragma once
+#include "beatsaver.h"
 #include "bundle.h"
 #include "importer.h"
 
 namespace orb {
 
 inline const std::string GAME = "/data/GoldHEN/AFR/CUSA12878", BASE = GAME + "/additive";
-inline constexpr size_t MAX_SONGS = 64;
+inline constexpr size_t MAX_SONGS = 500, MAX_LIST_BYTES = 1 << 20;  // As in the plugin.
 
 struct FileCheck {
     uint32_t bytes = 0;
@@ -43,12 +44,13 @@ struct Installed {
     std::string mapper;
     std::vector<std::string> changes;  // What was changed to install it.
     std::vector<std::string> tags;     // BeatSaver's, such as "rock".
+    MapCard card;                      // For the app's pages, with the files on this PS4. Has no `details`.
 };
 
 // Everything here reads and writes through platform.h. Failed writes leave the previous library in place.
 void replaceFile(const std::string& path, const Bytes& data);  // Staged, read back, then renamed.
 std::vector<Entry> loadLibrary();
-std::vector<Installed> loadInstalled();
+std::vector<Installed> loadInstalled();  // Reads the files next to each song only once.
 
 struct Prepared {
     Entry entry;

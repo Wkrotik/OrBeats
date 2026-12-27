@@ -11,5 +11,6 @@ struct ReviewedSong {
  const ProbeModes* modes = NULL;
  const ProbePresentation* presentation = NULL;
  const char* environment = NULL; // Explicit reviewed v2 routing; NULL preserves stock fallback.
+ const char* folder = NULL;      // With the cover and the preview.
 };
 } // namespace

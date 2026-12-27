@@ -31,7 +31,7 @@
 #define LOG_PATH FOLDER "/log.txt"
 
 // The app looks for these marks to see what a plugin file can do.
-extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1";
+extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1 ORB_SONGS_500";
 
 static OrBeatsSettings g_settings;
 
@@ -138,9 +138,12 @@ static BsdAdditive::ProbeContext g_probe_contexts[BsdAdditive::kMaxGeneratedLeve
 static void* (*g_probe_unbox)(void*) = NULL;
 static BsdAdditive::MenuApis g_menu_apis={};
 static BsdAdditive::PaletteApis g_palette_apis={};
-static BsdAdditive::MenuMedia g_menu_media[BsdAdditive::kMaxGeneratedLevels];
-// At most one song pair plus the pack artwork; never count*preview-size bytes.
-static BsdAdditive::MediaBytes g_menu_song={},g_menu_preview={},g_menu_pack={};
+static BsdAdditive::MediaLoaders g_loaders;
+static BsdAdditive::MenuMedia g_pack_art;
+// Without the game's loaders every cover and preview stays in memory, so there is only room for the newest songs.
+static const size_t kPreloadedSongs=64;
+static BsdAdditive::MenuMedia g_menu_media[kPreloadedSongs];
+static BsdAdditive::MediaBytes g_menu_song={},g_menu_preview={}; // Of one song at a time.
 static int g_menu_enabled=0,g_menu_failed=0;
 static int menu_file_open(const char* path){return sceKernelOpen(path,O_RDONLY,0);}
 static int64_t menu_file_read(int fd,void* out,size_t n){return sceKernelRead(fd,out,n);}
@@ -197,9 +200,6 @@ static void additive_free_menu_pair(void){
     free((void*)g_menu_song.data);g_menu_song={};
     free((void*)g_menu_preview.data);g_menu_preview={};
 }
-static void additive_free_menu_files(void){
-    additive_free_menu_pair();free((void*)g_menu_pack.data);g_menu_pack={};
-}
 static const char kVerifiedPath[] = FOLDER "/additive/verified.bin";
 // Size and times of a file. False when it is missing or has another size than the song list says.
 static bool file_stamp(const char* path, size_t bytes, uint64_t fnv, BsdAdditive::FileStamp* out) {
@@ -244,10 +244,8 @@ static void save_verified(void) {
     sceKernelWrite(fd, bytes, size);  // Cut short, it doesn't match its own checksum and is not used.
     sceKernelClose(fd);
 }
-// Called once during deferred native setup. FNV is an accidental-corruption gate;
-// reviewed host SHA256 + exact remote readback remain deployment prerequisites.
-// Absent content preserves old stock-reference proof; present INVALID content
-// refuses registration instead of silently falling back to a misleading proof.
+// 1 when a song's file is there and right, 0 when it is missing, -1 when it is damaged. FNV finds damage by accident;
+// the app has compared SHA-256 and read everything back when it installed the song.
 static int additive_one_file_state(const BsdAdditive::ReviewedSong& song) {
     int fd=sceKernelOpen(song.path,O_RDONLY,0);
     if(fd==(int)0x80020002) return 0; // ENOENT
@@ -261,33 +259,71 @@ static int additive_one_file_state(const BsdAdditive::ReviewedSong& song) {
     sceKernelClose(fd);
     return n==0 && total==song.bytes && hash==song.fnv ? 1 : -1;
 }
+// A whole file, in memory of its own: the game's heap is nearly full. NULL when it can't be read or is larger than `most`.
+struct WholeFile {
+    unsigned char* bytes = NULL;
+    size_t size = 0, mapped = 0;
+    ~WholeFile() { if (bytes) sceKernelMunmap(bytes, mapped); }
+    bool read(int fd, size_t most) {
+        void* memory = NULL;
+        mapped = (most + 1 + 0x3FFF) & ~(size_t)0x3FFF;
+        if (sceKernelMmap(NULL, mapped, 3, 0x1002, -1, 0, &memory) < 0 || !memory) return false;
+        bytes = (unsigned char*)memory;
+        int64_t n = 0;
+        while (size <= most && (n = (int64_t)sceKernelRead(fd, bytes + size, most + 1 - size)) > 0) size += (size_t)n;
+        return n == 0 && size <= most;
+    }
+};
 static int additive_load_library(void){
     int fd=sceKernelOpen(BsdAdditive::kLibraryPath,O_RDONLY,0);
     if(fd==(int)0x80020002){g_library.count=0;return 0;} // Nothing installed yet.
     if(fd<0)return -1;
-    unsigned char* bytes=(unsigned char*)malloc(BsdAdditive::kLibraryMaxBytes+1);
-    if(!bytes){sceKernelClose(fd);return -1;}
-    size_t total=0;int64_t n=0;
-    while(total<=BsdAdditive::kLibraryMaxBytes &&
-          (n=sceKernelRead(fd,bytes+total,BsdAdditive::kLibraryMaxBytes+1-total))>0){
-        total+=(size_t)n;if(total>BsdAdditive::kLibraryMaxBytes)break;
-    }
+    WholeFile file;
+    bool valid=file.read(fd,BsdAdditive::kLibraryMaxBytes);
     sceKernelClose(fd);
-    bool valid=n==0&&BsdAdditive::decode_library(g_library,bytes,total);free(bytes);
+    valid=valid&&BsdAdditive::decode_library(g_library,file.bytes,file.size);
     return valid?1:-1; // Present invalid manifest never falls back to compiled songs.
+}
+template <typename Keep>
+static void keep_songs(Keep keep) {
+    size_t kept = 0;
+    for (size_t i = 0; i < g_library.count; ++i) {
+        if (!keep(i)) continue;
+        g_library.songs[kept] = g_library.songs[i], g_library.approved[kept] = g_library.approved[i], g_library.mods[kept] = g_library.mods[i];
+        g_probe_contexts[kept++] = g_probe_contexts[i];
+    }
+    g_library.count = kept;
+}
+static void notify(const char* message, bool logo);
+// A song whose file is missing or damaged is never shown. The others are.
+static void leave_out_damaged_songs(void) {
+    static bool good[BsdAdditive::kMaxGeneratedLevels];
+    size_t damaged = 0;
+    char message[256];
+    for (size_t i = 0; i < g_library.count; ++i) {
+        const BsdAdditive::ReviewedSong& song = g_library.songs[i];
+        const int state = verified_once(song.path, song.bytes, song.fnv, [&] { return additive_one_file_state(song); });
+        good[i] = state == 1;
+        if (good[i]) continue;
+        if (++damaged > 10) continue;  // Enough to see what happened.
+        snprintf(message, sizeof message, "[SONGS] %s is %s and left out", song.id, state ? "damaged" : "missing");
+        log_write(message);
+    }
+    if (!damaged) return;
+    keep_songs([](size_t i) { return good[i]; });
+    snprintf(message, sizeof message, "%lu song%s damaged and left out.\nInstall %s again in OrBeats.", (unsigned long)damaged, damaged == 1 ? " is" : "s are", damaged == 1 ? "it" : "them");
+    log_write(message);
+    notify(message, false);
 }
 static void load_playlists(void) {
     g_playlists.count = 0;
     if (!g_settings.own_tab) return;
     int fd = sceKernelOpen(BsdAdditive::kPacksPath, O_RDONLY, 0);
     if (fd < 0) return;  // Older versions of the app don't write it.
-    unsigned char* bytes = (unsigned char*)malloc(BsdAdditive::kPacksMaxBytes + 1);
-    size_t size = 0;
-    int64_t n = 0;
-    while (bytes && size <= BsdAdditive::kPacksMaxBytes && (n = (int64_t)sceKernelRead(fd, bytes + size, BsdAdditive::kPacksMaxBytes + 1 - size)) > 0) size += (size_t)n;
+    WholeFile file;
+    bool good = file.read(fd, BsdAdditive::kPacksMaxBytes);
     sceKernelClose(fd);
-    const bool good = bytes && n == 0 && BsdAdditive::decode_playlists(g_playlists, g_library, bytes, size);
-    free(bytes);
+    good = good && BsdAdditive::decode_playlists(g_playlists, g_library, file.bytes, file.size);
     char message[96];
     snprintf(message, sizeof message, good ? "[TAB] %u packs besides all songs" : "[TAB] packs.bin is damaged; only the pack with all songs", (unsigned)g_playlists.count);
     log_write(message);
@@ -302,19 +338,6 @@ static void build_playlist_art(void) {
         free((void*)png.data);
         if (!g_playlists.packs[i].sprite) log_write("[TAB] a pack has no picture of its own");
     }
-}
-static int additive_probe_file_state(void){
-    size_t present=0;
-    if(!g_library.count)return 0; // Empty library: leave every original repository untouched.
-    for(size_t i=0;i<g_library.count;++i){
-        const BsdAdditive::ReviewedSong& song=g_library.songs[i];
-        int state=verified_once(song.path,song.bytes,song.fnv,[&]{return additive_one_file_state(song);});
-        if(state<0)return -1;
-        present+=state==1;
-    }
-    // No partial library: all absent may retain the old stock-reference proof,
-    // but one missing/corrupt bundle cannot register the other as a two-song test.
-    return present==g_library.count?1:present==0?0:-1;
 }
 static int additive_probe_active(void);
 // Exact managed ABI: reference arguments are direct objects; CancellationToken
@@ -351,7 +374,7 @@ static void additive_restore_probe_routes(void){
     if(g_probe_routes_installed&2)Detour_RestoreFunction(&g_probe_check_detour);
     if(g_probe_routes_installed&1)Detour_RestoreFunction(&g_probe_load_detour);
     g_probe_routes_installed=0;g_probe_enabled=0;g_probe_registered=0;
-    additive_free_menu_files();
+    additive_free_menu_pair();
 }
 static int additive_probe_active(void){
     return g_settings.songs && g_probe_enabled && g_probe_registered;
@@ -418,13 +441,12 @@ static BsdAdditive::Result add_songs(void* model,void* const* contexts,bool tab,
         BsdAdditive::prepare_local_content_many,&local};
     BsdAdditive::Result result = BsdAdditive::append_stock_pack(g_additive_api,model,diagnostic,
         g_probe_enabled?BsdAdditive::make_probe_level:NULL,NULL,NULL,NULL,
-        g_menu_enabled?g_menu_media[0].pack_sprite:NULL,g_probe_enabled?&batch:NULL,tab?&g_tab:NULL);
+        g_menu_enabled?g_pack_art.pack_sprite:NULL,g_probe_enabled?&batch:NULL,tab?&g_tab:NULL);
     if(g_probe_enabled)result=local.finish(result,diagnostic);
     *ready=local.ready&&(result==BsdAdditive::Added||result==BsdAdditive::AlreadyPresent);
     return result;
 }
 static bool g_mods_new = false;  // Hooked, but not yet compared with the game's own names.
-static void notify(const char* message, bool logo);
 static bool uses_mods() {
     for (size_t i = 0; i < g_library.count; ++i)
         if (g_library.mods[i]) return true;
@@ -433,17 +455,61 @@ static bool uses_mods() {
 // Without the mods such a chart can't be played, and one for Mapping Extensions would crash the game.
 static void leave_out_mod_songs(const char* why) {
     const size_t all = g_library.count;
-    size_t kept = 0;
-    for (size_t i = 0; i < all; ++i) {
-        if (g_library.mods[i]) continue;
-        g_library.songs[kept] = g_library.songs[i], g_library.approved[kept] = g_library.approved[i], g_library.mods[kept] = 0;
-        g_probe_contexts[kept++] = g_probe_contexts[i];
-    }
-    g_library.count = kept;
+    keep_songs([](size_t i) { return !g_library.mods[i]; });
+    const size_t kept = g_library.count;
     char message[256];
     snprintf(message, sizeof message, "%lu song%s left out.\n%s", (unsigned long)(all - kept), all - kept == 1 ? " needs mods and was" : "s need mods and were", why);
     log_write(message);
     notify(message, false);
+}
+
+static bool has_code(const void* method) {
+    return method && additive_module_executable(&g_additive_module_info, *(const void* const*)method);
+}
+// On the game's thread: how the game gets the covers and previews. False when they can't be shown; no songs are added then.
+static bool prepare_media(BsdAdditive::Diagnostic* diagnostic) {
+    if (!g_pack_art.state) {
+        BsdAdditive::MediaBytes logo = {};
+        if (additive_read_menu(BsdAdditive::kMenuPack, &logo) == 1 && !g_pack_art.picture(g_additive_api, g_menu_apis, logo)) log_write("[MEDIA] the pack gets a picture of the game's");
+        free((void*)logo.data);
+    }
+    const bool first = !g_loaders.state;
+    if (g_loaders.prepare(g_additive_api, g_menu_apis, has_code)) {
+        for (size_t i = 0; i < g_library.count; ++i) {
+            g_probe_contexts[i].loaders = &g_loaders;
+            g_probe_contexts[i].media_folder = g_library.songs[i].folder;
+            g_probe_contexts[i].menu_preview_duration = g_library.songs[i].preview_duration;
+        }
+        if (first) log_write("[MEDIA] the game loads covers and previews when it needs them");
+        return true;
+    }
+    char message[256];
+    if (first) {
+        snprintf(message, sizeof message, "[MEDIA] the game's loaders can't be used (%s); covers and previews are loaded now", g_loaders.stage);
+        log_write(message);
+    }
+    if (g_library.count > kPreloadedSongs) {
+        const size_t left_out = g_library.count - kPreloadedSongs;
+        keep_songs([left_out](size_t i) { return i >= left_out; });  // The newest are at the end.
+        snprintf(message, sizeof message, "Only your newest %lu songs are shown.\nThis version of the game has no room for more.", (unsigned long)kPreloadedSongs);
+        log_write(message);
+        notify(message, false);
+        load_playlists();
+    }
+    for (size_t i = 0; i < g_library.count; ++i) {
+        const BsdAdditive::ReviewedSong& song = g_library.songs[i];
+        if (!g_menu_media[i].state && (additive_read_menu(song.cover, &g_menu_song) != 1 || additive_read_menu(song.preview, &g_menu_preview) != 1)) return additive_free_menu_pair(), false;
+        const BsdAdditive::Result media = g_menu_media[i].build(g_additive_api, g_menu_apis, g_menu_song, g_menu_preview, diagnostic);
+        additive_free_menu_pair();  // The game has its own copy.
+        if (media != BsdAdditive::Added) {
+            snprintf(message, sizeof message, "[MEDIA] refused song=%lu: %s stage=%s; no repository change", (unsigned long)i, BsdAdditive::result_name(media), diagnostic->stage);
+            log_write(message);
+            return false;
+        }
+        g_probe_contexts[i].menu_media = g_menu_media[i].preview;
+        g_probe_contexts[i].menu_preview_duration = song.preview_duration;
+    }
+    return true;
 }
 
 static void additive_load_all_hook(void* model, const void* method) {
@@ -459,32 +525,11 @@ static void additive_load_all_hook(void* model, const void* method) {
     }
     if (!g_library.count) { __sync_lock_release(&g_additive_busy); return; }
     BsdAdditive::Diagnostic diagnostic;
-    for(size_t i=0;i<g_library.count;++i)g_probe_contexts[i].characteristic_model=model;
-    if(g_probe_enabled && g_menu_enabled){
-        bool needs_bytes=false;
-        for(size_t i=0;i<g_library.count;++i)needs_bytes|=g_menu_media[i].state==0;
-        if(needs_bytes&&additive_read_menu(BsdAdditive::kMenuPack,&g_menu_pack)!=1){
-            g_menu_failed=1;g_probe_registered=0;additive_free_menu_files();__sync_lock_release(&g_additive_busy);return;
-        }
-        for(size_t i=0;i<g_library.count;++i){
-            if(g_menu_media[i].state==0 &&
-               (additive_read_menu(g_library.songs[i].cover,&g_menu_song)!=1 ||
-                additive_read_menu(g_library.songs[i].preview,&g_menu_preview)!=1)){
-                g_menu_failed=1;g_probe_registered=0;additive_free_menu_files();__sync_lock_release(&g_additive_busy);return;
-            }
-            BsdAdditive::Result media=g_menu_media[i].build(g_additive_api,g_menu_apis,g_menu_song,i?BsdAdditive::MediaBytes{}:g_menu_pack,g_menu_preview,&diagnostic);
-            additive_free_menu_pair(); // Unity has copied bytes; release before next song.
-            if(media!=BsdAdditive::Added){
-                char message[256];snprintf(message,sizeof(message),"[ADDITIVE MEDIA] refused song=%lu: %s stage=%s; no repository change",(unsigned long)i,BsdAdditive::result_name(media),diagnostic.stage);
-                log_write(message);g_menu_failed=1;g_probe_registered=0;additive_free_menu_files();__sync_lock_release(&g_additive_busy);return;
-            }
-            g_probe_contexts[i].menu_media=g_menu_media[i].preview;
-            g_probe_contexts[i].menu_preview_duration=g_library.songs[i].preview_duration;
-        }
-        additive_free_menu_files();
-        log_write("[ADDITIVE MEDIA] cached distinct library song covers/previews and Wkrotik playlist art; raw files released one song at a time; awaiting UI verification");
+    if(g_probe_enabled && g_menu_enabled && !prepare_media(&diagnostic)){
+        g_menu_failed=1;g_probe_registered=0;__sync_lock_release(&g_additive_busy);return;
     }
-    void* contexts[BsdAdditive::kMaxGeneratedLevels];
+    for(size_t i=0;i<g_library.count;++i)g_probe_contexts[i].characteristic_model=model;
+    static void* contexts[BsdAdditive::kMaxGeneratedLevels];
     for(size_t i=0;i<g_library.count;++i)contexts[i]=&g_probe_contexts[i];
     g_probe_registered=0; // clear stale routes before any failed re-registration
     const bool tab=g_probe_enabled && tab_ready(model);
@@ -499,11 +544,7 @@ static void additive_load_all_hook(void* model, const void* method) {
     if(g_probe_enabled && ready) {
         g_probe_registered=1;
         if(tab){turn_tab(true);log_write("[TAB] the songs have a tab of their own");}
-        log_write("[ADDITIVE CONTENT] local/free membership verified for ONLY validated library generated IDs and our pack; platform/DLC checks unchanged");
-        for(size_t i=0;i<g_library.count;++i){
-            const BsdAdditive::ReviewedSong& song=g_library.songs[i];
-            char msg[256];snprintf(msg,sizeof(msg),"[ADDITIVE CONTENT] registered song=%s id=%s duration=%.2f mask=0x%x; NOT audio/map gameplay proof",song.title,song.id,song.duration,song.difficulty_mask);log_write(msg);
-        }
+        char msg[160];snprintf(msg,sizeof(msg),"[ADDITIVE CONTENT] registered %lu songs; NOT audio/map gameplay proof",(unsigned long)g_library.count);log_write(msg);
     }
     __sync_lock_release(&g_additive_busy);
     char message[512];
@@ -568,19 +609,16 @@ static void try_install_additive_hook(void) {
         else g_mods_new = true;
     }
     if(!g_library.count){log_write("[ADDITIVE LIBRARY] no songs installed");g_additive_attempts=50;return;}
-    load_playlists();
     load_verified();
-    int probe_file=additive_probe_file_state();
-    if(probe_file!=1){
-        log_write("[ADDITIVE CONTENT] present/unreadable probe file FAILED size/FNV check; no registration");
-        g_additive_attempts=50;return;
-    }
+    leave_out_damaged_songs();
+    save_verified();
+    if(!g_library.count){g_additive_attempts=50;return;}
+    load_playlists();
     {
         for(size_t i=0;i<g_library.count;++i){
             const BsdAdditive::ReviewedSong& song=g_library.songs[i];
             g_probe_contexts[i].spec={song.id,song.title,song.bpm,song.duration,
                 1,song.difficulties,song.author,song.difficulty_mask,song.environment,song.presentation,song.modes};
-            if(song.environment){char route[192];snprintf(route,sizeof(route),"[ADDITIVE ENVIRONMENT] id=%s environment=%s",song.id,song.environment);log_write(route);}
             g_probe_contexts[i].class_value_size=(int32_t(*)(void*,uint32_t*))additive_resolve("il2cpp_class_value_size");
         }
         g_probe_unbox=(void*(*)(void*))additive_resolve("il2cpp_object_unbox");
@@ -595,40 +633,29 @@ static void try_install_additive_hook(void) {
             log_write("[ADDITIVE CONTENT] extra API/method bytes refused; no registration");
             g_additive_attempts=50;return;
         }
-        int pack=additive_read_menu(BsdAdditive::kMenuPack,NULL);
-        bool media_valid=pack==1;
-        for(size_t i=0;i<g_library.count;++i){
-            const BsdAdditive::MenuFileSpec& picture=g_library.songs[i].cover,&sound=g_library.songs[i].preview;
-            int cover=verified_once(picture.path,picture.bytes,picture.fnv,[&]{return additive_read_menu(picture,NULL);});
-            int preview=verified_once(sound.path,sound.bytes,sound.fnv,[&]{return additive_read_menu(sound,NULL);});
-            if(cover!=1||preview!=1)media_valid=false;
-        }
-        if(!media_valid){
-            additive_free_menu_files();g_additive_attempts=50;
-            log_write("[ADDITIVE MEDIA] incomplete/invalid library media files; no registration");return;
-        }
-        save_verified();
-        { // Every library media file is required before publication.
+        { // Covers and previews are read when the game shows them, or in prepare_media().
             g_menu_apis.domain_get=(void*(*)())additive_resolve("il2cpp_domain_get");
             g_menu_apis.domain_get_assemblies=(const void**(*)(void*,size_t*))additive_resolve("il2cpp_domain_get_assemblies");
             g_menu_apis.assembly_get_image=(void*(*)(const void*))additive_resolve("il2cpp_assembly_get_image");
             g_menu_apis.class_from_name=(void*(*)(void*,const char*,const char*))additive_resolve("il2cpp_class_from_name");
             g_menu_apis.object_unbox=g_probe_unbox;g_menu_apis.class_value_size=g_probe_contexts[0].class_value_size;
+            g_menu_apis.field_get_type=(const void*(*)(void*))additive_resolve("il2cpp_field_get_type");
+            g_menu_apis.class_from_type=(void*(*)(const void*))additive_resolve("il2cpp_class_from_type");
             g_palette_apis={g_menu_apis.domain_get,g_menu_apis.domain_get_assemblies,
                 g_menu_apis.assembly_get_image,g_menu_apis.class_from_name,
                 (const void*(*)(void*))additive_resolve("il2cpp_class_get_type"),
                 (void*(*)(const void*))additive_resolve("il2cpp_type_get_object")};
             for(size_t i=0;i<g_library.count;++i)g_probe_contexts[i].palette_apis=&g_palette_apis;
             if(!g_menu_apis.domain_get||!g_menu_apis.domain_get_assemblies||!g_menu_apis.assembly_get_image||!g_menu_apis.class_from_name){
-                additive_free_menu_files();g_additive_attempts=50;
+                additive_free_menu_pair();g_additive_attempts=50;
                 log_write("[ADDITIVE MEDIA] public class lookup APIs unavailable; no registration");return;
             }
             g_menu_enabled=1;
-            log_write("[ADDITIVE MEDIA] file integrity verified; Unity construction deferred to game caller");
+            log_write("[MEDIA] song files verified; covers and previews wait for the game's thread");
         }
         Detour_Construct(&g_probe_load_detour,DetourMode_x64);
         if(!Detour_DetourFunction(&g_probe_load_detour,base+0x977d50,(void*)additive_probe_load)){
-            additive_free_menu_files();g_additive_attempts=50;log_write("[ADDITIVE CONTENT] load detour allocation failed");return;
+            additive_free_menu_pair();g_additive_attempts=50;log_write("[ADDITIVE CONTENT] load detour allocation failed");return;
         }
         g_probe_routes_installed=1;
         Detour_Construct(&g_probe_check_detour,DetourMode_x64);
@@ -709,7 +736,7 @@ extern "C" int module_start(size_t, const void*) {
     // Not earlier, so that nothing above goes through the hook, and not later: the extras have a thread, which must not open a file meanwhile.
     Detour_Construct(&Detour_hook_open, DetourMode_x64);
     if (!Detour_DetourFunction(&Detour_hook_open, (uint64_t)(void*)&open, (void*)open_hook)) log_write("the system's open() could not be hooked: no songs");
-    start_extras(g_settings, log_write);
+    start_extras(g_settings, log_write, &g_library);
     return 0;
 }
 

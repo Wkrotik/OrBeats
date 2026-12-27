@@ -13,6 +13,11 @@ struct Cancelled : std::runtime_error {
     Cancelled() : std::runtime_error("Cancelled") {}
 };
 
+// The server can't be reached or asks for a pause, so the same request may work later.
+struct NoConnection : Refuse {
+    using Refuse::Refuse;
+};
+
 class Http {
 public:
     Http();

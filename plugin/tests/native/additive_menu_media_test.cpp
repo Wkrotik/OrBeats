@@ -112,7 +112,7 @@ static void* find(void* image,const char* ns,const char* n){
 }
 static void* unbox(void* o){return (char*)o+16;}
 static int32_t size(void* c,uint32_t* align){*align=((C*)c)->align;return s->bad_size?123:((C*)c)->size;}
-static MenuApis extra(){return {domain,assemblies,image_of,find,unbox,size};}
+static MenuApis extra(){return {domain,assemblies,image_of,find,unbox,size,NULL,NULL};}
 static void u32(std::vector<unsigned char>& b,size_t off,uint32_t n){for(int i=0;i<4;++i)b[off+i]=(unsigned char)(n>>(i*8));}
 static std::vector<unsigned char> wave(){
  std::vector<unsigned char> b(44+176400);memcpy(b.data(),"RIFF",4);u32(b,4,(uint32_t)b.size()-8);memcpy(b.data()+8,"WAVEfmt ",8);u32(b,16,16);
@@ -121,24 +121,25 @@ static std::vector<unsigned char> wave(){
 }
 static Result build(MenuMedia& m,Diagnostic* d=NULL){
  unsigned char png[24]={};memcpy(png,"\x89PNG\r\n\x1a\n",8);auto w=wave();
- return m.build(api(),extra(),{png,sizeof(png)},{png,sizeof(png)},{w.data(),w.size()},d);
+ return m.build(api(),extra(),{png,sizeof(png)},{w.data(),w.size()},d);
 }
+static void* picture(MenuMedia& m){unsigned char png[24]={};memcpy(png,"\x89PNG\r\n\x1a\n",8);return m.picture(api(),extra(),{png,sizeof(png)});}
 int main(){
  {S fixture;MenuMedia a,b;assert(build(a)==Added&&build(b)==Added);
-  assert(a.preview!=b.preview&&a.pack_sprite!=b.pack_sprite&&fixture.roots.size()==12);
+  assert(a.preview!=b.preview&&fixture.roots.size()==8);
   void* ac=NULL;void* bc=NULL;memcpy(&ac,(char*)a.preview+24,8);memcpy(&bc,(char*)b.preview+24,8);
   void* as=NULL;void* bs=NULL;memcpy(&as,(char*)a.preview+16,8);memcpy(&bs,(char*)b.preview+16,8);
   assert(ac&&bc&&ac!=bc&&as&&bs&&as!=bs);
-  int calls=fixture.calls;assert(a.build(api(),extra(),{},{},{},NULL)==Added);
-  assert(b.build(api(),extra(),{},{},{},NULL)==Added&&fixture.calls==calls&&fixture.roots.size()==12);
+  int calls=fixture.calls;assert(a.build(api(),extra(),{},{},NULL)==Added);
+  assert(b.build(api(),extra(),{},{},NULL)==Added&&fixture.calls==calls&&fixture.roots.size()==8);
  }
 
- {S fixture;MenuMedia m;Diagnostic d;assert(build(m,&d)==Added);assert(m.preview&&m.pack_sprite&&m.handle_count==6&&fixture.roots.size()==6);
-  assert(fixture.sprite_calls==2&&fixture.audio_calls==1&&fixture.set_calls==1&&fixture.ambiguous_create_calls==0);int calls=fixture.calls;
-  assert(m.build(api(),extra(),{}, {}, {},&d)==Added);assert(fixture.calls==calls&&fixture.roots.size()==6);}
- for(int i=1;i<=20;++i){S fixture;fixture.fail_alloc=i;MenuMedia m;Result r=build(m);assert(r!=Added);int calls=fixture.calls;assert(build(m)!=Added&&fixture.calls==calls&&m.handle_count<=6);}
- for(int i=1;i<=20;++i){S fixture;fixture.fail_root=i;MenuMedia m;assert(build(m)!=Added&&m.handle_count<=6);}
- for(int i=1;i<=18;++i){S fixture;fixture.throw_at=i;MenuMedia m;assert(build(m)==ManagedException);}
+ {S fixture;MenuMedia m;Diagnostic d;assert(build(m,&d)==Added);assert(m.preview&&!m.pack_sprite&&m.handle_count==4&&fixture.roots.size()==4);
+  assert(fixture.sprite_calls==1&&fixture.audio_calls==1&&fixture.set_calls==1&&fixture.ambiguous_create_calls==0);int calls=fixture.calls;
+  assert(m.build(api(),extra(),{},{},&d)==Added);assert(fixture.calls==calls&&fixture.roots.size()==4);}
+ for(int i=1;i<=14;++i){S fixture;fixture.fail_alloc=i;MenuMedia m;Result r=build(m);assert(r!=Added);int calls=fixture.calls;assert(build(m)!=Added&&fixture.calls==calls&&m.handle_count<=4);}
+ for(int i=1;i<=14;++i){S fixture;fixture.fail_root=i;MenuMedia m;assert(build(m)!=Added&&m.handle_count<=4);}
+ for(int i=1;i<=12;++i){S fixture;fixture.throw_at=i;MenuMedia m;assert(build(m)==ManagedException);}
  {S fixture;MenuMedia m;const void* ambiguous=method(&sprite_c,"Create",3);void* exception=NULL;void* args[]={NULL,NULL,NULL};
   void* o=invoke_mock(ambiguous,NULL,args,&exception);assert(o&&!exception&&fixture.ambiguous_create_calls==1);
   assert(invoke_mock(method(&sprite_c,"get_texture",0),o,NULL,&exception)==NULL);
@@ -156,8 +157,13 @@ int main(){
  {S fixture;fixture.no_class=true;MenuMedia m;assert(build(m)==Incompatible);}
  {S fixture;fixture.duplicate_class=true;MenuMedia m;assert(build(m)==Incompatible);}
  {S fixture;fixture.bad_size=true;MenuMedia m;assert(build(m)==Incompatible);}
- {S fixture;MenuMedia m;MenuApis e=extra();e.object_unbox=NULL;assert(m.build(api(),e,{},{},{},NULL)==Incompatible);}
+ {S fixture;MenuMedia m;MenuApis e=extra();e.object_unbox=NULL;assert(m.build(api(),e,{},{},NULL)==Incompatible);}
  {auto w=wave();const unsigned char* pcm=NULL;size_t n=0;assert(preview_pcm({w.data(),w.size()},&pcm,&n)&&n==88200);
   w[20]=3;assert(!preview_pcm({w.data(),w.size()},&pcm,&n));w[20]=1;w.pop_back();assert(!preview_pcm({w.data(),w.size()},&pcm,&n));}
+ // A picture alone, for a pack.
+ {S fixture;MenuMedia m;void* made=picture(m);assert(made&&made==m.pack_sprite&&m.state==1&&fixture.sprite_calls==1&&!fixture.audio_calls&&fixture.roots.size()==2);
+  assert(!picture(m)&&fixture.sprite_calls==1);}
+ for(int i=1;i<=6;++i){S fixture;fixture.throw_at=i;MenuMedia m;assert(!picture(m)&&!m.pack_sprite&&m.state==-1);}
+ for(int i=1;i<=4;++i){S fixture;fixture.fail_alloc=i;MenuMedia m;assert(!picture(m)&&!m.pack_sprite);}
  puts("menu media ABI, bounded cache, allocation/root/exception/format/readback refusal checks passed");
 }

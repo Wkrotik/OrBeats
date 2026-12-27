@@ -1,5 +1,15 @@
 # App changes
 
+## 0.7.0
+
+- Room for 500 songs instead of 64. Needs plugin 0.7.0: choose **Update the plugin** in Settings.
+- **Playlists from BeatSaver:** a new choice in Discover. Install all maps of a playlist at once, or only those that play fully, and stop at any time.
+  Its songs become a playlist of yours, which is a pack in the game.
+- **Listen before installing:** Triangle on a map's page plays a few seconds of the song.
+- Says once when a new version of OrBeats is out. It asks GitHub about once a day.
+- Waits a moment and tries again when BeatSaver limits requests.
+- Not tested on a PS4 yet.
+
 ## 0.6.0
 
 - Your songs are sorted into packs in the game's tab: all songs, your own playlists, recently added, and music styles. Make playlists in the

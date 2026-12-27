@@ -21,6 +21,7 @@ struct ProbeSpec {
     const ProbeModes* modes = NULL;
 };
 struct PaletteApis;
+struct MediaLoaders;
 struct ProbeContext {
     ProbeSpec spec;
     int32_t (*class_value_size)(void*, uint32_t*);
@@ -28,6 +29,8 @@ struct ProbeContext {
     float menu_preview_duration = 0;
     void* characteristic_model = NULL;
     const PaletteApis* palette_apis = NULL;
+    const MediaLoaders* loaders = NULL;  // The game loads cover and preview from this folder when it needs them. Otherwise menu_media has both.
+    const char* media_folder = NULL;
 };
 inline bool scalar_float(const Api& a, void* object, void* c, const char* n,
                          size_t off, float* value) {
@@ -39,6 +42,7 @@ inline bool scalar_float(const Api& a, void* object, void* c, const char* n,
 } // namespace
 #include "additive_palette.h"
 #include "additive_characteristics.h"
+#include "additive_media_loader.h"
 namespace BsdAdditive {
 // Called within registration roots, while the old repositories still own source.
 // Only new managed objects are changed; never assign a field of the stock level.
@@ -147,8 +151,9 @@ inline Result make_probe_level(const Api& a, void* source, Roots& roots,
     // Reviewed own media overrides only this generated level. Absent menu files
     // retain the earlier stock-preview fallback; never a gameplay-audio proof.
     void* preview = p->menu_media ? p->menu_media : read_ref(a,source,preview_field);
-    if(p->menu_media){
-        if(!named(a,a.object_get_class(preview),"StaticPreviewMediaData")||
+    if(p->loaders){Result result=p->loaders->make(a,roots,p->media_folder,&preview,d);if(result!=Added)return result;}
+    if(p->loaders||p->menu_media){
+        if(!named(a,a.object_get_class(preview),p->loaders?"FileSystemPreviewMediaData":"StaticPreviewMediaData")||
            !isfinite(p->menu_preview_duration)||p->menu_preview_duration<1||p->menu_preview_duration>30||
            !roots.keep(preview))return refuse(d,"probe-menu-media");
         preview_start=0;preview_duration=p->menu_preview_duration;

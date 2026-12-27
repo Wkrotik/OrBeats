@@ -20,6 +20,13 @@ struct SetupState {
 
 SetupState checkSetup();
 void installPlugin(Http* http, SetupState& state);  // The bundled file, or a newer one from GitHub when `latest` is known.
+// What is known about newer versions of the app, kept between starts.
+struct News {
+    int64_t checked = 0;    // When it last asked, in seconds since 1970.
+    std::string app, told;  // The newest version, and the one that the player was told about.
+};
+News loadNews();
+void saveNews(const News& news);
 void fetchLatest(Http& http, SetupState& state);    // Reads the newest release's version numbers.
 
 // Exposed for tests.

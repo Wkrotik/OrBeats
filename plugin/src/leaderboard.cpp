@@ -8,15 +8,13 @@
 #include <orbis/libkernel.h>
 #include <GoldHEN/Detour.h>
 #include <fcntl.h>
-#include <stdlib.h>
-#include <new>
 namespace OrBeatsExtras {
 namespace {
 struct BeatmapKey { void* characteristic; int difficulty; uint32_t padding; void* level_id; };
 static_assert(sizeof(BeatmapKey)==24,"owned BeatmapKey ABI");
 static UiApi ui={};static ScoreWorker worker;static Detour hooks[5];
 static std::atomic<bool> ready(false),ever_hooked(false);static void(*write_log)(const char*)=NULL;
-static BsdAdditive::RuntimeLibrary* library=NULL;
+static const BsdAdditive::RuntimeLibrary* library=NULL;  // The plugin's list of songs. It is not empty once the game shows one of them.
 static void* active=NULL;static uint32_t active_root=0;static uint64_t selection=0;
 static bool tick_logged=false;
 static ScoreReply reply; // Main-thread only; never points into a worker buffer.
@@ -43,7 +41,7 @@ static const char* identity(void* self,ScoreKey& key) {
     void* name_field=BsdAdditive::field(ui.managed,ui.managed.object_get_class(selected.characteristic),"_serializedName",0x30);
     if(!name_field || !BsdAdditive::ascii_equals(ui.managed,BsdAdditive::read_ref(ui.managed,selected.characteristic,name_field),"Standard"))return "ScoreSaber: Standard charts only";
     char id[81];if(!ascii(selected.level_id,id,sizeof(id)) || !own_level(id))return "ScoreSaber: only for OrBeats songs";
-    if(!library)return "ScoreSaber: the OrBeats song list could not be read";
+    if(!library || !library->count)return "ScoreSaber: the OrBeats song list could not be read";
     const BsdAdditive::ReviewedSong* song=NULL;
     for(size_t i=0;i<library->count;++i)if(!strcmp(library->songs[i].id,id)){song=&library->songs[i];break;}
     if(!song || !(song->difficulty_mask&(1u<<selected.difficulty)))return "ScoreSaber: this difficulty is not in the OrBeats song list";
@@ -125,7 +123,7 @@ static void process(void* self,const void* method) {
 }
 }
 bool leaderboard_has_hooks(){return ever_hooked;}
-bool install_leaderboard(uintptr_t base,void*(*resolve)(const char*),bool(*executable)(const void*,size_t),void(*logger)(const char*)) {
+bool install_leaderboard(uintptr_t base,void*(*resolve)(const char*),bool(*executable)(const void*,size_t),void(*logger)(const char*),const BsdAdditive::RuntimeLibrary* songs) {
     write_log=logger;ui.log=logger;if(ever_hooked || !resolve || !executable)return false;
     for(size_t i=0;i<sizeof(kLeaderboardCode)/sizeof(kLeaderboardCode[0]);++i){
         const CodeSpec& code=kLeaderboardCode[i];if(code.rva>UINTPTR_MAX-base)return false;
@@ -135,20 +133,15 @@ bool install_leaderboard(uintptr_t base,void*(*resolve)(const char*),bool(*execu
     const char* missing=NULL;if(!BsdAdditive::resolve_api(ui.managed,resolve,&missing)){log("leaderboard IL2CPP API unavailable");return false;}
     ui.declaring_type=(void*(*)(void*))resolve("il2cpp_class_get_declaring_type");ui.parent=(void*(*)(void*))resolve("il2cpp_class_get_parent");
     if(!ui.declaring_type || !ui.parent)return false;
-    // Only the current runtime manifest, never compiled seed IDs or inferred hashes.
-    unsigned char* bytes=(unsigned char*)malloc(BsdAdditive::kLibraryMaxBytes+1);size_t count=0;
-    if(bytes && read_file(BsdAdditive::kLibraryPath,bytes,BsdAdditive::kLibraryMaxBytes+1,count)){
-        library=new(std::nothrow) BsdAdditive::RuntimeLibrary();if(library && !BsdAdditive::decode_library(*library,bytes,count)){delete library;library=NULL;}
-    }
-    free(bytes);
+    library=songs;
     set_transport_logger(logger);
-    if(!worker.start(fetch_scores,sceKernelGetProcessTime)){delete library;library=NULL;log("score worker start failed; no leaderboard hooks");return false;}
+    if(!worker.start(fetch_scores,sceKernelGetProcessTime)){library=NULL;log("score worker start failed; no leaderboard hooks");return false;}
     void* callbacks[]={(void*)set_data,(void*)activate,(void*)deactivate,(void*)destroy,(void*)process};
     for(unsigned i=0;i<5;++i){
         Detour_Construct(&hooks[i],DetourMode_x64);
         if(!Detour_DetourFunction(&hooks[i],base+kLeaderboardCode[i].rva,callbacks[i])){
             for(unsigned j=0;j<i;++j)Detour_RestoreFunction(&hooks[j]);
-            worker.stop();delete library;library=NULL;log("leaderboard detour failed; restored previous code");return false;
+            worker.stop();library=NULL;log("leaderboard detour failed; restored previous code");return false;
         }
         ever_hooked=true;
     }

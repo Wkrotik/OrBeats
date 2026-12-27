@@ -50,8 +50,16 @@ int main() {
     assert(!read(file(many)));
     // The right checksum, but content that the app never writes.
     for (const Pack& p : {Pack{"OstVol1", "x", {id(1)}}, Pack{"orbeats_pack_0000000G", "x", {id(1)}}, Pack{pack_id(1), "", {id(1)}}, Pack{pack_id(1), std::string(129, 'n'), {id(1)}},
-                          Pack{pack_id(1), "tab\t", {id(1)}}, Pack{pack_id(1), "\xc0\x80", {id(1)}}, Pack{pack_id(1), "x", {std::string(81, 'i')}}, Pack{pack_id(1), "x", std::vector<std::string>(65, id(1))}})
+                          Pack{pack_id(1), "tab\t", {id(1)}}, Pack{pack_id(1), "\xc0\x80", {id(1)}}, Pack{pack_id(1), "x", {std::string(81, 'i')}}, Pack{pack_id(1), "x", std::vector<std::string>(kMaxGeneratedLevels + 1, id(1))}})
         assert(!read(file({p})) && !lists.count);
     assert(!read(file({{pack_id(1), "a", {id(1)}}, {pack_id(1), "b", {id(2)}}})) && !read(file({{pack_id(1), "a", {id(1)}}}, "x")));
+    // A full list, with every song in every pack.
+    library.count = kMaxGeneratedLevels;
+    std::vector<std::string> all;
+    for (int i = 0; i < int(kMaxGeneratedLevels); ++i) strcpy(library.ids[i], id(i).c_str()), library.songs[i].id = library.ids[i], all.push_back(id(int(kMaxGeneratedLevels) - 1 - i));
+    many.clear();
+    for (int i = 0; i < int(kMaxExtraPacks); ++i) many.push_back({pack_id(i), std::string(128, 'n'), all});
+    assert(file(many).size() <= kPacksMaxBytes && read(file(many)) && lists.count == kMaxExtraPacks);
+    for (const ExtraPack& pack : lists.packs) assert(pack.count == kMaxGeneratedLevels && pack.songs[0] == kMaxGeneratedLevels - 1 && pack.songs[kMaxGeneratedLevels - 1] == 0);
     puts("pass");
 }

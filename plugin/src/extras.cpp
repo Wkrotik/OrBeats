@@ -18,6 +18,7 @@ static void* health_original=NULL;
 static bool installed=false,skip_health=false;
 static OrBeatsSettings settings;
 static void(*write_log)(const char*)=NULL;
+static const BsdAdditive::RuntimeLibrary* songs=NULL;
 static std::atomic<bool> stopping(false);
 static OrbisPthread startup_thread=NULL;
 static bool startup_started=false;
@@ -82,7 +83,7 @@ static void install_hooks() {
     }
     if(stopping.load())return;
     if(settings.scoresaber){
-        bool leaderboard=install_leaderboard(base,symbol,executable,log);
+        bool leaderboard=install_leaderboard(base,symbol,executable,log,songs);
         log(leaderboard?"leaderboard initialization completed":"leaderboard initialization refused; see preceding diagnostics");
     }
     if(stopping.load())return;
@@ -143,9 +144,9 @@ static void* initialize(void*) {
     return NULL;
 }
 }
-void start_extras(const OrBeatsSettings& wanted,void(*logger)(const char*)) {
+void start_extras(const OrBeatsSettings& wanted,void(*logger)(const char*),const BsdAdditive::RuntimeLibrary* library) {
     if(startup_started || installed || leaderboard_has_hooks() || promo_has_hooks())return;
-    settings=wanted;write_log=logger;skip_health=wanted.skip_health_warning;
+    settings=wanted;write_log=logger;songs=library;skip_health=wanted.skip_health_warning;
     if(!wanted.scoresaber && !wanted.skip_health_warning && !wanted.hide_promotion)return;
     stopping.store(false);
     if(scePthreadCreate(&startup_thread,NULL,initialize,NULL,"OrBeatsInit")!=0){

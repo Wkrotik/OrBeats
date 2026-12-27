@@ -57,9 +57,9 @@ int main(){
  ui.managed.field_get_offset=lifecycle_offset;ui.managed.field_get_value=lifecycle_read;ui.managed.field_set_value=lifecycle_write;
  ui.managed.string_length=text_length;ui.managed.string_chars=text_chars;ui.managed.class_get_method_from_name=lifecycle_method;ui.managed.runtime_invoke=lifecycle_invoke;
  hooks[4].StubPtr=(void*)original_input;ready=true;
- library=new BsdAdditive::RuntimeLibrary();library->count=1;
+ static BsdAdditive::RuntimeLibrary songs;songs.count=1;library=&songs;
  const char* id="bsd_additive_aaaaaaaaaaaaaaaaaaaaaaaa";const char* hash="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
- library->songs[0].id=id;library->songs[0].sha256=hash;library->songs[0].difficulty_mask=31;
+ songs.songs[0].id=id;songs.songs[0].sha256=hash;songs.songs[0].difficulty_mask=31;
  memcpy(wire,"ORBSSRC1",8);memcpy(wire+8,id,37);memcpy(wire+45,hash,64);memset(wire+109,'c',40);wire[149]=31;uint64_t sum=source_checksum(wire,150);for(unsigned i=0;i<8;++i)wire[150+i]=(unsigned char)(sum>>(8*i));
  standard.text="Standard";level.text=id;BeatmapKey first={&characteristic,0,0,&level},last=first;last.difficulty=4;
  assert(worker.start(fake_fetch,sceKernelGetProcessTime));held=true;
@@ -83,7 +83,7 @@ int main(){
  for(unsigned i=0;i<20;++i)pump();assert(table.active);
  destroy(&view,NULL);assert(!active && !roots && base_destroyed==1);
  deactivate(&view,true,true,NULL);assert(!roots && !active);
- ready=false;worker.stop();delete library;library=NULL;
+ ready=false;worker.stop();library=NULL;
  assert(diagnostics.find("leaderboard SetData callback entered")!=std::string::npos);
  assert(diagnostics.find("leaderboard activation callback entered")!=std::string::npos);
  assert(diagnostics.find("ScoreSaber reply: result=0 rows=1 total=1")!=std::string::npos);

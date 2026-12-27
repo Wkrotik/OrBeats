@@ -27,6 +27,8 @@ int sceKernelOpen(const char* path, int flags, int mode) { return result(open(at
 int64_t sceKernelRead(int fd, void* out, size_t n) { return read(fd, out, n > 1000 ? 1000 : n); }
 int64_t sceKernelWrite(int fd, const void* data, size_t n) { return full && n > 100 ? -1 : write(fd, data, n > 700 ? 700 : n); }
 int sceKernelClose(int fd) { return close(fd); }
+int sceKernelMmap(void*, size_t n, int, int, int, int64_t, void** out) { return *out = malloc(n), 0; }
+int sceKernelMunmap(void* p, size_t) { return free(p), 0; }
 int sceKernelFchmod(int fd, int mode) { return fchmod(fd, (mode_t)mode); }
 int sceKernelStat(const char* path, OrbisKernelStat* out) { return ps4_stat(at(path).c_str(), out); }
 uint64_t sceKernelGetProcessTime() { return 12345678; }
@@ -40,7 +42,7 @@ int sceKernelQueryMemoryProtection(void*, void**, void**, int32_t*) { return -1;
 int sceKernelDlsym(OrbisKernelModule, const char*, void**) { return -1; }
 int sceKernelMprotect(const void*, size_t, int) { return -1; }
 }
-void start_extras(const OrBeatsSettings& s, void (*)(const char*)) { extras = s; }
+void start_extras(const OrBeatsSettings& s, void (*)(const char*), const BsdAdditive::RuntimeLibrary* songs) { assert(songs == &g_library), extras = s; }
 bool stop_extras() { return true; }
 
 static void put(const std::string& path, const std::string& text) {

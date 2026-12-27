@@ -18,8 +18,8 @@ What was checked, all on a computer:
 - Its reader understood all 100 charts in our test maps that ask for a mod. Of the 34 maps we refuse, 25 need only these three mods. Five need
   Vivify, which it doesn't have.
 
-Other parts that OrBeats doesn't have: installing your own maps from a USB drive or a folder in `/data`, playing a preview in the app, letters for
-Japanese, Chinese, Korean and Cyrillic song names in the game, and room for 512 songs. It has no playlists.
+Other parts that OrBeats doesn't have: installing your own maps from a USB drive or a folder in `/data`, and letters for Japanese, Chinese, Korean
+and Cyrillic song names in the game. Since 0.7.0 OrBeats loads covers and previews the same way, which makes room for 500 songs.
 
 Status: research, not a mod-support announcement. Current target is owned PS4
 CUSA12878 patch2.04 / native IL2CPP. Research made no console changes. Subsequent user-authorized0.8078 upload

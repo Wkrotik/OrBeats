@@ -31,13 +31,13 @@ def programs():
     src = PLUGIN / "src"
     # name -> (extra source files, functions from main.cpp that the test includes as extracted.h)
     out = {name: ([], "") for name in (
-        "additive_menu_files", "additive_menu_media", "additive_module_symbols", "additive_song_packs", "extras_health_activation",
+        "additive_menu_files", "additive_menu_media", "additive_media_loader", "additive_module_symbols", "additive_song_packs", "extras_health_activation",
         "extras_ui", "extras_startup", "playlists", "verified_files", "extras_promo", "health_guard", "score_source", "song_tab", "start", "read_library")}
     out["extras_worker"] = out["extras_lifecycle"] = ([src / "worker.cpp"], "")
     out["extras_scores"] = ([src / "scoresaber.cpp", "json.o"], "")
     out["extras_transport"] = ([src / "transport.cpp", src / "scoresaber.cpp", "json.o"], "")
-    out["library_load"] = ([], function(main, "static int additive_load_library("))
-    out["bundle_check"] = ([], function(main, "static int additive_one_file_state(") + function(main, "static int additive_probe_file_state("))
+    out["library_load"] = ([], function(main, "struct WholeFile {") + ";" + function(main, "static int additive_load_library("))
+    out["bundle_check"] = ([], function(main, "static int additive_one_file_state(") + "template <typename Keep>\n" + function(main, "static void keep_songs(") + function(main, "static void leave_out_damaged_songs("))
     out["routes"] = ([], function(main, "static void* additive_probe_load(") + function(main, "static void* additive_probe_check("))
     out["logo"] = ([], logo)
     return out

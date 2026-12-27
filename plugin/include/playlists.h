@@ -11,14 +11,14 @@
 namespace BsdAdditive {
 
 static const char kPacksPath[] = "/data/GoldHEN/AFR/CUSA12878/additive/packs.bin";
-static const size_t kPacksMaxBytes = 131072;
+static const size_t kPacksMaxBytes = 524288;
 
 struct Playlists {
     size_t count = 0;
     ExtraPack packs[kMaxExtraPacks];
     char ids[kMaxExtraPacks][24], names[kMaxExtraPacks][129], paths[kMaxExtraPacks][96];
     MenuFileSpec pictures[kMaxExtraPacks];
-    uint8_t songs[kMaxExtraPacks][kMaxGeneratedLevels];
+    uint16_t songs[kMaxExtraPacks][kMaxGeneratedLevels];
 };
 
 // Songs that are not installed any more are left out, and so is a pack without songs. False when the file is damaged; there are no packs then.
@@ -43,14 +43,15 @@ inline bool decode_playlists(Playlists& out, const RuntimeLibrary& library, cons
         pack = {out.ids[count], out.names[count], NULL, out.songs[count], 0};
         const uint32_t songs = r.u32();
         if (!r.ok || songs > kMaxGeneratedLevels) return false;
+        bool taken[kMaxGeneratedLevels] = {};
         for (uint32_t j = 0; j < songs; ++j) {
             char id[81];
             if (!r.text(id, sizeof id)) return false;
             for (size_t k = 0; k < library.count; ++k) {
                 if (strcmp(library.songs[k].id, id)) continue;
-                bool twice = false;
-                for (size_t n = 0; n < pack.count; ++n) twice |= out.songs[count][n] == k;
-                if (!twice) out.songs[count][pack.count++] = (uint8_t)k;
+                if (!taken[k]) out.songs[count][pack.count++] = (uint16_t)k;
+                taken[k] = true;
+                break;
             }
         }
         if (pack.count) ++count;

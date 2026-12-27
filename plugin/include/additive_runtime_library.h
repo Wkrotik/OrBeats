@@ -6,12 +6,12 @@
 #include <stdio.h>
 namespace BsdAdditive {
 static const char kLibraryPath[]="/data/GoldHEN/AFR/CUSA12878/additive/library.bin";
-static const size_t kLibraryMaxBytes=131072;
+static const size_t kLibraryMaxBytes=1048576;
 struct RuntimeLibrary {
     ReviewedSong songs[kMaxGeneratedLevels];size_t count;
     char ids[kMaxGeneratedLevels][81],titles[kMaxGeneratedLevels][256],authors[kMaxGeneratedLevels][256];
-    char paths[kMaxGeneratedLevels][256],assets[kMaxGeneratedLevels][128],hashes[kMaxGeneratedLevels][65];
-    char covers[kMaxGeneratedLevels][256],previews[kMaxGeneratedLevels][256];
+    char paths[kMaxGeneratedLevels][112],assets[kMaxGeneratedLevels][64],hashes[kMaxGeneratedLevels][65];
+    char folders[kMaxGeneratedLevels][96],covers[kMaxGeneratedLevels][112],previews[kMaxGeneratedLevels][112];
     char environments[kMaxGeneratedLevels][64];
     const char* approved[kMaxGeneratedLevels];
     ProbePresentation presentations[kMaxGeneratedLevels];
@@ -59,11 +59,12 @@ inline bool decode_library(RuntimeLibrary& out,const unsigned char* bytes,size_t
         for(size_t j=0;j<64;++j)if(!((out.hashes[i][j]>='0'&&out.hashes[i][j]<='9')||(out.hashes[i][j]>='a'&&out.hashes[i][j]<='f')))return false;
         for(size_t j=0;j<i;++j)if(!strcmp(out.ids[i],out.ids[j]))return false;
         s.id=out.ids[i];s.title=out.titles[i];s.author=out.authors[i];s.sha256=out.hashes[i];
-        snprintf(out.paths[i],256,"/data/GoldHEN/AFR/CUSA12878/additive/%s.bundle",s.id);
-        snprintf(out.assets[i],128,"%sBeatmapLevelData.asset",s.id);
-        snprintf(out.covers[i],256,"/data/GoldHEN/AFR/CUSA12878/additive/%s-media/song-cover.png",s.id);
-        snprintf(out.previews[i],256,"/data/GoldHEN/AFR/CUSA12878/additive/%s-media/preview.wav",s.id);
-        s.path=out.paths[i];s.asset=out.assets[i];
+        snprintf(out.paths[i],sizeof out.paths[i],"/data/GoldHEN/AFR/CUSA12878/additive/%s.bundle",s.id);
+        snprintf(out.assets[i],sizeof out.assets[i],"%sBeatmapLevelData.asset",s.id);
+        snprintf(out.folders[i],sizeof out.folders[i],"/data/GoldHEN/AFR/CUSA12878/additive/%s-media",s.id);
+        snprintf(out.covers[i],sizeof out.covers[i],"/data/GoldHEN/AFR/CUSA12878/additive/%s-media/song-cover.png",s.id);
+        snprintf(out.previews[i],sizeof out.previews[i],"/data/GoldHEN/AFR/CUSA12878/additive/%s-media/preview.wav",s.id);
+        s.path=out.paths[i];s.asset=out.assets[i];s.folder=out.folders[i];
         s.bytes=r.u32();s.fnv=r.u64();s.bpm=r.real();s.duration=r.real();s.preview_duration=r.real();s.difficulty_mask=r.u32();
         if(s.bytes<1||s.bytes>200000000||!library_float(s.bpm,1,1000)||!library_float(s.duration,1,1800)||
            !library_float(s.preview_duration,1,30)||s.preview_duration>s.duration||(!s.difficulty_mask&&!v4)||s.difficulty_mask>31)return false;

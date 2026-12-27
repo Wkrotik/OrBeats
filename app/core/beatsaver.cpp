@@ -17,7 +17,7 @@ std::string chartLabel(const std::string& mode, const std::string& difficulty) {
     return prefix + (difficulty == "ExpertPlus" ? "Expert+" : difficulty);
 }
 
-MapCard parseCard(const Value& map) {
+MapCard parseCard(const Value& map, bool withDetails) {
     MapCard c;
     const Value &meta = map.at("metadata"), &stats = map.get("stats", EMPTY_OBJECT);
     const Array& versions = map.at("versions").items();
@@ -34,7 +34,7 @@ MapCard parseCard(const Value& map) {
     c.mapper = text(meta.find("levelAuthorName"));
     if (c.mapper.empty()) c.mapper = text(map.get("uploader", EMPTY_OBJECT).find("name"));
     c.downloadUrl = version.at("downloadURL").str();
-    c.coverUrl = text(version.find("coverURL"));
+    c.coverUrl = text(version.find("coverURL")), c.previewUrl = text(version.find("previewURL"));
     c.bpm = number(meta.find("bpm")), c.seconds = int(number(meta.find("duration")));
     c.rating = number(stats.find("score")), c.upvotes = int(number(stats.find("upvotes"))), c.downvotes = int(number(stats.find("downvotes")));
     for (const Value& d : version.get("diffs", EMPTY_LIST).items()) {
@@ -45,13 +45,13 @@ MapCard parseCard(const Value& map) {
         for (auto [key, name] : MODS)
             if (d.on(key) && !contains(c.mods, std::string(name))) c.mods.push_back(name);
     }
-    c.details = writeJson(map);
+    if (withDetails) c.details = writeJson(map);
     return c;
 }
 
 std::vector<MapCard> search(Http& http, const Search& query, int page) {
     // "Best match" without words would be an arbitrary order.
-    const char* order = query.text.empty() && query.sort == 3 ? "Rating" : SORTS[query.sort].key;
+    const char* order = query.text.empty() && query.sort == BEST_MATCH ? "Rating" : SORTS[query.sort].key;
     Value reply = parseJson(http.get(format("https://api.beatsaver.com/search/text/%d?q=%s&sortOrder=%s", page,
                                             urlEncode(query.text).c_str(), order), 8 << 20));
     std::vector<MapCard> out;
@@ -75,6 +75,43 @@ std::optional<MapCard> mapByKey(Http& http, const std::string& text) {
     } catch (const Refuse&) {  // No map has this key.
         return std::nullopt;
     }
+}
+
+std::vector<ListCard> searchLists(Http& http, const std::string& words, int page, bool& last) {
+    // Without words, every other order starts with whatever was made last: mostly empty and private ones.
+    Value reply = parseJson(http.get(format("https://api.beatsaver.com/playlists/search/%d?q=%s&order=%s", page, urlEncode(words).c_str(), words.empty() ? "Curated" : "Relevance"), 8 << 20));
+    const Array& docs = reply.at("docs").items();
+    last = docs.empty();
+    std::vector<ListCard> out;
+    for (const Value& list : docs) {
+        try {
+            ListCard c;
+            c.id = std::to_string(list.at("playlistId").whole());
+            for (char letter : text(list.find("name"))) c.name += uint8_t(letter) < 32 ? ' ' : letter;
+            c.name = trim(c.name);
+            if (c.name.empty()) c.name = "Playlist " + c.id;
+            c.owner = text(list.get("owner", EMPTY_OBJECT).find("name"));
+            c.coverUrl = text(list.find("playlistImage"));
+            if (const Value* count = list.get("stats", EMPTY_OBJECT).find("totalMaps"); count && count->integer()) c.maps = int(count->whole());
+            if (c.maps) out.push_back(std::move(c));
+        } catch (const Refuse&) {
+        }
+    }
+    return out;
+}
+
+std::vector<MapCard> listMaps(Http& http, const std::string& id, int page, bool& last) {
+    Value reply = parseJson(http.get("https://api.beatsaver.com/playlists/id/" + id + "/" + std::to_string(page), 24 << 20));
+    const Array& rows = reply.at("maps").items();
+    last = rows.empty();
+    std::vector<MapCard> out;
+    for (const Value& row : rows) {
+        try {
+            out.push_back(parseCard(row.at("map")));
+        } catch (const Refuse&) {
+        }
+    }
+    return out;
 }
 
 std::string mapHash(const Files& files) {

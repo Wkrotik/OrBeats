@@ -25,6 +25,8 @@ int sceKernelOpen(const char*, int, int) { return 5; }
 int64_t sceKernelRead(int, void*, size_t) { return -1; }
 int64_t sceKernelWrite(int, const void* data, size_t n) { return logged.append((const char*)data, n), (int64_t)n; }
 int sceKernelClose(int) { return 0; }
+int sceKernelMmap(void*, size_t n, int, int, int, int64_t, void** out) { return *out = malloc(n), 0; }
+int sceKernelMunmap(void* p, size_t) { return free(p), 0; }
 int sceKernelFchmod(int, int) { return 0; }
 int sceKernelStat(const char*, OrbisKernelStat*) { return -1; }
 uint64_t sceKernelGetProcessTime() { return 0; }
@@ -41,7 +43,7 @@ int sceKernelQueryMemoryProtection(void* at, void** start, void** end, int32_t* 
 int sceKernelMprotect(const void*, size_t, int) { return locked ? -1 : 0; }
 int sceKernelDlsym(OrbisKernelModule, const char*, void**);
 }
-void start_extras(const OrBeatsSettings&, void (*)(const char*)) {}
+void start_extras(const OrBeatsSettings&, void (*)(const char*), const BsdAdditive::RuntimeLibrary*) {}
 bool stop_extras() { return true; }
 
 // ---- The game's objects: the first 8 bytes say what they are ----

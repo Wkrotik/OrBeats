@@ -24,7 +24,8 @@ static Class key_c{"BeatmapKey",0,NULL,{}}, key_array_c{"BeatmapKey[]",1,&key_c,
 static Class entitlement_c{"BeatmapLevelsEntitlementModel",0,NULL,{}},set_c{"HashSet`1",0,NULL,{}},bool_c{"Boolean",0,NULL,{}};
 static int set_contains,set_add,set_remove;
 static int pack_ctor, repo_ctor, get_pack, get_level, get_level_pack;
-static int palette_ctor,find_environments;
+static int palette_ctor,find_environments,environment_searches=0;
+static int media_ctor;static Class media_c{"FileSystemPreviewMediaData",0,NULL,{}},loader_c{"Loader",0,NULL,{}};
 static Class environment_c{"EnvironmentInfoSO",0,NULL,{}},palette_so_c{"ColorSchemeSO",0,NULL,{}},
  resources_c{"Resources",0,NULL,{}},object_c{"Object",0,NULL,{}},
  object_array_c{"Object[]",1,&object_c,{}},
@@ -147,7 +148,8 @@ static void* invoke_mock(const void* m,void* object,void** args,void** exception
   void* box=alloc(s->bad_boolean?&level_c:&bool_c,24);if(box)memcpy((char*)box+16,&result,1);return box;
  }
  if(++s->invokes==s->throw_at){*exception=(void*)1;return NULL;}
- if(m==&find_environments){assert(!object&&args&&klass(args[0])==&runtime_type_c);if(s->palette_fault==3){*exception=(void*)1;return NULL;}return s->environments;}
+ if(m==&media_ctor){assert(klass(object)==&media_c&&klass(args[0])==&loader_c&&klass(args[1])==&loader_c);for(int i=0;i<3;++i)put(object,16+8*i,args[2+i]);return NULL;}
+ if(m==&find_environments){++environment_searches;assert(!object&&args&&klass(args[0])==&runtime_type_c);if(s->palette_fault==3){*exception=(void*)1;return NULL;}return s->environments;}
  if(m==&palette_ctor){
   memcpy((char*)object+8,(char*)args[0]+8,200);
   const int positions[]={2,3,5,6,7,9,10,11,12};
@@ -355,25 +357,37 @@ int main(){
   assert(!memcmp((char*)copy+0x44,base,16));assert(ref(s->basics[level][1],0x20)==source);
  }
 
- // Companion bound: eight independently named generated levels, one pack.
- {Fixture f;configure_probe(f);configure_local(f);stock_sequence(f);Api a=api();
-  ProbeContext contexts[kMaxGeneratedLevels]={};void* pointers[kMaxGeneratedLevels];
-  const char* approved[kMaxGeneratedLevels];char ids[kMaxGeneratedLevels][81];
+ // A full library in one pack: every song with its own colours, and with the game's loaders for cover and preview.
+ {Fixture f;configure_probe(f);configure_local(f);stock_sequence(f);configure_environment_palette();Api a=api();
+  static ProbeContext contexts[kMaxGeneratedLevels];static void* pointers[kMaxGeneratedLevels];
+  static const char* approved[kMaxGeneratedLevels];static char ids[kMaxGeneratedLevels][81],folders[kMaxGeneratedLevels][96];
+  ProbePresentation colors={};colors.lufs=-14;for(auto& p:colors.palettes)p.mask=3;
+  PaletteApis palette=palette_api();MediaLoaders loaders;
+  loaders.sprites=alloc(&loader_c);loaders.audio=alloc(&loader_c);loaders.media_class=&media_c;loaders.media_ctor=&media_ctor;loaders.state=1;
   for(size_t i=0;i<kMaxGeneratedLevels;++i){
-   snprintf(ids[i],sizeof(ids[i]),"bsd_additive_%024lx",(unsigned long)i);
+   snprintf(ids[i],sizeof(ids[i]),"bsd_additive_%024lx",(unsigned long)i);snprintf(folders[i],sizeof(folders[i]),"/data/%lu",(unsigned long)i);
    contexts[i].spec={ids[i],"Generated",kReviewedSongs[0].bpm,kReviewedSongs[0].duration,1,
-    kReviewedSongs[0].difficulties,"Fixture",31};contexts[i].class_value_size=value_size;
+    kReviewedSongs[0].difficulties,"Fixture",31};contexts[i].class_value_size=value_size;contexts[i].spec.presentation=&colors;
+   contexts[i].palette_apis=&palette;contexts[i].loaders=&loaders;contexts[i].media_folder=folders[i];contexts[i].menu_preview_duration=10;
    pointers[i]=&contexts[i];approved[i]=ids[i];
   }
-  {LocalContent local(a,unbox,bool_size,approved,kMaxGeneratedLevels);
-  FactoryBatch batch={pointers,approved,kMaxGeneratedLevels,prepare_local_content_many,&local};
-  Diagnostic d;Result r=append_stock_pack(a,f.model,&d,make_probe_level,NULL,NULL,NULL,NULL,&batch);
-  r=local.finish(r,&d);if(r!=Added)fprintf(stderr,"eight-level %s stage=%s allocs=%d\n",result_name(r),d.stage,s->allocs);
-  assert(r==Added);}
+  for(int again=0;again<2;++again){LocalContent local(a,unbox,bool_size,approved,kMaxGeneratedLevels);
+   FactoryBatch batch={pointers,approved,kMaxGeneratedLevels,prepare_local_content_many,&local};
+   s->writes_at_policy_start=s->writes;environment_searches=0;
+   Diagnostic d;Result r=append_stock_pack(a,f.model,&d,make_probe_level,NULL,NULL,NULL,NULL,&batch);
+   r=local.finish(r,&d);if(r!=Added)fprintf(stderr,"full library %s stage=%s allocs=%d\n",result_name(r),d.stage,s->allocs);
+   assert(r==(again?AlreadyPresent:Added)&&environment_searches==(again?0:1));}
   assert(s->roots.empty());
   for(int i=0;i<3;++i){void* repo=ref(f.model,i==0?0x10:i==1?0x50:0x58);
    auto& index=s->repos[repo];assert(array_items(ref(index.packs.at(kPackId),0x40)).size()==kMaxGeneratedLevels);
-   for(size_t j=0;j<kMaxGeneratedLevels;++j){assert(index.levels.count(ids[j])&&local_set(f,0).count(ids[j]));}}
+   for(size_t j=0;j<kMaxGeneratedLevels;++j){assert(index.levels.count(ids[j])&&local_set(f,0).count(ids[j]));
+    void* media=ref(index.levels.at(ids[j]),0x68);assert(klass(media)==&media_c&&key(ref(media,16))==std::string("file://")+folders[j]&&key(ref(media,24))=="song-cover.png"&&key(ref(media,32))=="preview.wav");}}
+  // Anything wrong with the loaders refuses the song before anything is changed.
+  for(int bad=0;bad<3;++bad){Fixture other;configure_probe(other);ProbeContext c=probe_context();MediaLoaders l;
+   l.sprites=alloc(&loader_c);l.audio=alloc(&loader_c);l.media_class=bad==1?&loader_c:&media_c;l.media_ctor=&media_ctor;l.state=bad?1:-1;
+   c.loaders=&l;c.media_folder="/data/x";c.menu_preview_duration=bad==2?31:10;
+   if(bad!=1)assert(append_stock_pack(api(),other.model,NULL,make_probe_level,&c)==Incompatible),other.unchanged();}
+  s=&f.state;
  }
 
  // EnvironmentName is one managed string inside a VALUE struct: constructor
@@ -708,7 +722,7 @@ int main(){
   assert(added==3);}
  {Fixture f;OwnTab tab;assert(append_stock_pack(api(),f.model,NULL,NULL,NULL,NULL,NULL,NULL,NULL,&tab)==Incompatible);f.unchanged();}
  // Playlists: more packs in the tab, made of the same levels. The game's own lists only know the pack with all songs.
- static const uint8_t both[]={1,0},one[]={1};
+ static const uint16_t both[]={1,0},one[]={1};
  const ExtraPack extras[]={{"orbeats_pack_0000000a","Party",NULL,both,2},{"orbeats_pack_0000000b","Electronic",NULL,one,1}};
  {Fixture f;configure_probe(f);configure_local(f);auto stock=stock_sequence(f);OwnTab tab;tab.extras=extras;tab.extra_count=2;Diagnostic d;
   assert(batch_register(f,&d,&tab)==Added&&s->roots.size()==1);
@@ -723,7 +737,7 @@ int main(){
   int writes=s->writes;assert(batch_register(f,&d,&tab)==AlreadyPresent&&s->writes==writes);
   OwnTab fewer=tab;fewer.extra_count=1;assert(batch_register(f,&d,&fewer)==VerificationFailed&&s->writes==writes);
   unroot(tab.handle);}
- for(int bad=0;bad<6;++bad){Fixture f;configure_probe(f);configure_local(f);auto before=s->sets;static const uint8_t outside[]={2};
+ for(int bad=0;bad<6;++bad){Fixture f;configure_probe(f);configure_local(f);auto before=s->sets;static const uint16_t outside[]={2};
   ExtraPack wrong[]={extras[0],extras[1]};OwnTab tab;tab.extras=wrong;tab.extra_count=2;
   if(bad==0)wrong[1].songs=outside;if(bad==1)wrong[1].count=0;if(bad==2)wrong[1].count=3;if(bad==3)wrong[1].id="OstVol1";
   if(bad==4)wrong[1].name=NULL;if(bad==5)tab.extra_count=kMaxExtraPacks+1;

@@ -17,7 +17,7 @@ struct FileStamp {
 };
 
 struct VerifiedFiles {
-    static const size_t kMost = 256;  // Three files for each of 64 songs, and the pictures of the playlists.
+    static const size_t kMost = 512;  // One for each song.
     FileStamp known[kMost], seen[kMost];
     size_t known_count = 0, seen_count = 0;
     bool changed = false;  // Something was checked anew, so the list on the disk is out of date.

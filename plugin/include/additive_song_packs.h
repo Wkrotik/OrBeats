@@ -14,7 +14,7 @@ static const char kTabPackName[] = "All songs";  // In a tab of their own there 
 static const size_t kMaxExtraPacks = 24;
 static const size_t kMaxPacks = 512;
 static const size_t kMaxLevels = 4096;
-static const size_t kMaxGeneratedLevels = 64; // bounded native resource budget; companion shares this bound
+static const size_t kMaxGeneratedLevels = 500;  // The app has the same limit (MAX_SONGS).
 
 // Public IL2CPP C API, resolved by name from the game. Missing API => no hook.
 #define BSD_ADDITIVE_APIS(X) \
@@ -76,10 +76,18 @@ inline const char* result_name(Result r) {
 }
 struct Roots {
     const Api& api;
-    uint32_t handles[64+kMaxGeneratedLevels*128];
+    // Two for each song, four for each pack of the tab, and those of the song that is being made. On the stack of the game's thread.
+    uint32_t handles[64+kMaxGeneratedLevels*2+kMaxExtraPacks*4+256];
     size_t count;
-    explicit Roots(const Api& a) : api(a), count(0) {}
-    ~Roots() { while (count) api.gchandle_free(handles[--count]); }
+    // The game's environments, kept once a song needed them: finding them goes through everything that is loaded.
+    void *environments, *environment_class;
+    uint32_t environments_handle;
+    explicit Roots(const Api& a) : api(a), count(0), environments(NULL), environment_class(NULL), environments_handle(0) {}
+    ~Roots() {
+        release(0);
+        if (environments_handle) api.gchandle_free(environments_handle);
+    }
+    void release(size_t from) { while (count > from) api.gchandle_free(handles[--count]); }
     bool keep(void* p) {
         if (!p || count == sizeof(handles)/sizeof(handles[0])) return false;
         uint32_t h = api.gchandle_new(p, true);
@@ -171,7 +179,7 @@ typedef Result (*BeforePublishMany)(const Api&, void*, PackIds, void* const*, si
 struct ExtraPack {
     const char *id, *name;
     void* sprite;            // NULL: the picture of the first pack.
-    const uint8_t* songs;    // Places in the batch.
+    const uint16_t* songs;   // Places in the batch.
     size_t count;
 };
 // With a tab of their own the songs stay out of the repository behind the game's packs. The tab shows this one instead, which holds only our packs.
@@ -337,6 +345,7 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
     void* generated[kMaxGeneratedLevels]={};void* custom_ids[kMaxGeneratedLevels]={};
     for(size_t j=0;j<generated_count;++j){
         generated[j]=stock_level;
+        const size_t before_song=roots.count;
         if(factory){
             Result made=factory(a,stock_level,roots,&generated[j],batch?batch->contexts[j]:factory_context,diagnostic);
             if(made!=Added)return made;
@@ -350,6 +359,11 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
             if(nn==on&&!memcmp(a.string_chars(custom_ids[j]),a.string_chars(level_id),(size_t)nn*2))
                 return refuse(diagnostic,"probe-created-id-is-stock");
             if(batch&&!ascii_equals(a,custom_ids[j],batch->expected_ids[j]))return refuse(diagnostic,"batch-created-ID");
+            // The level holds on to everything it was made of.
+            uint32_t held=a.gchandle_new(created,true);if(!held)return AllocationFailed;
+            roots.release(before_song);
+            const bool kept=roots.keep(created);a.gchandle_free(held);
+            if(!kept)return AllocationFailed;
         }
     }
     custom_level_id=custom_ids[0];level=generated[0];

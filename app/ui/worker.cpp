@@ -2,13 +2,18 @@
 
 #include <algorithm>
 
+#include "audio.h"
+
 namespace orb {
 
 using platform::Locked;
 
 Worker::Worker() { thread = platform::startThread("orbeats-work", start, this); }
 Worker::~Worker() {
-    stop = cancel = true;
+    {
+        Locked lock(mutex);
+        stop = cancel = true;
+    }
     platform::waitForThread(thread);
 }
 void* Worker::start(void* self) {
@@ -44,13 +49,12 @@ void Worker::loop() {
         {
             Locked lock(mutex);
             working = !jobs.empty();
-            if (working) job = std::move(jobs.front()), jobs.pop_front();
+            if (working) job = std::move(jobs.front()), jobs.pop_front(), cancel = stop.load();
         }
         if (!job.run) {
             platform::sleepMs(8);
             continue;
         }
-        cancel = stop.load();
         done = total = 0;
         std::string error;
         bool cancelled = false;
@@ -132,6 +136,82 @@ void Covers::loop() {
             else pictures.erase(old);
         }
         arrived = true;
+    }
+}
+
+// ---- Player ------------------------------------------------------------------------------------
+
+Player::Player() { thread = platform::startThread("orbeats-player", start, this); }
+Player::~Player() {
+    {
+        Locked lock(mutex);
+        quit = cancel = true, ++turn;
+    }
+    platform::waitForThread(thread);
+}
+void* Player::start(void* self) {
+    static_cast<Player*>(self)->loop();
+    return nullptr;
+}
+void Player::play(const std::string& address) {
+    Locked lock(mutex);
+    wanted = address, cancel = true, ++turn;
+    progress = 0, status = Loading;
+}
+void Player::stop() {
+    if (status == Silent) return;
+    Locked lock(mutex);
+    wanted.clear(), cancel = true, ++turn;
+    status = Silent;
+}
+void Player::loop() {
+    Http http;
+    http.cancel = &cancel;
+    for (unsigned done = 0; !quit;) {
+        std::string address;
+        unsigned number;
+        {
+            Locked lock(mutex);
+            number = turn;
+            if (number != done) address = wanted, cancel = quit.load();
+        }
+        if (number == done) {
+            platform::sleepMs(15);
+            continue;
+        }
+        done = number;
+        int result = Silent;
+        try {
+            if (!address.empty()) perform(http, address, number);
+        } catch (const Cancelled&) {
+        } catch (const std::exception& e) {
+            platform::log("no preview from " + address + ": " + e.what());
+            result = Failed;
+        }
+        Locked lock(mutex);
+        if (number == turn) status = result;
+    }
+}
+void Player::perform(Http& http, const std::string& address, unsigned number) {
+    const std::vector<int16_t> clip = decodeClip(startsWith(address, "https://") ? http.get(address, 8 << 20) : platform::readFile(address, 8 << 20).value_or(""));
+    if (number != turn) return;
+    struct Sound {
+        int handle = platform::openSound();
+        ~Sound() { platform::closeSound(handle); }
+    } sound;
+    {
+        Locked lock(mutex);
+        if (number != turn) return;
+        status = Playing;
+    }
+    int16_t block[platform::SOUND_BLOCK * 2];
+    constexpr size_t SIZE = std::size(block);
+    for (size_t at = 0; at < clip.size(); at += SIZE) {
+        const bool last = number != turn;  // Stopped: one more block that fades out, so that it does not click.
+        for (size_t i = 0; i < SIZE; ++i) block[i] = at + i < clip.size() ? int16_t(last ? clip[at + i] * int(SIZE - i) / int(SIZE) : clip[at + i]) : int16_t(0);
+        if (!platform::playSound(sound.handle, block)) throw Refuse("the PS4 stopped the sound");
+        if (last) return;
+        progress = double(at) / double(clip.size());
     }
 }
 

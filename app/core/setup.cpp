@@ -77,10 +77,11 @@ std::string pluginVersion(const Bytes& file) {
     return "";
 }
 
-// Songs from this app, and the switches on its Settings page.
+// Songs from this app, as many as it installs, and the switches on its Settings page.
 static bool fitsThisApp(const Bytes& file) {
     Bytes elf = plainElf(file);
-    return elf.find("ORB_MODES_V1") != elf.npos && elf.find("ORB_NATIVE_MAPS_V1") != elf.npos && elf.find("ORB_SETTINGS_V1") != elf.npos;
+    return elf.find("ORB_MODES_V1") != elf.npos && elf.find("ORB_NATIVE_MAPS_V1") != elf.npos && elf.find("ORB_SETTINGS_V1") != elf.npos &&
+           elf.find("ORB_SONGS_500") != elf.npos;
 }
 
 // ---- plugins.ini -------------------------------------------------------------------------------
@@ -219,6 +220,25 @@ void fetchLatest(Http& http, SetupState& state) {
     if (manifest.get("schema").is(1)) return;  // From before the PS4 app: nothing newer.
     if (!manifest.get("schema").is(2)) throw Refuse("The newest OrBeats release needs a newer app. Get it from github.com/Wkrotik/Orbeats.");
     state.latestApp = manifest.at("app").at("version").str(), state.plugin.latest = manifest.at("plugin").at("version").str();
+}
+
+static const std::string NEWS = "/data/orbeats/updates.json";
+News loadNews() {
+    News out;
+    try {
+        if (auto raw = readFile(NEWS, 65536)) {
+            const Value file = parseJson(*raw);
+            if (const Value* at = file.find("checked"); at && at->integer()) out.checked = at->whole();
+            out.app = file.textOr("app", ""), out.told = file.textOr("told", "");
+        }
+    } catch (const Refuse& e) {
+        log(NEWS + " was not used: " + e.what());
+    }
+    return out;
+}
+void saveNews(const News& news) {
+    makeFolder("/data/orbeats");
+    replaceFile(NEWS, writeJson(Object{{"checked", news.checked}, {"app", news.app}, {"told", news.told}}));
 }
 
 }  // namespace orb

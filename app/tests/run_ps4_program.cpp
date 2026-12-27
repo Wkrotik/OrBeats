@@ -233,6 +233,24 @@ static int i_status() {
 }
 static int i_result(int* out) { return *out = 0, 0; }
 
+static std::atomic<int> soundOpen{0};
+static int a_open(int user, int port, int index, uint32_t length, uint32_t rate, uint32_t format) {
+    if (user != 255 || port || index || length != 1024 || rate != 48000 || format != 1 || soundOpen++) return ++failures, int(0x80260002);
+    return fprintf(stderr, "[system] sound opened\n"), 0x20000001;
+}
+static int a_output(int handle, const int16_t* block) {
+    static int heard = 0;
+    if (handle != 0x20000001 || !soundOpen) return ++failures, int(0x80260003);
+    if (!block) return fprintf(stderr, "[system] sound ended, %d blocks with sound\n", heard), heard = 0;
+    for (int i = 0; i < 2048; ++i)
+        if (block[i]) {
+            ++heard;
+            break;
+        }
+    return usleep(21'333), 2048;
+}
+static int a_close(int) { return --soundOpen, 0; }
+
 static int n_pool(const char*, int, int) { return 11; }
 static int n_resolver(const char*, int, int) { return 12; }
 static int n_lookup(int, const char* host, in_addr* out, int, int, int) {
@@ -256,7 +274,7 @@ static int n_send(int s, const void* p, size_t n, int) { return int(send(s, p, n
 static int n_receive(int s, void* p, size_t n, int) { return int(recv(s, p, n, 0)); }
 static int n_close(int s) { return close(s); }
 
-static const char* const MODULES[] = {"libkernel.sprx", "libSceVideoOut.sprx", "libSceUserService.sprx", "libScePad.sprx", "libSceSystemService.sprx", "libSceNet.sprx", "libSceCommonDialog.sprx", "libSceImeDialog.sprx", "libSceMove.sprx"};
+static const char* const MODULES[] = {"libkernel.sprx", "libSceVideoOut.sprx", "libSceUserService.sprx", "libScePad.sprx", "libSceSystemService.sprx", "libSceNet.sprx", "libSceCommonDialog.sprx", "libSceImeDialog.sprx", "libSceMove.sprx", "libSceAudioOut.sprx"};
 static int m_load(unsigned) { return 0; }
 static int m_list(int* out, size_t, size_t* count) {
     for (int i = 0; i < int(std::size(MODULES)); ++i) out[i] = 100 + i;
@@ -278,6 +296,7 @@ static const std::map<string, void*> SYSTEM{
 static const std::map<string, void*> SERVICES{
     F("sceVideoOutOpen", v_open), F("sceVideoOutSetBufferAttribute", v_attribute), F("sceVideoOutRegisterBuffers", v_register), F("sceVideoOutSetFlipRate", v_rate), F("sceVideoOutSubmitFlip", v_flip),
     F("sceVideoOutGetFlipStatus", v_status), F("sceUserServiceInitialize", u_start), F("sceUserServiceGetInitialUser", u_user), F("scePadInit", p_init), F("scePadOpen", p_open), F("scePadReadState", p_read),
+    F("sceAudioOutInit", s_ok), F("sceAudioOutOpen", a_open), F("sceAudioOutOutput", a_output), F("sceAudioOutClose", a_close),
     F("sceMoveInit", s_ok), F("sceMoveOpen", g_open), F("sceMoveReadStateLatest", g_read),
     F("sceSystemServiceHideSplashScreen", s_ok), F("sceSystemServiceLoadExec", s_exit), F("sceCommonDialogInitialize", s_ok), F("sceImeDialogInit", i_open), F("sceImeDialogGetStatus", i_status),
     F("sceImeDialogGetResult", i_result), F("sceImeDialogTerm", s_ok), F("sceNetInit", s_ok), F("sceNetPoolCreate", n_pool), F("sceNetResolverCreate", n_resolver), F("sceNetResolverStartNtoa", n_lookup),

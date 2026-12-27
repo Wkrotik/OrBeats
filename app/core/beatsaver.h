@@ -6,6 +6,7 @@ namespace orb {
 
 struct MapCard {
     std::string id, title, artist, mapper, hash, downloadUrl, coverUrl;
+    std::string previewUrl;           // A few seconds of the song: MP3, or our own WAV once it is installed.
     double bpm = 0, rating = 0;
     int seconds = 0, upvotes = 0, downvotes = 0;
     std::vector<std::string> charts;  // chartLabel(), in BeatSaver's order.
@@ -14,7 +15,7 @@ struct MapCard {
     bool playableWithMods = false;    // The same with the mods that the plugin has.
     Bytes details;                    // The full reply, stored next to an installed song.
 };
-MapCard parseCard(const Value& map);
+MapCard parseCard(const Value& map, bool withDetails = true);
 std::string chartLabel(const std::string& mode, const std::string& difficulty);  // "Expert+", "One Saber Hard"
 
 struct Search {
@@ -25,10 +26,20 @@ struct Search {
 struct SortName {
     const char *label, *key;
 };
-inline constexpr SortName SORTS[] = {{"Top rated", "Rating"}, {"Latest", "Latest"}, {"Curated", "Curated"}, {"Best match", "Relevance"}};
+inline constexpr SortName SORTS[] = {{"Top rated", "Rating"}, {"Latest", "Latest"}, {"Curated", "Curated"}, {"Best match", "Relevance"}, {"Playlists", ""}};
+inline constexpr int BEST_MATCH = 3, PLAYLISTS = 4;  // Best match needs words. Playlists are searched with searchLists().
 
 std::vector<MapCard> search(Http& http, const Search& query, int page);  // Empty after the last page. Unplayable maps are included.
 std::optional<MapCard> mapByKey(Http& http, const std::string& text);  // When the text is a BeatSaver key such as "1a0ba".
+
+// Playlists that people made on BeatSaver.
+struct ListCard {
+    std::string id, name, owner, coverUrl;
+    int maps = -1;  // Not always known.
+};
+std::vector<ListCard> searchLists(Http& http, const std::string& text, int page, bool& last);
+std::vector<MapCard> listMaps(Http& http, const std::string& id, int page, bool& last);  // 500 on a page. Maps that were deleted are left out.
+
 Files download(Http& http, const MapCard& map, const Http::Progress& progress);  // Unpacked and checked against its hash.
 Files openMap(Files all, const std::string& hash);  // The same checks for files that are already unpacked.
 std::string mapHash(const Files& files);

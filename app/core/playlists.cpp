@@ -72,11 +72,13 @@ std::vector<Pack> choosePacks(const std::vector<Installed>& songs, const std::ve
         // The game remembers the last pack by its ID, so it depends on the name only.
         if (!chosen.empty() && out.size() < MAX_PACKS) out.push_back({"orbeats_pack_" + sha256(kind + "\n" + name).substr(0, 8), name, std::move(chosen), kind == "playlist"});
     };
+    std::multimap<std::string, const Installed*> byMap;
+    for (const Installed& song : songs)
+        if (!song.mapId.empty()) byMap.emplace(song.mapId, &song);
     for (const Playlist& list : lists) {
         std::vector<const Installed*> chosen;
         for (const std::string& map : list.maps)
-            for (const Installed& song : songs)
-                if (!map.empty() && song.mapId == map) chosen.push_back(&song);
+            for (auto [at, end] = byMap.equal_range(map); at != end; ++at) chosen.push_back(at->second);
         add("playlist", list.name, std::move(chosen));
     }
     if (automatic && songs.size() > RECENT) {
@@ -88,7 +90,7 @@ std::vector<Pack> choosePacks(const std::vector<Installed>& songs, const std::ve
         std::map<std::string, std::vector<const Installed*>> found;
         for (const Installed& song : songs)
             for (const std::string& tag : song.tags)
-                if (std::string name = styleName(tag); !name.empty() && !contains(found[name], &song)) found[name].push_back(&song);
+                if (std::string name = styleName(tag); !name.empty() && (found[name].empty() || found[name].back() != &song)) found[name].push_back(&song);
         std::vector<std::pair<std::string, std::vector<const Installed*>>> order(found.begin(), found.end());
         std::stable_sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.second.size() > b.second.size(); });
         if (order.size() > MOST_STYLES) order.resize(MOST_STYLES);

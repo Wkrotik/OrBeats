@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstring>
 
+#include <orbis/AudioOut.h>
 #include <orbis/Net.h>
 
 #include "platform.h"
@@ -229,6 +230,39 @@ int platform::connectTo(const std::string& host, int port) {
 int platform::sendTo(int s, const void* data, size_t size) { return network->sceNetSend(s, data, size, 0); }
 int platform::receiveFrom(int s, void* data, size_t size) { return network->sceNetRecv(s, data, size, 0); }
 void platform::disconnect(int s) { network->sceNetSocketClose(s); }
+
+// ---- Sound -------------------------------------------------------------------------------------
+
+namespace {
+struct Speaker {
+    Module library{"libSceAudioOut", ORBIS_SYSMODULE_INTERNAL_AUDIOOUT};
+    ORB_BIND(library, sceAudioOutInit);
+    ORB_BIND(library, sceAudioOutOpen);
+    ORB_BIND(library, sceAudioOutOutput);
+    ORB_BIND(library, sceAudioOutClose);
+    Speaker() {
+        ORB_LOOKUP(library, sceAudioOutInit);
+        ORB_LOOKUP(library, sceAudioOutOpen);
+        ORB_LOOKUP(library, sceAudioOutOutput);
+        ORB_LOOKUP(library, sceAudioOutClose);
+        platform::log(format("sound: 0x%08x", unsigned(sceAudioOutInit())));  // An error when it is already running.
+    }
+};
+Speaker* speaker = nullptr;  // Kept until the app closes.
+}  // namespace
+
+int platform::openSound() {
+    if (!speaker) speaker = new Speaker;
+    // The main output belongs to the system (255), not to the player.
+    int sound = speaker->sceAudioOutOpen(255, ORBIS_AUDIO_OUT_PORT_TYPE_MAIN, 0, SOUND_BLOCK, 48000, ORBIS_AUDIO_OUT_PARAM_FORMAT_S16_STEREO);
+    if (sound < 0) throw Refuse(format("The PS4 could not play sound (error 0x%08x).", unsigned(sound)));
+    return sound;
+}
+bool platform::playSound(int sound, const int16_t* block) { return speaker->sceAudioOutOutput(sound, block) >= 0; }
+void platform::closeSound(int sound) {
+    speaker->sceAudioOutOutput(sound, nullptr);
+    speaker->sceAudioOutClose(sound);
+}
 
 // ---- Threads, time and the rest ----------------------------------------------------------------
 

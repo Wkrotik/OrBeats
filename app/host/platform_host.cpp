@@ -97,6 +97,22 @@ void* startThread(const char*, void* (*run)(void*), void* argument) {
 void waitForThread(void* thread) { pthread_join(reinterpret_cast<pthread_t>(thread), nullptr); }
 void sleepMs(int milliseconds) { usleep(useconds_t(milliseconds) * 1000); }
 
+// No sound here. What would be heard goes to $ORBEATS_SOUND, if that is set.
+static FILE* heard = nullptr;
+int openSound() {
+    if (const char* path = getenv("ORBEATS_SOUND")) heard = fopen(path, "ab");
+    return 1;
+}
+bool playSound(int, const int16_t* block) {
+    if (heard) fwrite(block, 4, SOUND_BLOCK, heard);
+    sleepMs(21);
+    return true;
+}
+void closeSound(int) {
+    if (heard) fclose(heard);
+    heard = nullptr;
+}
+
 int64_t unixTime() { return time(nullptr); }
 bool randomBytes(void* out, size_t size) { return getrandom(out, size, 0) == ssize_t(size); }
 std::string resource(const char* name) {

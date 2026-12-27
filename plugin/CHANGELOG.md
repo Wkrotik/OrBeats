@@ -2,6 +2,17 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.7.0 — room for 500 songs
+
+- Up to 500 songs instead of 64. The song list may be 1 MB and the list of packs 512 KB.
+- The game loads covers and previews itself, and only when they are shown, with the same loaders that it has for songs from files. The way to set
+  them up comes from Custom4Saber. Before, all of them were read into memory at the start. If the loaders are missing, the plugin does it as before,
+  for the newest 64 songs.
+- A song with a missing or damaged file is left out, with a notification. Before, all songs were missing.
+- The colours of songs are set up with one search for the game's environments instead of one for each song.
+- ScoreSaber uses the song list that is already loaded instead of a copy of its own.
+- Not tested on a PS4 yet.
+
 ## 0.6.0 — packs, mods and a faster start
 
 - The tab for your songs has more than one pack: all songs first, then the packs that the app writes to `additive/packs.bin`. A missing or damaged

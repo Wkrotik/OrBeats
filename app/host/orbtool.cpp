@@ -7,6 +7,7 @@
 #include <iterator>
 
 #include "app.h"
+#include "audio.h"
 #include "beatsaver.h"
 #include "check.h"
 #include "image.h"
@@ -167,6 +168,15 @@ static bool appCommand(const std::vector<std::string>& a) {
     } else if (verb == "library") {
         for (const Installed& s : loadInstalled())
             printf("%s | %s | %s | %s | %zu changes\n", s.entry.id.c_str(), s.entry.title.c_str(), s.mapId.c_str(), s.mapHash.c_str(), s.changes.size());
+    } else if (verb == "lists" && a.size() == 3) {
+        bool last = false;
+        for (const ListCard& l : searchLists(http, a[1], std::stoi(a[2]), last)) printf("%s | %s | %s | %d maps\n", l.id.c_str(), l.name.c_str(), l.owner.c_str(), l.maps);
+        printf("last %d\n", last);
+    } else if (verb == "list" && a.size() == 3) {
+        bool last = false;
+        const std::vector<MapCard> maps = listMaps(http, a[1], std::stoi(a[2]), last);
+        for (const MapCard& m : maps) printf("%s | %s | %s\n", m.id.c_str(), m.title.c_str(), m.previewUrl.c_str());
+        printf("last %d\n", last);
     } else if (verb == "remove" && a.size() >= 2) {
         printf("%zu\n", removeSongs({a.begin() + 1, a.end()}));
     } else if (verb == "packs" && a.size() == 1) {
@@ -247,9 +257,12 @@ int main(int argc, char** argv) {
         else if (a.size() == 3 && a[0] == "check-files") check(a[1], std::stoi(a[2]));
         else if (a.size() == 3 && a[0] == "cover") writeLocal(a[2], encodePng(squareImage(decodeImage(readLocal(a[1])), 512)));
         else if (a.size() == 5 && a[0] == "preview") writeLocal(a[4], previewWav(readLocal(a[1]), std::stod(a[2]), std::stod(a[3])));
-        else if (!a.empty() && a[0] == "ui") playApp({a.begin() + 1, a.end()});
+        else if (a.size() == 3 && a[0] == "clip") {
+            const std::vector<int16_t> clip = decodeClip(readLocal(a[1]));
+            writeLocal(a[2], Bytes(reinterpret_cast<const char*>(clip.data()), clip.size() * 2));
+        } else if (!a.empty() && a[0] == "ui") playApp({a.begin() + 1, a.end()});
         else if (!a.empty() && appCommand(a)) return 0;
-        else return fprintf(stderr, "usage: orbtool convert <out folder|-> <map>... | cover <in> <out> | preview <ogg> <start> <seconds> <out>\n"), 2;
+        else return fprintf(stderr, "usage: orbtool convert <out folder|-> <map>... | cover <in> <out> | preview <ogg> <start> <seconds> <out> | clip <mp3 or wav> <out>\n"), 2;
     } catch (const std::exception& e) {
         fprintf(stderr, "%s\n", e.what());
         return 1;

@@ -43,7 +43,7 @@ body:
     id: capacity
     attributes:
       label: Library size and measurements, if relevant
-      description: Number of custom songs, chart mix, startup time, memory reading/source (if measured), and the point of any failure. The released 64-song cap is an implementation bound, not a measured PS4 maximum. Do not disable guards or exceed your installed build's supported limit to fill this field.
+      description: Number of custom songs, chart mix, startup time, memory reading/source (if measured), and the point of any failure. The limit of 500 songs is set in the code, not measured on a PS4. Don't disable any checks to fill this field.
   - type: textarea
     id: evidence
     attributes:
