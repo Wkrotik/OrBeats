@@ -49,7 +49,7 @@ def bundle(objects):
     return head + pack('>QIII', len(head) + 20 + len(info) + len(file), len(info), len(info), 64) + info + file
 
 
-def notes():
+def notes(shader=None, intensity=0.):
     def ref(path):
         return {'m_PathID': path}
 
@@ -71,6 +71,16 @@ def notes():
                                        'm_TexEnvs': [('_BaseMap', {'m_Texture': ref(9), 'm_Scale': dict(x=1., y=1.), 'm_Offset': dict(x=0., y=0.)})]}}),
         9: (28, {'m_Width': 2, 'm_Height': 1, 'm_TextureFormat': 4, 'image data': bytes([50, 60, 70, 255, 0, 0, 0, 0])}),
     }
+    if shader:
+        material = objects[8][1]
+        material['m_Shader'] = ref(10)
+        saved = material['m_SavedProperties']
+        saved['m_Colors'].append(('_Diff', dict(r=0.25, g=0.5, b=0.125, a=0.)))
+        saved['m_Floats'].append(('_StarMapIntensity', intensity))
+        saved['m_TexEnvs'][0] = ('_StarMapTex', saved['m_TexEnvs'][0][1])
+        props = ['_Color', '_Diff', '_StarMapIntensity', '_StarMapTex', '_Mode']
+        objects[10] = 48, {'m_ParsedForm': {'m_Name': shader, 'm_PropInfo': {'m_Props': [{'m_Name': p} for p in props]},
+                                            'm_SubShaders': [{'m_Passes': [{'m_State': {'culling': {'val': 2.}}}]}]}}
     for i, name in enumerate(names):
         path = 100 + 2 * i
         objects[path] = game_object(name, path + 1, 6, 7)

@@ -564,6 +564,19 @@ def test_convert_models(console, tmp_path, original, expected):
     assert "error" not in report and bsm.differences(bsm.read(tmp_path / f"{original}.bsm"), bsm.read(MODELS / f"{expected}.bsm")) == []
 
 
+@pytest.mark.parametrize('shader,intensity,rgb', [('BeatSaber P/Complete', 0., (0.25, 0.5, 0.125)),
+                                                  ('BeatSaber/Cosmic Fresnel', 0., (1., 1., 1.)),
+                                                  ('BeatSaber/Cosmic Fresnel', 1., (1., 1., 1.))])
+def test_shader_properties(console, tmp_path, shader, intensity, rgb):
+    raw = tmp_path / 'material.bloq'
+    raw.write_bytes(unity_fixture.notes(shader, intensity))
+    console.run('bsm', tmp_path, raw)
+    model = bsm.read(tmp_path / 'material.bloq.bsm')
+    assert len(model['pictures']) == int(intensity)
+    if not intensity:
+        assert all(m[5:] == (*rgb, 1.) for m in model['materials'])
+
+
 def test_note_models(console):
     console.setup("plugin")
     # A saber of the same name must not hide the original or receive the note selection.

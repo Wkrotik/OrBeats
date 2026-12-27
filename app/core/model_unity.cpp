@@ -545,7 +545,9 @@ struct Prefab {
         auto on = [&](std::string_view key) { return has(key) ? number(key, 0) : 0; };
         const Value* color = has("_Color") ? pick(colors, "_Color") : nullptr;
         if (!color && (color = pick(colors, "_TintColor"))) look.twice = true;
-        const bool named = color || !hasShader;
+        // Complete stores its diffuse tint in _Diff; the fourth component isn't opacity.
+        const Value* diffuse = shader == "beatsaber p/complete" && has("_Diff") ? pick(colors, "_Diff") : nullptr;
+        const bool named = diffuse || color || !hasShader;
         look.colored = has("_Color");
         for (auto& [key, value] : colors)  // Such as _CloudColor or _Color0.
             if (!color && has(key) && lower(key).find("color") != key.npos) color = value;
@@ -556,6 +558,10 @@ struct Prefab {
         else m.custom = on("_Glow") > 0 || on("_Bloom") > 0;
         m.glow = std::clamp(on("_Glow"), 0.0, 1.0);
         m.color = color ? shown(rgba(*color)) : WHITE;
+        if (diffuse) {
+            auto tint = shown(rgba(*diffuse));
+            for (size_t i = 0; i < 3; ++i) m.color[i] *= tint[i];
+        }
         if (into == 1) m.kind = BSM_ADD;
         else if (into != 0) m.kind = BSM_BLEND;
         else if (m.glow > 0 || shader.find("unlit") != shader.npos) m.kind = BSM_GLOW;
@@ -563,6 +569,9 @@ struct Prefab {
         bool solid = !clear && (m.kind == BSM_MATTE || m.kind == BSM_GLOW);
         if (model.kind == CHARACTER) m.custom = 0;
         for (const char* name : MAIN_TEXTURE) {
+            if ((!strcmp(name, "_starmaptex") && has("_StarMapIntensity") && number("_StarMapIntensity", 1) <= 0) ||
+                (!strcmp(name, "_cosmicfieldtex") && has("_CosmicFieldIntensity") && number("_CosmicFieldIntensity", 1) <= 0) ||
+                (!strcmp(name, "_maintexture") && has("_MainTextureIntensity") && number("_MainTextureIntensity", 1) <= 0)) continue;
             const Value* t = nullptr;
             for (auto& [key, value] : tex)
                 if (lower(key) == name && has(key) && target(value->find("m_Texture"))) t = value;
@@ -601,7 +610,7 @@ struct Prefab {
                 }
         if (!solid && !clear) m.color[3] *= edges(has, number, shader);
         // What a shader makes up by itself, such as a sky, would only be a plain colour here.
-        look.unknown = solid && hasShader && m.tex < 0 && !named && shader.find("standard") == shader.npos;
+        look.unknown = hasShader && m.tex < 0 && !named && (solid || shader.find("raymarching/") != shader.npos) && shader.find("standard") == shader.npos;
     }
     // Colours can be brighter than white. All parts get darker together then, because the hue would change otherwise.
     static std::array<double, 4> shown(std::array<double, 4> c) {
