@@ -4,6 +4,7 @@
 #include <cmath>
 #include <memory>
 
+#include "platform.h"
 #include "miniz.h"
 #include "stb_image.h"
 
@@ -29,14 +30,20 @@ static int orientation(std::string_view jpeg) {
     return 1;
 }
 
+// stb_image writes a global failure string in the GIF header even with failure strings disabled.
+static platform::Mutex gifLock;
+
 Image decodeImage(std::string_view file) {
     bool jpeg = startsWith(file, "\xFF\xD8"), png = startsWith(file, "\x89PNG"), gif = startsWith(file, "GIF8");
     if ((!jpeg && !png && !gif) || file.size() > 32 << 20) throw Refuse("the cover is not a supported PNG, JPEG or GIF image");
     auto* data = reinterpret_cast<const uint8_t*>(file.data());
     int w = 0, h = 0, channels = 0;
+    std::optional<platform::Locked> lock;
+    if (gif) lock.emplace(gifLock);
     if (!stbi_info_from_memory(data, int(file.size()), &w, &h, &channels) || w < 1 || h < 1 || std::max(w, h) > 4096)
         throw Refuse("the cover image is damaged or larger than 4096 pixels");
     std::unique_ptr<uint8_t, void (*)(void*)> pixels(stbi_load_from_memory(data, int(file.size()), &w, &h, &channels, 3), stbi_image_free);
+    lock.reset();
     if (!pixels) throw Refuse("the cover image is damaged");
     int turn = 1;
     try {
@@ -112,6 +119,8 @@ Bytes encodePng(const Image& image) {
 }
 
 Texture decodePicture(std::string_view file) {
+    std::optional<platform::Locked> lock;
+    if (startsWith(file, "GIF8")) lock.emplace(gifLock);
     auto* data = reinterpret_cast<const uint8_t*>(file.data());
     int w = 0, h = 0, channels = 0;
     if (file.size() > 64 << 20 || !stbi_info_from_memory(data, int(file.size()), &w, &h, &channels) || w < 1 || h < 1 || std::max(w, h) > 8192)

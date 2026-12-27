@@ -293,10 +293,15 @@ void* platform::startThread(const char* name, void* (*run)(void*), void* argumen
     OrbisPthreadAttr attributes;
     OrbisPthread thread;
     int code = scePthreadAttrInit(&attributes);
-    if (code >= 0) code = scePthreadAttrSetstacksize(&attributes, 2 << 20);
-    if (code >= 0) code = scePthreadCreate(&thread, &attributes, run, argument, name);
+    if (code >= 0) {
+        code = scePthreadAttrSetstacksize(&attributes, 2 << 20);
+        if (code >= 0) {
+            scePthreadAttrSetaffinity(&attributes, 0x3F);  // Any of the six app cores; keep the system default if refused.
+            code = scePthreadCreate(&thread, &attributes, run, argument, name);
+        }
+        scePthreadAttrDestroy(&attributes);
+    }
     if (code < 0) throw Refuse(format("The PS4 could not start a thread (error 0x%08x).", unsigned(code)));
-    scePthreadAttrDestroy(&attributes);
     static_assert(sizeof(OrbisPthread) == sizeof(void*));
     return reinterpret_cast<void*>(thread);
 }
@@ -308,6 +313,7 @@ int64_t platform::unixTime() {
     sceKernelGettimeofday(&now);
     return int64_t(now.tv_sec);
 }
+int64_t platform::milliseconds() { return int64_t(sceKernelGetProcessTime() / 1000); }
 bool platform::randomBytes(void* out, size_t size) {
     static const int NAME[] = {1, 37};  // kern.arandom
     auto* to = static_cast<uint8_t*>(out);

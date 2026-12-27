@@ -66,10 +66,7 @@ static constexpr size_t MOST = 160;  // In each folder: 100 MB altogether at the
 static constexpr char MARK[] = "ORBPIC1\n";
 
 static std::string nameOf(const std::string& address, int size) { return "/" + sha256(address).substr(0, 32) + format("-%d", size); }
-static Mutex& guard() {
-    static Mutex mutex;
-    return mutex;
-}
+static Mutex guard;
 
 static void store(const std::string& name, const Bytes& file) {  // The caller holds the guard.
     static size_t count = listFolder(NEW).size();
@@ -87,7 +84,7 @@ std::optional<Image> keptPicture(const std::string& address, int size) {
     const std::string name = nameOf(address, size);
     const size_t bytes = sizeof MARK - 1 + size_t(size) * size_t(size) * 3;
     try {
-        Locked lock(guard());
+        Locked lock(guard);
         auto file = readFile(NEW + name, bytes);
         const bool old = !file;
         if (old) file = readFile(OLD + name, bytes);
@@ -107,7 +104,7 @@ std::optional<Image> keptPicture(const std::string& address, int size) {
 void keepPicture(const std::string& address, int size, const Image& image) {
     if (image.width != size || image.height != size) return;
     try {
-        Locked lock(guard());
+        Locked lock(guard);
         store(nameOf(address, size), MARK + Bytes(reinterpret_cast<const char*>(image.rgb.data()), image.rgb.size()));
     } catch (const Refuse& e) {  // A full disk is no reason to show nothing.
         log("a picture was not kept: " + std::string(e.what()));

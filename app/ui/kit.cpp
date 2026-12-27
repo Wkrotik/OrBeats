@@ -95,7 +95,7 @@ void Kit::scrollDialog(double seconds) {
 
 int Kit::key(Canvas& c, Button button, int x, int y) {
     if (button >= L1) {
-        const char* label = button == L1 ? (moveInUse ? "SELECT" : "L1") : button == R1 ? (moveInUse ? "START" : "R1") : button == L2 ? "L2" : "R2";
+        const char* label = button == L1 ? (moveInUse ? "SELECT" : "L1") : button == R1 ? (moveInUse ? "START" : "R1") : button == L2 ? "L2" : button == R2 ? "R2" : "OPTIONS";
         int width = Canvas::measure(bold, 20, label) + 22;
         c.outline({x, y - 16, width, 32}, MUTED, 8, 2);
         c.text(bold, 20, x + 11, y + 7, label, INK);
@@ -353,6 +353,7 @@ void Grid::draw(Kit& kit, Canvas& c, const std::vector<GridCard>& list, bool foc
                 if (*card.marked) c.fill({x, y, COVER, COVER}, 0x554A9DFF, 12);
                 c.ring(bx, by, 22, 0, BACKGROUND);
                 c.ring(bx, by, 19, *card.marked ? 0.f : 3.f, *card.marked ? BLUE : INK);
+                kit.badge(c, float(x + 30), by, 17, card.fit);  // Makes room for the mark.
                 if (*card.marked) c.line(bx - 8, by, bx - 2, by + 7, 5, ON_BLUE), c.line(bx - 2, by + 7, bx + 8, by - 7, 5, ON_BLUE);
             } else {
                 kit.badge(c, bx, by, 17, card.fit);

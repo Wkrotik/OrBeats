@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "importer.h"
+#include "library.h"
 
 namespace orb {
 
@@ -53,7 +54,7 @@ Verdict checkFiles(const Files& files, int seconds, unsigned mods, const std::fu
 // ---- Reading parts of a zip file ---------------------------------------------------------------------
 
 namespace {
-struct Entry {
+struct ZipEntry {
     std::string name, record;  // The record is its line in the zip's list of files.
     size_t from, to;           // Where it is in the zip.
 };
@@ -61,9 +62,9 @@ constexpr const char* DAMAGED = "the map download is damaged";
 }  // namespace
 
 // A small zip with only these files, so the usual unpacking code and its checks do the rest.
-static Files unpack(const std::vector<const Entry*>& entries, const std::map<const Entry*, Bytes>& data) {
+static Files unpack(const std::vector<const ZipEntry*>& entries, const std::map<const ZipEntry*, Bytes>& data) {
     Bytes zip, list;
-    for (const Entry* e : entries) {
+    for (const ZipEntry* e : entries) {
         Bytes record = e->record;
         uint32_t at = uint32_t(zip.size());
         memcpy(&record[42], &at, 4);
@@ -84,21 +85,21 @@ std::optional<Verdict> checkMap(Http& http, const MapCard& map, unsigned mods) {
     if (close == end->data.npos) throw Refuse(DAMAGED);
     size_t count = readLe<uint16_t>(end->data, close + 10), listSize = readLe<uint32_t>(end->data, close + 12), listAt = readLe<uint32_t>(end->data, close + 16);
     if (listAt < end->from || listAt + listSize > end->from + close || count > 1000) throw Refuse(DAMAGED);  // Maps have few files.
-    std::vector<Entry> entries;
+    std::vector<ZipEntry> entries;
     for (size_t at = listAt - end->from; entries.size() < count;) {
         size_t name = readLe<uint16_t>(end->data, at + 28), size = 46 + name + readLe<uint16_t>(end->data, at + 30) + readLe<uint16_t>(end->data, at + 32);
         if (end->data.compare(at, 4, "PK\1\2") || at + size > close) throw Refuse(DAMAGED);
         entries.push_back({end->data.substr(at + 46, name), end->data.substr(at, size), readLe<uint32_t>(end->data, at + 42), listAt});
         at += size;
     }
-    std::vector<Entry*> sorted;
-    for (Entry& e : entries) sorted.push_back(&e);
-    std::sort(sorted.begin(), sorted.end(), [](Entry* a, Entry* b) { return a->from < b->from; });
+    std::vector<ZipEntry*> sorted;
+    for (ZipEntry& e : entries) sorted.push_back(&e);
+    std::sort(sorted.begin(), sorted.end(), [](ZipEntry* a, ZipEntry* b) { return a->from < b->from; });
     for (size_t i = 0; i + 1 < sorted.size(); ++i) sorted[i]->to = sorted[i + 1]->from;
 
     // Every wanted file, with neighbours in one request.
-    auto fetch = [&](const std::vector<const Entry*>& wanted, size_t limit) {
-        std::map<const Entry*, Bytes> data;
+    auto fetch = [&](const std::vector<const ZipEntry*>& wanted, size_t limit) {
+        std::map<const ZipEntry*, Bytes> data;
         for (size_t i = 0; i < wanted.size();) {
             size_t last = i;
             while (last + 1 < wanted.size() && wanted[last + 1]->from < wanted[last]->to + 32768) ++last;
@@ -116,12 +117,12 @@ std::optional<Verdict> checkMap(Http& http, const MapCard& map, unsigned mods) {
         }
         return unpack(wanted, data);
     };
-    std::vector<const Entry*> charts;
-    for (Entry* e : sorted)
+    std::vector<const ZipEntry*> charts;
+    for (ZipEntry* e : sorted)
         if (endsWith(lower(e->name), ".dat")) charts.push_back(e);
     if (charts.empty()) return Verdict{Fit::No, {"the download does not hold exactly one map"}};
     Files files = fetch(charts, 60'000'000);
-    for (const Entry& e : entries)
+    for (const ZipEntry& e : entries)
         if (!endsWith(e.name, "/")) files.emplace(e.name, "");  // Only their names are needed.
     try {
         files = openMap(std::move(files), map.hash);
@@ -131,7 +132,7 @@ std::optional<Verdict> checkMap(Http& http, const MapCard& map, unsigned mods) {
     return checkFiles(files, map.seconds, mods, [&] {
         MapSource source(files);
         const Value& name = source.isV4() ? source.info.at("audio").at("songFilename") : source.info.at("_songFilename");
-        for (const Entry& e : entries)
+        for (const ZipEntry& e : entries)
             if (std::string base = "/" + lower(e.name); endsWith(base, "/" + lower(name.str()))) return fetch({&e}, 100'000'000).begin()->second;
         throw Refuse(DAMAGED);
     });
@@ -166,7 +167,7 @@ void Verdicts::save() const {
     }
     platform::makeFolder(ORB_HOME);
     try {
-        platform::writeFile(STORE, writeJson(Object{{"app", APP_VERSION}, {"mods", int64_t(mods)}, {"maps", std::move(maps)}}));
+        replaceFile(STORE, writeJson(Object{{"app", APP_VERSION}, {"mods", int64_t(mods)}, {"maps", std::move(maps)}}));
     } catch (const Refuse& e) {
         platform::log(e.what());  // They are checked again next time.
     }

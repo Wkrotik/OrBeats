@@ -516,11 +516,13 @@ bool hasModData(const Value& chart) {
     }
     return false;
 }
+// Construct before the workers start: the PS4 build has no guards on function-local statics.
+const Names V2{"_notes", "_obstacles", "_events", "_sliders", "_waypoints"};
+const Names V3{"bpmEvents", "rotationEvents", "colorNotes", "bombNotes", "obstacles", "sliders", "burstSliders", "waypoints", "basicBeatmapEvents",
+               "colorBoostBeatmapEvents", "lightColorEventBoxGroups", "lightRotationEventBoxGroups", "lightTranslationEventBoxGroups"};
+
 // The chart as it was made. The game's loader looks for the version at the very start and expects every list, and the plugin looks for the mods.
 Value withMods(const Value& chart, const std::string& mods) {
-    static const Names V2{"_notes", "_obstacles", "_events", "_sliders", "_waypoints"};
-    static const Names V3{"bpmEvents", "rotationEvents", "colorNotes", "bombNotes", "obstacles", "sliders", "burstSliders", "waypoints", "basicBeatmapEvents",
-                          "colorBoostBeatmapEvents", "lightColorEventBoxGroups", "lightRotationEventBoxGroups", "lightTranslationEventBoxGroups"};
     const bool old = chart.has("_version");
     const char *key = old ? "_version" : "version", *words = old ? "_specialEventsKeywordFilters" : "basicEventTypesWithKeywords";
     std::string version = versionOf(chart, key);

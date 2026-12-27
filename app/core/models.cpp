@@ -122,6 +122,8 @@ std::string convertOwnModel(const OwnModel& model) {
     auto original = readFile(model.original, 400'000'000);
     if (!original) throw Refuse("The file is gone.");
     const ModelFile made = convertModel(model.original.substr(model.original.find_last_of('/') + 1), *original);
+    // Several originals can have the same base name (or the same first 60 bytes).
+    if (exists(pathOf(made.kind, model.file, ".bsm"))) throw Refuse("a converted model with this name already exists");
     store(made.kind, model.file, made, factsOf("", made.name.empty() ? model.name : made.name, made.author, made.missing), "");
     return model.file;
 }

@@ -3,7 +3,7 @@
 What the app writes is read back with the plugin's own code. The songs are made from sample-map, which belongs to this project.
 ORBEATS_ONLINE=1 adds the tests that ask BeatSaver and GitHub.
 """
-import array, base64, hashlib, json, os, re, shutil, struct, subprocess, time, urllib.parse, urllib.request, wave
+import array, base64, hashlib, io, json, os, re, shutil, struct, subprocess, time, urllib.parse, urllib.request, wave, zipfile
 from pathlib import Path
 
 import pytest
@@ -28,6 +28,8 @@ class Console:
 
     def run(self, *args, fails=None, mods=0):
         env = os.environ | {"ORBEATS_ROOT": str(self.root), "ORBEATS_ASSETS": str(APP / "build/assets"), "ORBEATS_MOD_SOURCE": "/data/repo/"} | {"ORBEATS_MODS": str(mods)}
+        if not env.get("ORBEATS_ONLINE"):
+            env["ORBEATS_HTTP_FIXTURES"] = "1"
         done = subprocess.run([APP / "build/host/orbtool", *map(str, args)], capture_output=True, text=True, env=env, timeout=200)
         noise = "\n".join(line for line in done.stderr.splitlines() if not line.startswith("[app]"))
         if fails is None:
@@ -465,14 +467,84 @@ def test_packs(console, reader, maps):
 INSTALLED = ["ui", "done", "up", "right", "right", "cross", "down", "done"]  # The third view of Maps.
 
 
-@online
-def test_selection(console, reader, maps):
+def test_parallel():
+    subprocess.run([APP / "build/host/parallel_test"], check=True, timeout=20)
+
+
+@pytest.fixture
+def reply(console, monkeypatch):
+    monkeypatch.setenv("ORBEATS_HTTP_FIXTURES", "1")
+    folder = console.root / "data/http"
+    folder.mkdir()
+
+    def put(url, body, part=""):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        key = hashlib.sha256((url + "\n" + part).encode()).hexdigest()
+        (folder / key).write_bytes(body)
+    return put
+
+
+def map_replies(reply, maps, broken=False):
+    cards = []
+    for folder in maps:
+        url = f"https://cdn.beatsaver.com/{folder.name}.zip"
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as archive:
+            for p in folder.iterdir():
+                if not (broken and folder.name == "1d" and p.name == "cover.png"):
+                    archive.write(p, p.name)
+        data = raw.getvalue()
+        assert len(data) <= 65536
+        reply(url, f"bytes 0-{len(data) - 1}/{len(data)}\n".encode() + data, "-65536")
+        reply(url, b"damaged" if broken and folder.name == "1b" else data)
+        cards.append({"id": folder.name, "metadata": {"songName": folder.name, "duration": 10},
+                      "versions": [{"hash": original_hash(folder), "downloadURL": url, "diffs": [{"me": True}]}]})
+    reply("https://api.beatsaver.com/search/text/0?q=&sortOrder=Rating", {"docs": cards + [cards[0]]})
+    reply("https://api.beatsaver.com/search/text/1?q=&sortOrder=Rating", {"docs": []})
+    return cards
+
+
+def test_selected_maps(console, maps, reader, reply):
+    console.setup("plugin")
+    (console.own / "mods").mkdir(exist_ok=True)
+    (console.own / "mods/mapping-extensions.prx").write_bytes(b"installed")
+    cards = map_replies(reply, maps, broken=True)
+    # Choose only fully playable maps. One bad download and one bad cover must not stop the rest.
+    console.run("ui", "wait", "options", "triangle", "square", "right", "cross", "done")
+    assert reader(console)[1] == [original_hash(maps[i]) for i in (0, 4)]
+    cache = json.loads((console.own / "checked-maps.json").read_text())
+    assert cache["mods"] == 2 and len(cache["maps"]) == len(cards)
+    assert {row["map"] for row in cache["maps"] if row["fit"] == 2} == {original_hash(maps[2])}
+    # Keep installed songs untouched; the rest arrive in grid order, including the changed map.
+    map_replies(reply, maps)
+    console.run("ui", "wait", "options", "triangle", "square", "cross", "done")
+    assert reader(console)[1] == [original_hash(maps[i]) for i in (0, 4, 1, 2, 3)]
+    assert not list(console.own.rglob("*.orbeats-new"))
+
+
+def test_batch_playlist(console, maps, reader, reply):
+    console.setup("plugin")
+    (console.own / "mods").mkdir(exist_ok=True)
+    (console.own / "mods/mapping-extensions.prx").write_bytes(b"installed")
+    cards = map_replies(reply, maps)
+    console.run("install", maps[0])
+    reply("https://api.beatsaver.com/playlists/search/0?q=&order=Curated", {"docs": [{"playlistId": 7, "name": "Local"}]})
+    reply("https://api.beatsaver.com/playlists/search/1?q=&order=Curated", {"docs": []})
+    reply("https://api.beatsaver.com/playlists/id/7/0", {"maps": [{"map": c} for c in cards]})
+    reply("https://api.beatsaver.com/playlists/id/7/1", {"maps": []})
+    console.run("ui", "wait", "r2", "done", "cross", "wait", "square", "cross", "done")
+    assert reader(console)[1] == list(map(original_hash, maps))
+    assert json.loads((console.own / "playlists.json").read_text())["playlists"] == [{"name": "Local", "maps": [m.name for m in maps]}]
+
+
+def test_selection(console, reader, maps, reply):
     console.run("ui", "done", "cross", "done")  # A new console opens on Setup, where one press does everything.
     assert console.setup()["ready"]
     for folder in maps[:4]:
         console.run("install", folder)
     ids = reader(console)[0]
-    console.run(*INSTALLED, "square", "right", "cross", "square", "down", "cross", "cross", "done")
+    console.run(*INSTALLED, "options", "right", "cross", "square", "down", "cross", "cross", "done")
     assert reader(console)[0] == ids[:2]  # The newest songs come first in the library.
     console.run(*INSTALLED, "square", "triangle", "square", "down", "cross", "right", "cross", "done")  # Cancel.
     assert reader(console)[0] == ids[:2]
@@ -489,6 +561,29 @@ def test_convert_models(console, tmp_path, original, expected):
     """The expected files come from the former converter in Python, which the first models in the game were made with."""
     report = json.loads(console.run("bsm", tmp_path, MODELS / original))
     assert "error" not in report and bsm.differences(bsm.read(tmp_path / f"{original}.bsm"), bsm.read(MODELS / f"{expected}.bsm")) == []
+
+
+def test_selected_models(console, reply):
+    console.setup("plugin")
+    cards = []
+    for i, source in enumerate(("clone.reesaber", "effects.json"), 1):
+        data = (MODELS / source).read_bytes()
+        url = f"https://beatmods.com/files/{i}/{source}"
+        reply(url, data)
+        cards.append({"id": i, "type": "saber_saber", "name": "Same", "uploader": {}, "downloadUrl": url,
+                      "fileHash": hashlib.md5(data).hexdigest(), "fileSize": len(data)})
+    reply("https://beatmods.com/api/v3/assets?type=saber_saber&page=1&limit=60", {"assets": cards, "total": 2})
+    page = ["ui", "done", "r1", "done"]
+    console.run(*page, "options", "triangle", "square", "done")
+    folder = console.own / "models/sabers"
+    assert sorted(p.name for p in folder.glob("*.bsm")) == ["Same 2.bsm", "Same.bsm"]
+    console.run(*page, "r2", "options", "triangle", "square", "cross", "done")
+    assert not list(folder.glob("*.bsm"))
+    for source in ("clone.reesaber", "effects.json"):
+        shutil.copy(MODELS / source, folder / source)
+    console.run(*page, "r2", "options", "triangle", "square", "cross", "done")
+    assert sorted(p.name for p in folder.glob("*.bsm")) == ["clone.bsm", "effects.bsm"]
+    assert (folder / "clone.reesaber").exists() and (folder / "effects.json").exists()
 
 
 def test_damaged_models(console):
@@ -645,6 +740,35 @@ def test_mod_repository(console):
     console.run("remove-mod", "../orbeats", fails="not a mod")
 
 
+def test_selected_mods(console, reply):
+    console.setup("plugin")
+    before = console.ini.read_bytes()
+    mod_repository(console, version="2.0.0")
+    console.run("add-mod", "sample")
+    row = mod_repository(console)
+    index = console.root / "data/repo/index.json"
+    rows = json.loads(index.read_text())["mods"]
+    rows += [row | {"id": "first", "name": "First", "warning": "For debugging only."},
+             row | {"id": "broken", "sha256": "0" * 64}, row | {"id": "last", "name": "Last"}, row | {"id": "first"}]
+    index.write_text(json.dumps({"schema": 1, "mods": rows}))
+    assert console.run("find-mods").count("first | ") == 1
+    page = ["ui", "done", "r1", "r1", "done"]
+    choose = ["options", "triangle", "square"]
+    console.run(*page, *choose, "circle", "done")  # Cancel the warning, including all other installs.
+    assert console.run("mods") == "sample | Sample | 2.0.0\n"
+    console.run(*page, *choose, "cross", "done")
+    assert console.run("mods").splitlines() == ["first | First | 1.0.0", "last | Last | 1.0.0", "sample | Sample | 2.0.0"]
+    assert (console.own / "mods/sample.prx").read_bytes() == b"mod 2.0.0"  # No downgrade.
+    assert not list((console.own / "mods").glob("broken.*"))
+    mod_repository(console, version="2.1.0")
+    console.run(*page, "r2", *choose, "cross", "done")  # Update only the mod that has an update.
+    assert (console.own / "mods/sample.prx").read_bytes() == b"mod 2.1.0"
+    console.run(*page, "r2", *choose, "circle", "done")
+    assert len(console.run("mods").splitlines()) == 3
+    console.run(*page, "r2", *choose, "cross", "done")
+    assert console.ini.read_bytes() == before and console.run("mods") == "" and console.plugin.exists()
+
+
 def test_damaged_mod_lists(console):
     console.setup("plugin")
     for text in ("", "[]", '{"schema": 2, "mods": []}', '{"schema": 1}', '{"schema": 1, "mods": {}}', '{"schema": 1, "mods": [1, null, {"id": 3}]}'):
@@ -708,8 +832,7 @@ def test_stage_of_a_map(console, tmp_path):
     assert not (console.songs / "stages.txt").exists()
 
 
-@online
-def test_playlists(console, reader, maps):
+def test_playlists(console, reader, maps, reply):
     console.setup("plugin")
     for folder in maps:
         console.run("install", folder)

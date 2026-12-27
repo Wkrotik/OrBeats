@@ -5,7 +5,7 @@
 
 namespace orb {
 
-enum Button : uint32_t { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, CROSS = 16, CIRCLE = 32, SQUARE = 64, TRIANGLE = 128, L1 = 256, R1 = 512, L2 = 1024, R2 = 2048 };
+enum Button : uint32_t { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, CROSS = 16, CIRCLE = 32, SQUARE = 64, TRIANGLE = 128, L1 = 256, R1 = 512, L2 = 1024, R2 = 2048, OPTIONS = 4096 };
 constexpr uint32_t ARROWS = UP | DOWN | LEFT | RIGHT;
 
 namespace look {

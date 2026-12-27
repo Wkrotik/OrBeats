@@ -49,12 +49,12 @@ void savePlaylists(const std::vector<Playlist>& lists) {
 // ---- Styles ------------------------------------------------------------------------------------
 
 // BeatSaver's tags also say how a map plays, which is not a style of music: an empty name.
+static const std::map<std::string, const char*> NAMES = {
+    {"accuracy", ""}, {"ai", ""}, {"balanced", ""}, {"challenge", ""}, {"dance-style", ""}, {"fitness", ""}, {"poodle", ""}, {"speed", ""}, {"tech", ""},
+    {"classical-orchestral", "Classical"}, {"comedy-meme", "Comedy"}, {"drum-and-bass", "Drum and Bass"}, {"folk-acoustic", "Folk and Acoustic"},
+    {"funk-disco", "Funk and Disco"}, {"hip-hop-rap", "Hip Hop and Rap"}, {"j-pop", "J-Pop"}, {"j-rock", "J-Rock"}, {"k-pop", "K-Pop"}, {"kids-family", "Kids and Family"},
+    {"rb", "R&B"}, {"tv-movie-soundtrack", "TV and Movies"}, {"video-game-soundtrack", "Video Games"}};
 static std::string styleName(const std::string& tag) {
-    static const std::map<std::string, const char*> NAMES = {
-        {"accuracy", ""}, {"ai", ""}, {"balanced", ""}, {"challenge", ""}, {"dance-style", ""}, {"fitness", ""}, {"poodle", ""}, {"speed", ""}, {"tech", ""},
-        {"classical-orchestral", "Classical"}, {"comedy-meme", "Comedy"}, {"drum-and-bass", "Drum and Bass"}, {"folk-acoustic", "Folk and Acoustic"},
-        {"funk-disco", "Funk and Disco"}, {"hip-hop-rap", "Hip Hop and Rap"}, {"j-pop", "J-Pop"}, {"j-rock", "J-Rock"}, {"k-pop", "K-Pop"}, {"kids-family", "Kids and Family"},
-        {"rb", "R&B"}, {"tv-movie-soundtrack", "TV and Movies"}, {"video-game-soundtrack", "Video Games"}};
     if (auto known = NAMES.find(tag); known != NAMES.end()) return known->second;
     std::string name = playlistName(tag);
     bool start = true;

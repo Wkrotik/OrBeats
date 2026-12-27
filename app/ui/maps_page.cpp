@@ -37,16 +37,16 @@ bool MapsPage::loading() { return checks.working(); }
 
 void MapsPage::left() {
     map.reset(), player.stop();
-    selecting = false, marked.clear(), top.active = false;
+    selection.stop(), top.active = false;
 }
 void MapsPage::openView(View next) {
     if (next == view) return;
-    view = next, selecting = false, marked.clear();
+    view = next, selection.stop();
     if (view == LISTS && !finder().number) startSearch(finder());
 }
 
 std::vector<BarItem> MapsPage::views() {
-    if (map || selecting || (view != INSTALLED && finder().openList)) return {};
+    if (map || selection.on || (view != INSTALLED && finder().openList)) return {};
     return bar();
 }
 std::vector<BarItem> MapsPage::bar() {
@@ -90,7 +90,10 @@ void MapsPage::update(double seconds) {
     Finder& f = finder();
     if (!map) player.stop();
     kit.dirty |= player.state() != Player::Silent;
-    if (checks.changed()) refreshShown(finders[0]), refreshShown(finders[1]), kit.dirty = true;
+    if (checks.changed()) {
+        refreshShown(finders[0]), refreshShown(finders[1]), kit.dirty = true;
+        if (view != INSTALLED && selection.on) selection.keep(foundCards().ids);
+    }
     // More for scrolling on. Of a playlist, everything that can be installed.
     if (view != INSTALLED && f.results.error.empty() && (f.openList && f.results.found.size() < MAX_SONGS ? true : f.results.grid.focus + 3 * COLUMNS >= resultCount())) loadMore(f);
     (view == INSTALLED ? shelf : f.results.grid).update(kit, seconds);
@@ -120,6 +123,17 @@ void MapsPage::pressMap(uint32_t button) {
 void MapsPage::pressFinder(uint32_t button) {
     Finder& f = finder();
     const int count = resultCount();
+    if (!showsLists() && (selection.on || button == OPTIONS)) {
+        const auto cards = foundCards();
+        const auto install = [&] {
+            std::vector<MapCard> chosen;
+            for (const MapCard& card : f.results.found)
+                if (selection.marked.count(card.id)) chosen.push_back(card);
+            askInstall(chosen, "");
+        };
+        if (selection.press(button, cards, install)) return void(top.active &= !selection.on);
+        return f.results.grid.move(button, count);
+    }
     if (!f.openList && top.press(button, bar(), f.results.grid.focus < COLUMNS, !count)) return;
     const int at = f.results.grid.focus;
     if (button == CROSS && !count && !f.results.error.empty()) startSearch(f);
@@ -127,10 +141,21 @@ void MapsPage::pressFinder(uint32_t button) {
         if (showsLists()) openPlaylist(f.results.lists[size_t(at)]);
         else openMap(f.results.found[f.results.shown[size_t(at)]], false);
     } else if (f.openList && button == CIRCLE) closePlaylist();
-    else if (f.openList && button == SQUARE) askInstallAll();
+    else if (f.openList && button == SQUARE) {
+        if (!f.results.found.empty() && (f.results.ended || f.results.found.size() >= MAX_SONGS)) askInstall(f.results.found, playlistName(f.openList->name));
+    }
     else if (!f.openList && button == CIRCLE && !f.query.text.empty()) f.query = {}, startSearch(f);
     else f.results.grid.move(button, count);
     if (!f.results.error.empty() && button == DOWN) f.results.error.clear();  // Tries to load more once more.
+}
+
+Selection::Cards MapsPage::foundCards() {
+    const Results& results = finder().results;
+    Selection::Cards out;
+    for (size_t i : results.shown)
+        if (canChoose(results.found[i])) out.ids.push_back(results.found[i].id);
+    if (size_t(results.grid.focus) < results.shown.size()) out.focused = results.found[results.shown[size_t(results.grid.focus)]].id;
+    return out;
 }
 
 void MapsPage::openMap(const MapCard& card, bool fromLibrary) {
@@ -262,7 +287,9 @@ void MapsPage::draw(Canvas& c) {
 void MapsPage::drawFinder(Canvas& c) {
     Finder& f = finder();
     const bool lists = showsLists();
-    if (f.openList) {
+    if (selection.on) {
+        selection.draw(kit, c, "map", plural(f.results.found.size(), "map") + (f.results.ended ? "" : " so far"));
+    } else if (f.openList) {
         std::string right = f.openList->owner.empty() ? "" : "by " + f.openList->owner + " · ";
         right += plural(f.results.ended || f.openList->maps < 0 ? f.results.found.size() : size_t(f.openList->maps), "map");
         if (size_t hidden = f.results.found.size() - f.results.shown.size(); hidden && f.results.ended) right += format(", %zu hidden", hidden);
@@ -283,7 +310,7 @@ void MapsPage::drawFinder(Canvas& c) {
     for (size_t i = 0; i < f.results.shown.size() && !lists; ++i) {
         const MapCard& m = f.results.found[f.results.shown[i]];
         list.emplace_back();
-        if (f.results.grid.onScreen(i)) list.back() = {m.title, m.mapper.empty() ? m.artist : m.artist + " · " + m.mapper, m.coverUrl, installedMap(m.id) ? "Installed" : "", verdictOf(m).fit, {}};
+        if (f.results.grid.onScreen(i)) list.back() = {m.title, m.mapper.empty() ? m.artist : m.artist + " · " + m.mapper, m.coverUrl, installedMap(m.id) ? "Installed" : "", verdictOf(m).fit, selection.mark(m.id, selection.on && canChoose(m))};
         if (i >= first && i < first + 6 * COLUMNS && playable(m)) soon.emplace_back(), soon.back().hash = m.hash, soon.back().downloadUrl = m.downloadUrl, soon.back().seconds = m.seconds;
     }
     checks.want(soon);
@@ -293,19 +320,14 @@ void MapsPage::drawFinder(Canvas& c) {
     else if (!f.results.found.empty()) kit.empty(c, "No supported maps found", "These maps can't be installed on the PS4. To see them anyway, change it in Settings.");
     else if (f.openList) kit.empty(c, "This playlist is empty", "Its maps are no longer on BeatSaver.");
     else kit.empty(c, lists ? "No playlists found" : "No maps found", "Try another word, or fewer words.");
-    if (step == Step::Batch) {
-        const bool stopping = kit.worker.cancel;
-        const size_t done = kit.worker.done, total = kit.worker.total;
-        kit.spinner(c, MARGIN + 14, 1026, 13);
-        int x = MARGIN + 46;
-        x += c.text(kit.bold, 26, x, 1035, stopping ? "Stopping after this map" : format("Installing %zu of %zu", batch.at + 1, batch.total), INK) + 20;
-        c.text(kit.medium, 26, x, 1035, batch.title, MUTED, 1240 - x);
-        const double part = (double(batch.at) + (total ? 0.6 * double(done) / double(total) : 0)) / double(std::max<size_t>(1, batch.total));
-        kit.progress(c, {1270, 1021, 360, 10}, part);
-        if (!stopping) x = 1680, x += kit.key(c, CIRCLE, x, 1026) + 12, c.text(kit.medium, 26, x, 1035, "Stop", MUTED);
-        return;
+    if (step == Step::Batch) return batch.draw(kit, c);
+    if (selection.on) {
+        const auto cards = foundCards();
+        const MapCard* here = list.empty() ? nullptr : &f.results.found[f.results.shown[std::min(size_t(f.results.grid.focus), list.size() - 1)]];
+        const char* why = !here || canChoose(*here) ? "" : installedMap(here->id) ? "Already installed" : playable(*here) ? "Can't be installed on the PS4" : "Needs a mod, see its page";
+        return selection.drawHints(kit, c, cards, "Install " + plural(selection.marked.size(), "map"), why);
     }
-    std::vector<std::pair<Button, std::string>> hints{{CROSS, list.empty() && !f.results.error.empty() ? "Try again" : "Open"}};
+    Hints hints{{CROSS, list.empty() && !f.results.error.empty() ? "Try again" : "Open"}};
     if (f.openList) {
         if (!f.results.found.empty() && (f.results.ended || f.results.found.size() >= MAX_SONGS)) hints.push_back({SQUARE, "Install all"});
         hints.push_back({CIRCLE, "Back"});
@@ -313,6 +335,7 @@ void MapsPage::drawFinder(Canvas& c) {
         hints.push_back({TRIANGLE, "Search"}), lists ? void() : hints.push_back({SQUARE, "Order"});
         if (!f.query.text.empty()) hints.push_back({CIRCLE, "Clear search"});
     }
+    if (!lists && !list.empty()) hints.push_back({OPTIONS, "Select several"});
     kit.hints(c, hints);
     if (!list.empty() && !kit.moveInUse && !lists) drawLegend(c);
     else if (!list.empty() && f.results.loading) kit.spinner(c, Canvas::W - MARGIN - 14, 1026, 13);

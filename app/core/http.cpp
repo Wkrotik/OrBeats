@@ -20,6 +20,14 @@ static mbedtls_time_t now(mbedtls_time_t* out) {
     return t;
 }
 
+// mbedTLS without its threading layer fills these shared tables on the first call.
+static const int CLOCK = [] {
+    mbedtls_ssl_list_ciphersuites();
+    mbedtls_ecp_grp_id_list();
+    return mbedtls_platform_set_time(now);
+}();
+static platform::Mutex seedLock;  // First AES use also checks CPU support and caches it.
+
 // Only the services this app needs, so no reply can send it anywhere else.
 static bool allowed(const std::string& host) {
     return endsWith(host, ".beatsaver.com") || host == "api.github.com" || host == "github.com" || host == "release-assets.githubusercontent.com" ||
@@ -32,7 +40,6 @@ struct Http::Tls {
     mbedtls_x509_crt authorities;
     mbedtls_ssl_config config;
     Tls() {
-        mbedtls_platform_set_time(now);
         mbedtls_entropy_init(&source);
         mbedtls_ctr_drbg_init(&random);
         mbedtls_x509_crt_init(&authorities);
@@ -43,8 +50,11 @@ struct Http::Tls {
         auto roots = platform::readFile(platform::resource("cacert.pem"), 2 << 20);
         if (!roots) throw Refuse("The app is damaged: its certificate list is missing.");
         *roots += '\0';
-        if (mbedtls_ctr_drbg_seed(&random, mbedtls_entropy_func, &source, nullptr, 0) ||
-            mbedtls_x509_crt_parse(&authorities, reinterpret_cast<const unsigned char*>(roots->data()), roots->size()) < 0 || !authorities.version ||
+        {
+            platform::Locked lock(seedLock);
+            if (mbedtls_ctr_drbg_seed(&random, mbedtls_entropy_func, &source, nullptr, 0)) throw Refuse("Secure connections could not be started.");
+        }
+        if (mbedtls_x509_crt_parse(&authorities, reinterpret_cast<const unsigned char*>(roots->data()), roots->size()) < 0 || !authorities.version ||
             mbedtls_ssl_config_defaults(&config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT))
             throw Refuse("Secure connections could not be started.");
         mbedtls_ssl_conf_authmode(&config, MBEDTLS_SSL_VERIFY_REQUIRED);
@@ -154,6 +164,23 @@ Bytes Http::request(const std::string& first, size_t limit, const Progress& prog
     auto check = [&] {
         if (cancel && *cancel) throw Cancelled();
     };
+#ifndef __PS4__
+    // Offline host UI tests: a recorded body, with a Content-Range line for partial replies.
+    if (getenv("ORBEATS_HTTP_FIXTURES")) {
+        check();
+        auto body = platform::readFile("/data/http/" + sha256(first + "\n" + range), limit + 128);
+        if (!body) throw Refuse("No test reply for " + first);
+        if (!range.empty()) {
+            const auto end = body->find('\n');
+            if (end == body->npos) throw Refuse("Missing test range");
+            contentRange = body->substr(0, end);
+            body->erase(0, end + 1);
+        }
+        if (body->size() > limit) throw Refuse("Test reply too large");
+        if (progress) progress(body->size(), body->size());
+        return std::move(*body);
+    }
+#endif
     std::string url = first;
     int pauses = 0;
     for (int hop = 0; hop < 6; ++hop) {

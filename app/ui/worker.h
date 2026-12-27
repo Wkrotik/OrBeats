@@ -16,7 +16,8 @@ public:
     Worker();
     ~Worker();
     // Jobs run one after another. What they post() runs in collect(), on the UI thread.
-    void run(std::function<void(Http&)> job, std::function<void(const std::string& error)> failed);
+    // Only one stoppable job can be on screen. Stop belongs to it even while it waits behind a search.
+    void run(std::function<void(Http&)> job, std::function<void(const std::string& error)> failed, bool stoppable = false);
     void post(std::function<void()> result);
     bool collect();  // True when something changed.
     bool busy();
@@ -30,6 +31,7 @@ private:
     struct Job {
         std::function<void(Http&)> run;
         std::function<void(const std::string&)> failed;
+        bool stoppable = false;
     };
     platform::Mutex mutex;
     std::deque<Job> jobs;
@@ -86,7 +88,7 @@ private:
     void* thread = nullptr;
 };
 
-// Finds out how well maps work on the PS4, one after another, in the order in which they are wanted.
+// Finds out how well maps work on the PS4, a few at a time, in the order in which they are wanted.
 class Checks {
 public:
     Checks();
@@ -106,18 +108,22 @@ private:
     };
     struct Trouble {  // A map that could not be read yet.
         int tries = 0;
-        int64_t again = 0;
+        int64_t again = 0;  // When to try it once more, in platform::milliseconds().
         bool offline = false;
     };
     static void* start(void* self);
     void loop();
-    const Wanted* next(int64_t now);
+    std::optional<Wanted> next();  // The caller holds the lock.
+    bool save();                   // True when there was something to do.
     platform::Mutex mutex;
     std::vector<Wanted> wanted;
+    std::set<std::string> running;  // Hashes of the maps that a thread is busy with.
     std::map<std::string, Trouble> troubles;
     Verdicts verdicts;
+    int unsaved = 0;
+    bool saving = false;
     std::atomic<bool> stop{false}, arrived{false};
-    void* thread = nullptr;
+    std::vector<void*> threads;
 };
 
 }  // namespace orb

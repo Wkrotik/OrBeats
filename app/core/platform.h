@@ -52,6 +52,7 @@ bool playSound(int sound, const int16_t* block);    // Returns when there is roo
 void closeSound(int sound);                         // After the last block was heard.
 
 int64_t unixTime();
+int64_t milliseconds();  // Since some moment. Setting the clock does not change it.
 bool randomBytes(void* out, size_t size);
 std::string resource(const char* name);    // Path of a file that ships with the app.
 std::vector<std::string> fallbackFonts();  // For letters that the app's own font lacks.

@@ -15,26 +15,20 @@ const Installed* MapsPage::installedMap(const std::string& mapId) const {
     return song == songOfMap.end() ? nullptr : &songs[song->second];
 }
 
+Selection::Cards MapsPage::installedCards() {
+    Selection::Cards out;
+    for (size_t i : listed()) out.ids.push_back(songs[i].entry.id);
+    if (const Installed* song = focusedSong()) out.focused = song->entry.id;
+    return out;
+}
+
 void MapsPage::pressInstalled(uint32_t button) {
     const int count = int(listed().size());
-    if (!selecting && top.press(button, bar(), shelf.focus < COLUMNS, !count)) return;
-    if (button & ARROWS || shelf.focus >= count) return shelf.move(button, count);
-    const std::string& id = focusedSong()->entry.id;
-    if (!selecting) {
-        if (button == CROSS) openMap(focusedSong()->card, true);
-        else if (button == SQUARE) selecting = true, marked = {id};
-    } else if (button == CROSS) {
-        if (!marked.erase(id)) marked.insert(id);
-    } else if (button == TRIANGLE) {
-        bool all = int(marked.size()) == count;
-        marked.clear();
-        if (!all)
-            for (size_t i : listed()) marked.insert(songs[i].entry.id);
-    } else if (button == SQUARE && !marked.empty()) {
-        songMenu();
-    } else if (button == CIRCLE) {
-        selecting = false, marked.clear();
-    }
+    if (!selection.on && button == SQUARE) button = OPTIONS;  // Nothing else needs it here.
+    if (selection.press(button, installedCards(), [this] { songMenu(); })) return void(top.active &= !selection.on);
+    if (!selection.on && top.press(button, bar(), shelf.focus < COLUMNS, !count)) return;
+    if (button == CROSS && !selection.on && focusedSong()) openMap(focusedSong()->card, true);
+    else shelf.move(button, count);
 }
 
 void MapsPage::reload() {
@@ -48,7 +42,7 @@ void MapsPage::reload() {
     } catch (const Refuse& e) {
         libraryError = e.what();
     }
-    selecting = false, marked.clear();
+    selection.stop();
     // The packs, with the one that was shown still open.
     const std::string open = packs[size_t(packShown)].name;
     const bool own = packs[size_t(packShown)].own;
@@ -78,7 +72,7 @@ void MapsPage::songMenu() {
     std::vector<Installed> chosen;
     std::vector<std::string> maps;
     for (size_t i : listed())
-        if (marked.count(songs[i].entry.id)) chosen.push_back(songs[i]), maps.push_back(songs[i].mapId);
+        if (selection.marked.count(songs[i].entry.id)) chosen.push_back(songs[i]), maps.push_back(songs[i].mapId);
     const Shown& pack = packs[size_t(packShown)];
     std::vector<Action> rows{{"Add to a playlist", [this, maps] { choosePlaylist(maps); }}};
     auto edited = [this, name = pack.name](auto change) {
@@ -171,34 +165,26 @@ void MapsPage::drawInstalled(Canvas& c) {
     for (size_t i : listed()) {
         const Installed& song = songs[i];
         const size_t size = songBytes(song.entry);
-        const bool on = selecting && marked.count(song.entry.id);
+        const bool on = selection.marked.count(song.entry.id);
         bytes += size, chosen += on ? size : 0;
         list.emplace_back();
         if (!shelf.onScreen(list.size() - 1)) continue;
-        list.back() = {song.card.title, song.card.artist + " · " + megabytes(size), song.card.coverUrl, "", Fit::Unknown, {}};
-        if (selecting) list.back().marked = on;
+        list.back() = {song.card.title, song.card.artist + " · " + megabytes(size), song.card.coverUrl, "", Fit::Unknown, selection.mark(song.entry.id, true)};
     }
-    const std::string right = selecting ? megabytes(chosen) + " of " + megabytes(bytes) : list.empty() ? "" : plural(list.size(), "song") + " · " + megabytes(bytes);
-    if (selecting) {
-        c.text(kit.bold, 44, MARGIN, 208, marked.empty() ? "Select songs" : plural(marked.size(), "song") + " selected", INK);
-        c.text(kit.medium, 28, Canvas::W - MARGIN - Canvas::measure(kit.medium, 28, right), 206, right, MUTED);
-    } else {
-        top.draw(kit, c, bar(), right);
-    }
+    const std::string right = selection.on ? megabytes(chosen) + " of " + megabytes(bytes) : list.empty() ? "" : plural(list.size(), "song") + " · " + megabytes(bytes);
+    if (selection.on) selection.draw(kit, c, "song", right);
+    else top.draw(kit, c, bar(), right);
     if (!libraryError.empty()) return kit.empty(c, "Your songs can't be read", libraryError);
     if (list.empty()) return kit.empty(c, "No songs yet", "Find maps under Browse. Everything you install shows up here and in Beat Saber.");
     shelf.draw(kit, c, list, !top.active);
     if (step == Step::Removing) {
         kit.spinner(c, MARGIN + 14, 1026, 13);
         c.text(kit.medium, 26, MARGIN + 46, 1035, "Removing " + plural(removing, "song"), INK);
-    } else if (!selecting) {
-        std::vector<std::pair<Button, std::string>> hints{{CROSS, "Open"}, {SQUARE, "Select songs"}};
-        if (packs.size() > 1) hints.push_back({TRIANGLE, "Choose a pack"});
-        kit.hints(c, hints);
+    } else if (selection.on) {
+        selection.drawHints(kit, c, installedCards(), "Playlist or remove", "");
     } else {
-        std::vector<std::pair<Button, std::string>> hints{{CROSS, "Select"}, {TRIANGLE, marked.size() == list.size() ? "Select none" : "Select all"}};
-        if (!marked.empty()) hints.push_back({SQUARE, "Playlist or remove"});
-        hints.push_back({CIRCLE, "Done"});
+        Hints hints{{CROSS, "Open"}, {OPTIONS, "Select several"}};
+        if (packs.size() > 1) hints.push_back({TRIANGLE, "Choose a pack"});
         kit.hints(c, hints);
     }
 }

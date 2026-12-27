@@ -6,7 +6,7 @@ namespace orb {
 
 struct BundleLevel {
     int mode, difficulty;  // Indices into MODES and DIFFS.
-    Value chart, light;
+    const Value *chart, *light;
     bool ordered = false;  // The chart keeps the order of its parts. The plugin looks for the mods at the start.
 };
 struct BundleSong {
@@ -16,9 +16,13 @@ struct BundleSong {
     int rate;
     int64_t frames;
     bool vorbis;
-    Value audioData;
+    const Value* audioData;
     std::vector<BundleLevel> levels;  // Sorted by mode, then difficulty.
 };
-Bytes buildBundle(const BundleSong& song);
+// The compressed texts in it: the tempo, then the chart and the lights of each level. They take most of the time, can be made at the same time, and
+// don't depend on `id`.
+inline size_t textsIn(const BundleSong& song) { return 1 + 2 * song.levels.size(); }
+Bytes bundleText(const BundleSong& song, size_t number);
+Bytes buildBundle(const BundleSong& song, const std::vector<Bytes>& texts);
 
 }  // namespace orb

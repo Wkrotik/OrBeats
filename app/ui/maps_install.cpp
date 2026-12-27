@@ -11,19 +11,15 @@ namespace orb {
 using namespace look;
 
 
-std::shared_ptr<MapsPage::Pending> MapsPage::prepare(Http& http, const MapCard& card, unsigned mods) {
-    auto pending = std::make_shared<Pending>();
-    pending->card = card;
-    pending->files = download(http, card, [this](size_t done, size_t total) { kit.worker.done = done, kit.worker.total = total; });
-    kit.worker.post([this] { if (step == Step::Downloading) step = Step::Converting; });
+Converted MapsPage::convert(const MapCard& card, const Files& files, unsigned mods) {
     try {
-        pending->made = convertMap(pending->files, mods);
+        Converted made = convertMap(files, mods);
+        checks.add(card.hash, {made.changes.empty() ? Fit::Full : Fit::Changes, made.changes});
+        return made;
     } catch (const Refuse& e) {
         checks.add(card.hash, {Fit::No, {e.what()}});
         throw;
     }
-    checks.add(card.hash, {pending->made.changes.empty() ? Fit::Full : Fit::Changes, pending->made.changes});
-    return pending;
 }
 
 void MapsPage::install(const MapCard& card) {
@@ -33,8 +29,11 @@ void MapsPage::install(const MapCard& card) {
     checks.pause = true;
     kit.worker.run(
         [this, card, mods = mapMods, replaces = old ? old->entry.id : ""](Http& http) {
-            auto pending = prepare(http, card, mods);
-            pending->replaces = replaces;
+            auto pending = std::make_shared<Pending>();
+            pending->card = card, pending->replaces = replaces;
+            pending->files = download(http, card, [this](size_t done, size_t total) { kit.worker.done = done, kit.worker.total = total; });
+            kit.worker.post([this] { step = Step::Converting; });
+            pending->made = convert(card, pending->files, mods);
             kit.worker.post([this, pending] {
                 if (pending->made.changes.empty()) return save(pending);
                 std::vector<std::string> changes = pending->made.changes;
@@ -47,148 +46,125 @@ void MapsPage::install(const MapCard& card) {
         [this](const std::string& error) {
             step = Step::None, checks.pause = false;
             if (!error.empty()) kit.message("This map can't be installed", sentence(error));
-        });
+        }, true);
 }
 
-// ---- Whole playlists ---------------------------------------------------------------------------
+// ---- Several maps ------------------------------------------------------------------------------
 
-void MapsPage::askInstallAll() {
-    const Results& results = finder().results;
-    if (results.found.empty() || (!results.ended && results.found.size() < MAX_SONGS)) return;
-    size_t mine = 0, full = 0, changed = 0, never = 0;
-    for (const MapCard& card : results.found) {
+void MapsPage::askInstall(const std::vector<MapCard>& cards, const std::string& list) {
+    size_t mine = 0, full = 0, never = 0;
+    std::vector<std::string> changed;
+    for (const MapCard& card : cards) {
+        const Verdict verdict = verdictOf(card);
         if (installedMap(card.id)) ++mine;
-        else if (Fit fit = verdictOf(card).fit; fit == Fit::Full) ++full;
-        else if (fit == Fit::Changes) ++changed;
-        else if (fit == Fit::No) ++never;
+        else if (verdict.fit == Fit::Full) ++full;
+        else if (verdict.fit == Fit::Changes) changed.push_back(card.title + ": " + sentence(join(verdict.notes, "; ")));
+        else if (verdict.fit == Fit::No) ++never;
     }
-    const size_t open = results.found.size() - mine - never, room = MAX_SONGS - std::min(MAX_SONGS, songs.size());
-    if (!open) return kit.message("Nothing to install", mine ? "You already have every map of this playlist that works on the PS4." : "None of these maps work on the PS4.", false);
+    const size_t open = cards.size() - mine - never, room = MAX_SONGS - std::min(MAX_SONGS, songs.size());
+    if (!open) return kit.message("Nothing to install", mine ? "You already have every one of these maps that works on the PS4." : "None of these maps work on the PS4.", false);
     if (!room) return kit.message("Your library is full", format("There is room for %d songs. Remove some first.", int(MAX_SONGS)));
+    if (list.empty() && open == full && full == cards.size() && open <= room) return installAll(cards, list, false);  // Nothing to tell.
     std::vector<std::string> facts;
     if (mine) facts.push_back(plural(mine, "map") + (mine == 1 ? " is" : " are") + " installed already.");
     if (never) facts.push_back(plural(never, "map") + " can't be installed.");
-    if (changed) facts.push_back(plural(changed, "map") + (changed == 1 ? " plays" : " play") + " with changes.");
-    if (size_t unknown = open - full - changed) facts.push_back(plural(unknown, "map") + (unknown == 1 ? " is" : " are") + " not checked yet. OrBeats finds out on the way and skips what doesn't work.");
+    if (size_t unknown = open - full - changed.size()) facts.push_back(plural(unknown, "map") + (unknown == 1 ? " is" : " are") + " not checked yet. OrBeats finds out on the way and skips what doesn't work.");
     if (open > room) facts.push_back(format("There is only room for %zu more.", room));
+    if (!changed.empty()) facts.push_back(plural(changed.size(), "map") + " can't be converted 1:1 and" + (changed.size() == 1 ? " plays" : " play") + " with changes:");
+    facts.insert(facts.end(), changed.begin(), changed.end());
     const bool choice = open != full;
     std::vector<std::string> buttons{"Install " + plural(open, "map")};
     if (choice) buttons.push_back("Only what plays fully");
     buttons.push_back("Cancel");
-    kit.dialog = Dialog{"Install this playlist?", {"Its songs also become a playlist of yours, which is a pack in Beat Saber. A long one takes a while, and you can stop at any time."}, facts, buttons,
-                    [this, choice](int chosen) {
-                        if (chosen == 0 || (choice && chosen == 1)) installAll(chosen == 1);
-                    }};
+    const std::string title = list.empty() ? "Install " + (open == 1 ? "this map?" : format("these %zu maps?", open)) : "Install this playlist?";
+    const std::string text = list.empty() ? "You can stop at any time." : "Its songs also become a playlist of yours, which is a pack in Beat Saber. A long one takes a while, and you can stop at any time.";
+    kit.dialog = Dialog{title, {text}, facts, buttons, [this, choice, cards, list](int chosen) {
+                            if (chosen == 0 || (choice && chosen == 1)) installAll(cards, list, chosen == 1);
+                        }, !changed.empty()};
 }
 
-void MapsPage::installAll(bool onlyFull) {
-    const Finder& f = finder();
-    batch = {};
-    batch.name = playlistName(f.openList->name);
+void MapsPage::installAll(const std::vector<MapCard>& all, const std::string& list, bool onlyFull) {
+    struct Work {
+        Files files;
+        Prepared song;
+        bool full = false;
+    };
+    auto several = std::make_shared<Several>();
     auto cards = std::make_shared<std::vector<MapCard>>();
-    const size_t room = MAX_SONGS - songs.size();
-    for (const MapCard& card : f.results.found) {
-        batch.maps.push_back(card.id);
-        if (installedMap(card.id) || verdictOf(card).fit == Fit::No) continue;
-        if (cards->size() < room) cards->push_back(card);
-        else ++batch.beyond;
+    several->list = list;
+    std::vector<std::string> titles;
+    const size_t room = MAX_SONGS - std::min(MAX_SONGS, songs.size());
+    for (const MapCard& card : all) {
+        several->maps.push_back(card.id);
+        if (!canChoose(card) || (onlyFull && verdictOf(card).fit == Fit::Changes)) continue;
+        if (cards->size() < room) cards->push_back(card), titles.push_back(card.title);
+        else ++several->beyond;
     }
-    batch.total = cards->size();
+    selection.stop();
     step = Step::Batch;
     checks.pause = true;
-    kit.worker.run(
-        [this, cards, onlyFull, mods = mapMods, result = std::make_shared<Batch>(batch)](Http& http) {
-            try {
-                for (const MapCard& card : *cards) {
-                    if (kit.worker.cancel) throw Cancelled();
-                    kit.worker.done = kit.worker.total = 0;
-                    kit.worker.post([this, at = result->at, title = card.title] { batch.at = at, batch.title = title; });
-                    std::string why;
-                    try {
-                        std::shared_ptr<Pending> pending;
-                        for (int tries = 1; !pending; ++tries) {
-                            try {
-                                pending = prepare(http, card, mods);
-                            } catch (const NoConnection& e) {
-                                if (tries == 3) {
-                                    result->stopped = e.what();
-                                    break;
-                                }
-                                for (int i = 0; i < 20 && !kit.worker.cancel; ++i) platform::sleepMs(100);
-                            }
-                        }
-                        if (!pending) break;
-                        const bool full = pending->made.changes.empty();
-                        if (full || !onlyFull) {
-                            Prepared song = prepareSong(pending->files, pending->made, card.details, card.hash);
-                            pending->files.clear();
-                            const std::string stage = parseJson(song.details).textOr("orbeatsStage", "");
-                            try {
-                                installSong(song, "");
-                            } catch (const Refuse& e) {  // The disk is full, for example: the next one would fail as well.
-                                result->stopped = e.what();
-                                break;
-                            }
-                            ++(full ? result->full : result->changed);
-                            song = {};
-                            if (!stage.empty()) getStage(http, stage);
-                        } else {
-                            why = "it would play with changes";
-                        }
-                    } catch (const Refuse& e) {
-                        why = e.what();
-                    } catch (const std::bad_alloc&) {
-                        why = "it needs more memory than the PS4 has";
-                    }
-                    if (!why.empty()) result->left.push_back(card.title + ": " + sentence(why)), platform::log("left out " + card.id + ": " + why);
-                    ++result->at;
-                }
-            } catch (const Cancelled&) {
-                result->cancelled = true;
-            }
-            kit.worker.post([this, result] { finishBatch(*result); });
-        },
-        [this](const std::string& error) {
-            step = Step::None, checks.pause = false;
-            reload();
-            kit.message("The playlist can't be installed", sentence(error));
-        });
+    auto work = std::make_shared<std::vector<Work>>(cards->size());
+    BatchSteps steps;
+    steps.fetch = [cards, work](Http& http, size_t i, const Http::Progress& progress) { (*work)[i].files = download(http, (*cards)[i], progress); };
+    steps.make = [this, cards, work, onlyFull, mods = mapMods](size_t i) {
+        const MapCard& card = (*cards)[i];
+        const Files files = std::move((*work)[i].files);
+        const Converted made = convert(card, files, mods);
+        const bool full = made.changes.empty();
+        if (!full && onlyFull) throw Refuse("it would play with changes");
+        (*work)[i] = {{}, prepareSong(files, made, card.details, card.hash), full};
+    };
+    steps.store = [work, several](Http& http, size_t i, Pipeline& pipeline) {
+        Work mine = std::exchange((*work)[i], {});
+        const std::string stage = parseJson(mine.song.details).textOr("orbeatsStage", "");
+        try {
+            installSong(mine.song, "");
+        } catch (const Refuse& e) {  // The disk is full, for example.
+            throw EndBatch(e.what());
+        }
+        several->changed += !mine.full;
+        mine = {};  // A stage can need most of the heap.
+        if (stage.empty() || hasStage(stage)) return;
+        try {
+            pipeline.alone([&] { getStage(http, stage); });
+        } catch (const Cancelled&) {  // The song itself is installed.
+        }
+    };
+    runBatch(kit, batch, titles, 2, steps, [this, several](const Batch& result) { finishAll(*several, result); });
 }
 
-void MapsPage::finishBatch(const Batch& result) {
+void MapsPage::finishAll(const Several& several, const Batch& result) {
     step = Step::None, checks.pause = false;
     reload();
     std::vector<Playlist> lists = playlists;
-    auto mine = std::find_if(lists.begin(), lists.end(), [&](const Playlist& p) { return p.name == result.name; });
+    auto mine = std::find_if(lists.begin(), lists.end(), [&](const Playlist& p) { return p.name == several.list; });
     std::vector<std::string> keys;
-    for (const std::string& id : result.maps)
+    for (const std::string& id : several.maps)
         if (installedMap(id) && (mine == lists.end() || !contains(mine->maps, id))) keys.push_back(id);
-    const size_t installed = result.full + result.changed;
     bool listed_ = mine != lists.end();
-    if (!result.name.empty() && !keys.empty() && (listed_ || lists.size() < MAX_PLAYLISTS)) {
-        if (!listed_) mine = lists.insert(lists.end(), Playlist{result.name, {}});
+    if (!several.list.empty() && !keys.empty() && (listed_ || lists.size() < MAX_PLAYLISTS)) {
+        if (!listed_) mine = lists.insert(lists.end(), Playlist{several.list, {}});
         mine->maps.insert(mine->maps.end(), keys.begin(), keys.end());
         listed_ = true;
         const int before_ = packShown;
-        changePlaylists(lists, result.name);
+        changePlaylists(lists, several.list);
         if (view != INSTALLED && before_ < int(packs.size())) showPack(before_);
-    } else if (installed) {
+    } else if (result.done) {
         kit.worker.run([](Http&) { updateGame(); }, {});
     }
     if (kit.dialog) return;  // The playlist could not be saved.
     std::vector<std::string> text;
-    if (installed) {
-        text.push_back((listed_ ? "You'll find " + std::string(installed == 1 ? "it" : "them") + " in your playlist “" + result.name + "”, which is a pack in Beat Saber the next time you start the game."
-                                : format("You already have %zu playlists, so these songs are only under All songs.", MAX_PLAYLISTS)));
-        if (result.changed) text.push_back(plural(result.changed, "map") + (result.changed == 1 ? " plays" : " play") + " with changes. The page of a song shows which.");
+    if (result.done) {
+        const char* them = result.done == 1 ? "it" : "them";
+        text.push_back(several.list.empty() ? format("You'll find %s in Beat Saber the next time you start the game.", them)
+                       : listed_            ? format("You'll find %s in your playlist “%s”, which is a pack in Beat Saber the next time you start the game.", them, several.list.c_str())
+                                            : format("You already have %zu playlists, so these songs are only under All songs.", MAX_PLAYLISTS));
+        if (several.changed) text.push_back(plural(several.changed, "map") + (several.changed == 1 ? " plays" : " play") + " with changes. The page of a song shows which.");
     }
-    if (!result.stopped.empty()) text.push_back(sentence(result.stopped) + " You can install the rest later from the same playlist.");
-    if (result.beyond) text.push_back(format("Your library is full, so %zu more did not fit.", result.beyond));
-    if (!result.left.empty()) text.push_back("Not installed:");
+    if (several.beyond) text.push_back(format("Your library is full, so %zu more did not fit.", several.beyond));
+    for (const std::string& remark : result.remarks(several.list.empty() ? "" : " from the same playlist")) text.push_back(remark);
     if (text.empty()) text.push_back("Nothing was changed.");
-    std::string title = installed ? plural(installed, "map") + " installed" : "No maps were installed";
-    if (result.cancelled || !result.stopped.empty()) title = format("Stopped: %zu of %zu maps installed", installed, result.total);
-    kit.dialog = Dialog{title, text, result.left, {"OK"}, {}, !result.stopped.empty()};
+    kit.dialog = Dialog{result.title("map"), text, result.left, {"OK"}, {}, !result.stopped.empty()};
 }
 
 void MapsPage::save(std::shared_ptr<Pending> pending) {
