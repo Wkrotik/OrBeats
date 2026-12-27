@@ -1,10 +1,16 @@
 # App changes
 
+## 0.5.0
+
+- Fixed: Beat Saber still crashed while it was starting when other plugins were installed. Choose **Update the plugin** in Settings before you play. Not
+  tested on a PS4 yet.
+- The app and its plugin have the same version now. The plugin was 0.8084 before; the app knows that such versions are older.
+
 ## 0.4.0
 
 - Your songs get a tab of their own in the game's song selection. A switch in Settings turns them back into a pack next to the game's packs.
   Needs plugin 0.8084: choose **Update the plugin** in Settings. Not tested on a PS4 yet.
-- Fixed: Beat Saber crashed while it was starting, with the plugins that came with 0.2.0 and 0.3.0. Update the plugin before you play.
+- Fixed one of two causes for Beat Saber crashing while it was starting, with the plugins that came with 0.2.0 and 0.3.0.
 
 ## 0.3.0
 

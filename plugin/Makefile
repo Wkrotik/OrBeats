@@ -3,14 +3,16 @@
 SDK   ?= $(abspath ../.tools/openorbis/OpenOrbis/PS4Toolchain)
 BUILD := build
 PYTHON ?= python3
-FLAGS := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -Wall -Wextra -Werror -isysroot $(SDK) -isystem $(SDK)/include -Iinclude -DORBEATS_PS4 -MMD -MP
+VERSION := $(shell cat ../VERSION)
+# -mstackrealign: GoldHEN starts plugins with a stack that is not aligned. Other plugins call our open() hook with it too, so every function aligns its own.
+FLAGS := --target=x86_64-pc-freebsd12-elf -mstackrealign -fPIC -funwind-tables -O2 -Wall -Wextra -Werror -isysroot $(SDK) -isystem $(SDK)/include -Iinclude -DORBEATS_PS4 -DPLUGIN_VERSION='"v$(VERSION)"' -MMD -MP
 OBJ   := $(patsubst src/%.cpp,$(BUILD)/%.o,$(wildcard src/*.cpp)) $(BUILD)/cJSON.o
 
 orbeats.prx: $(OBJ) link.x
 	ld.lld -m elf_x86_64 -pie -e _init --script link.x --eh-frame-hdr -L$(SDK)/lib $(SDK)/lib/crtprx.o $(OBJ) \
 	  -lGoldHEN_Hook -lSceLibcInternal -lkernel -lSceNet -lSceSsl -lSceHttp -lSceSysmodule -o $(BUILD)/orbeats.elf
 	OO_PS4_TOOLCHAIN=$(SDK) DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 $(SDK)/bin/linux/create-fself -in=$(BUILD)/orbeats.elf -out=$(BUILD)/orbeats.oelf --lib=$@ --paid 0x3800000000000011
-$(BUILD)/%.o: src/%.cpp Makefile | $(BUILD)
+$(BUILD)/%.o: src/%.cpp Makefile ../VERSION | $(BUILD)
 	clang++ $(FLAGS) -isystem $(SDK)/include/c++/v1 -c -o $@ $<
 $(BUILD)/cJSON.o: third_party/cjson/cJSON.c Makefile | $(BUILD)
 	clang $(FLAGS) -DCJSON_NESTING_LIMIT=16 -fvisibility=hidden -c -o $@ $<

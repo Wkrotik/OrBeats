@@ -9,7 +9,8 @@ import pytest
 
 PLUGIN = Path(__file__).resolve().parents[1]
 NATIVE = PLUGIN / "tests/native"
-CHECKS = ["-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-pthread"]
+VERSION = (PLUGIN.parent / "VERSION").read_text().strip()
+CHECKS = [f'-DPLUGIN_VERSION="v{VERSION}"', "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-pthread"]
 ENV = {**os.environ, "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1", "UBSAN_OPTIONS": "halt_on_error=1"}
 
 

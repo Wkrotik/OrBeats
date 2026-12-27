@@ -3,7 +3,7 @@
 ROOT    := $(abspath ..)
 MBEDTLS ?= $(ROOT)/.tools/mbedtls-3.6.8
 SDK     ?= $(ROOT)/.tools/openorbis/OpenOrbis/PS4Toolchain
-VERSION := $(shell cat VERSION)
+VERSION := $(shell cat ../VERSION)
 LEVEL   ?= -O1
 
 CORE    := $(wildcard core/*.cpp) $(wildcard ui/*.cpp)
@@ -26,7 +26,7 @@ assets: $(ASSETS)  # In one folder, as in the package.
 	install -D -m 644 -t build/assets $^
 $(HOST)/orbtool: $(HOSTOBJ)
 	clang++ $(CHECKS) -o $@ $^ -lpthread
-$(HOST)/%.cpp.o: %.cpp Makefile VERSION | $(HOST)
+$(HOST)/%.cpp.o: %.cpp Makefile ../VERSION | $(HOST)
 	clang++ -std=c++17 -g $(LEVEL) $(CHECKS) $(COMMON) $(WARN) -c -o $@ $<
 $(HOST)/%.c.o: %.c Makefile | $(HOST)
 	clang -g $(LEVEL) $(CHECKS) $(COMMON) -w -c -o $@ $<

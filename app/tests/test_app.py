@@ -110,7 +110,8 @@ def test_from_two_plugins(console, reader):
     current = console.plugin.read_bytes()
     version = console.setup()["installed"].encode()
     assert current.count(b"ORB_SETTINGS_V1") == 1 and current.count(version + b" started") == 1
-    older = current.replace(b"ORB_SETTINGS_V1", b"-" * 15).replace(version + b" started", b"0.8080 started")
+    assert version.decode() == (APP.parent / "VERSION").read_text().strip()  # One version for the app and its plugin.
+    older = current.replace(b"ORB_SETTINGS_V1", b"-" * 15).replace(version + b" started ===", b"0.8080 started ==")
     console.plugin.write_bytes(older)
     console.ini.write_bytes(b"[CUSA12878]\n" + LINE + b"\n/data/GoldHEN/plugins/orbeats_extras.prx\n")
     gone = [console.goldhen / "plugins/orbeats_extras.prx", console.goldhen / "plugins/orbeats-extras.log", console.goldhen / "plugins/orbeats-extras-health.txt",

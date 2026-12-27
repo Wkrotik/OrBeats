@@ -1,7 +1,7 @@
 // run_plugin <orbeats.elf> <root folder> [straight]
 // Starts the finished plugin on this computer the way GoldHEN and Beat Saber do, with stand-ins for the system and for the game's code.
 // The other tests run the plugin's source; this one runs what the compiler and the linker made of it. Two things are as on the console:
-// the stack that the plugin is started with is not aligned (seen in a crash report), and open() begins like the system's own, which saves
+// the stack is not aligned when the plugin is started and when other plugins open files (seen in crash reports), and open() begins like the system's own, which saves
 // the vector registers when the caller doesn't say that there are none.
 #include <elf.h>
 #include <errno.h>
@@ -30,11 +30,14 @@ using std::string;
 static string root;
 static char* base;
 static size_t span;
+static pthread_t gameThread;
+static bool elsewhere = false;  // The songs were set up on another thread, while the game goes on.
 static int sce(long result) { return result < 0 ? int(0x80020000u | unsigned(errno)) : int(result); }
 static string at(const char* path) { return root + path; }
 
 // ---- open(), as in the PS4's libkernel ----
 extern "C" int native_open(const char* path, int flags, int mode) {
+    if (strstr(path, ".bundle") && !pthread_equal(pthread_self(), gameThread)) elsewhere = true;
     int native = (flags & 3) | (flags & 8 ? O_APPEND : 0) | (flags & 0x200 ? O_CREAT : 0) | (flags & 0x400 ? O_TRUNC : 0) | (flags & 0x800 ? O_EXCL : 0);
     return sce(open(at(path).c_str(), native, mode));
 }
@@ -42,6 +45,7 @@ extern "C" int ps4_open(const char*, int, ...);
 extern "C" int ps4_kernel_open(const char*, int, int);
 extern "C" long start_shifted(void* function);  // Calls it as GoldHEN's loader does.
 extern "C" long start_straight(void* function);
+extern "C" int shifted_open(const char*, int, int);  // sceKernelOpen() from another plugin that GoldHEN is starting.
 asm(R"(
 .pushsection .text
 .balign 4096
@@ -85,6 +89,13 @@ start_shifted:
     xor %esi, %esi
     sub $8, %rsp
     call *%rax
+    leave
+    ret
+shifted_open:
+    push %rbp
+    mov %rsp, %rbp
+    sub $8, %rsp
+    call ps4_kernel_open
     leave
     ret
 start_straight:
@@ -145,9 +156,12 @@ static void make_game() {
     memcpy(game + BsdAdditive::kTabSwitchRva, BsdAdditive::kTabSwitch, sizeof BsdAdditive::kTabSwitch);
     memcpy(game + BsdAdditive::kFromResultRva, BsdAdditive::kFromResult, sizeof BsdAdditive::kFromResult);
 }
-static int m_list(OrbisKernelModule* out, size_t, size_t* count) { return *count = loaded ? 1 : 0, out[0] = 100, 0; }
-static int m_info(OrbisKernelModule, OrbisKernelModuleInfo* info) {
-    strcpy(info->name, "Il2CppUserAssemblies.prx");
+static int m_list(OrbisKernelModule* out, size_t, size_t* count) {  // The system's modules are there from the start.
+    for (int i = 0; i < 40; ++i) out[i] = i + 1;
+    return out[40] = 100, *count = loaded ? 41 : 40, 0;
+}
+static int m_info(OrbisKernelModule module, OrbisKernelModuleInfo* info) {
+    strcpy(info->name, module == 100 ? "Il2CppUserAssemblies.prx" : "libkernel.sprx");
     info->segmentCount = 1;
     info->segmentInfo[0] = {game, uint32_t(GAME_SIZE), 5};
     return 0;
@@ -186,6 +200,7 @@ static int check(bool good, const char* what) { return good ? 0 : (fprintf(stder
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     root = argv[2];
+    gameThread = pthread_self();
     std::ifstream in(argv[1], std::ios::binary);
     string file(std::istreambuf_iterator<char>(in), {});
     auto* head = reinterpret_cast<Elf64_Ehdr*>(file.data());
@@ -234,15 +249,18 @@ int main(int argc, char** argv) {
     memcpy(before, reinterpret_cast<void*>(ps4_open), sizeof before);
     fprintf(stderr, "[system] start: %d\n", int(start(base + d[DT_INIT])));
     int wrong = check(memcmp(before, reinterpret_cast<void*>(ps4_open), 14), "open() is not hooked");
-    // The game opens files before and after its code is there.
+    // Other plugins and the game open files before and after the game's code is there. Before that, it can be many.
     mkdir(at("/app0").c_str(), 0777);
     close(open(at("/app0/file").c_str(), O_CREAT | O_WRONLY, 0666));
-    for (int i = 0; i < 6; ++i) {
-        loaded = i >= 2;
-        int f = i % 2 ? ps4_open("/app0/file", 0) : ps4_kernel_open("/app0/file", 0, 0);
+    auto kernel_open = start == start_shifted ? shifted_open : ps4_kernel_open;
+    for (int i = 0; i < 206; ++i) {
+        loaded = i >= 200;
+        if (i == 200) usleep(60000);  // The helper thread sees the game's code first.
+        int f = i % 2 ? ps4_open("/app0/file", 0) : kernel_open("/app0/file", 0, 0);
         wrong += check(f >= 0 && !close(f), "a file of the game does not open");
-        wrong += check(ps4_kernel_open("/app0/none", 0, 0) == int(0x80020002), "a missing file has another error");
+        wrong += check(kernel_open("/app0/none", 0, 0) == int(0x80020002), "a missing file has another error");
     }
+    wrong += check(!elsewhere, "the songs are not set up on the game's thread");
     for (uint64_t rva : {0x986e00ul, 0x977d50ul, 0x9784f0ul, (unsigned long)BsdAdditive::kFromResultRva})
         fprintf(stderr, "[game] %#lx %s\n", (unsigned long)rva, game[rva] == 0xff ? "hooked" : "as it was");
     wrong += check(!memcmp(game + BsdAdditive::kTabSwitchRva, BsdAdditive::kTabSwitch, sizeof BsdAdditive::kTabSwitch), "the tab is on before there are songs");

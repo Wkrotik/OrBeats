@@ -71,6 +71,7 @@ int main(int argc, char** argv) {
     assert(module_start(0, nullptr) == 0 && notices.size() == 1 && g_settings.songs && extras.scoresaber);
     Detour_hook_open.StubPtr = (void*)game_open;
     for (int i = 0; i < 3; ++i) assert(open_hook("/app0/anything", 0, 0) == 77);
-    assert(g_additive_attempts);  // The songs were tried.
+    if (!full) assert(get(LOG_PATH).find("module unavailable") != std::string::npos);  // The songs were tried.
+    assert(!g_additive_attempts);  // Waiting for the game's code has no limit.
     assert(get(LOG_PATH).size() < 1000);  // Opened files are not logged.
 }

@@ -14,17 +14,18 @@ static const char* const RELEASES = "https://github.com/Wkrotik/OrBeats/releases
 // Earlier names and parts of the plugin. Beat Saber must not load them next to the current one.
 static const std::string FORMER[] = {PLUGINS + "beat_saber_deluxe.prx", PLUGINS + "orbeats_extras.prx"};
 
-bool isNewer(const std::string& a, const std::string& b) {
-    const char *x = a.c_str(), *y = b.c_str();
-    while (*x || *y) {
-        char *endX, *endY;
-        long m = strtol(x, &endX, 10), n = strtol(y, &endY, 10);
-        if (m != n) return m > n;
-        if (endX == x && endY == y) return false;
-        x = *endX == '.' ? endX + 1 : endX, y = *endY == '.' ? endY + 1 : endY;
+// "0.5.0" as numbers; nothing when it is not a version. Up to 0.8084 the plugin had versions of its own with two parts: all of them are older.
+static std::vector<int> versionParts(const std::string& text) {
+    std::vector<int> out;
+    for (size_t at = 0; at <= text.size();) {
+        size_t end = std::min(text.find('.', at), text.size());
+        if (end == at || end - at > 6 || text.find_first_not_of("0123456789", at) < end) return {};
+        out.push_back(atoi(text.substr(at, end - at).c_str()));
+        at = end + 1;
     }
-    return false;
+    return out.size() == 2 ? std::vector<int>{0, 0, 0, out[1]} : out;
 }
+bool isNewer(const std::string& a, const std::string& b) { return versionParts(a) > versionParts(b); }
 
 // The plugin without GoldHEN's wrapper, whose parts may be stored in another order.
 static Bytes plainElf(const Bytes& file) {
@@ -71,8 +72,7 @@ std::string pluginVersion(const Bytes& file) {
         for (size_t at = elf.find(mark); at != elf.npos; at = elf.find(mark, at + 1)) {
             size_t from = at + mark.size(), to = elf.find_first_not_of("0123456789.", from);
             std::string version = elf.substr(from, to - from);
-            size_t dot = version.find('.');
-            if (dot != version.npos && dot > 0 && version.size() - dot == 5 && to != elf.npos && elf[to] == ' ') return version;
+            if (versionParts(version).size() >= 2 && to != elf.npos && elf[to] == ' ') return version;
         }
     return "";
 }

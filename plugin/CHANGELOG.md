@@ -1,13 +1,26 @@
 # Plugin changes
 
-## 0.8084 — Beat Saber starts again
+The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
+
+## 0.5.0 — works next to other plugins
+
+- Fixed: Beat Saber crashed while it was starting when another plugin opened a file, seen with OrbisCast's audio tap. Such a call goes through this
+  plugin's `open()` hook with a stack that is not aligned. 0.8084 only aligned it for the plugin's own start; every function does it now.
+- Fixed: the songs could be set up on the plugin's helper thread while the game was already running, because that thread's own log entries started it.
+  Now only the game's files in `/app0/` do, so the game waits until its code is changed.
+- Fixed: the songs could be missing without a message when more than 50 files were opened before the game's code was loaded.
+- The test that runs the finished plugin file now also opens files like other plugins do, and many of them. It crashes with 0.8084 at the same place
+  as the console did.
+- Not tested on a PS4 yet.
+
+## 0.8084 — the first of two crashes at the start
 
 - Fixed: with 0.8081 and 0.8082, Beat Saber crashed while it was starting, and the PS4 stayed at "Please wait" until it was restarted. GoldHEN
   starts plugins with a stack that is not aligned, and the plugin passed calls on to the system's `open()` in a way that such a stack doesn't
   survive. The plugin now aligns the stack, calls `open()` correctly and changes it only after its own start-up work.
 - `log.txt` says so if `open()` can't be hooked.
 - A new test runs the finished plugin file as the PS4 does. It crashes with 0.8082 at the same place as the console did.
-- Not tested on a PS4 yet.
+- Tested on a PS4: the plugin itself starts, but the game still crashed as soon as another plugin opened a file.
 
 ## 0.8083 — a tab for your songs
 
@@ -238,7 +251,7 @@
 
 All notable changes to the GoldHEN plugin (`beat_saber_deluxe.prx`) are documented here.
 
-**Version scheme:** Increment by **0.0001** per experiment (e.g. v0.80 → v0.8001 → v0.8002). This gives ample room to iterate before reaching v1.00.
+**Version scheme (until 0.8084):** Increment by **0.0001** per experiment (e.g. v0.80 → v0.8001 → v0.8002). This gives ample room to iterate before reaching v1.00.
 
 ## v0.8059 — 2026-10-25 (development candidate, Exp295/296)
 - Fix actual managed-reference setter ABI: pass repository object itself, not

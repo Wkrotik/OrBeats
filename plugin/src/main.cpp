@@ -24,7 +24,6 @@
 #include "settings.h"
 #include "song_tab.h"
 
-#define PLUGIN_VERSION "v0.8084"
 #define FOLDER "/data/GoldHEN/AFR/CUSA12878"
 #define LOG_PATH FOLDER "/log.txt"
 
@@ -376,15 +375,17 @@ static int additive_code_matches(uint64_t address, const unsigned char* expected
         || size > (uint64_t)end - address) return 0;
     return memcmp((void*)address, expected, size) == 0;
 }
+__attribute__((noinline))  // Its large stack frame is not for every open() of the game.
 static void try_install_additive_hook(void) {
     if (!g_settings.songs || g_additive_installed || g_additive_attempts >= 50) return;
-    ++g_additive_attempts;
     uint64_t base = additive_find_module();
-    if (!base) {
-        if (g_additive_attempts == 1 || g_additive_attempts == 50)
-            log_write("[ADDITIVE] waiting/refused: unique executable Il2CppUserAssemblies.prx module unavailable");
+    if (!base) {  // Not an attempt: other plugins and the game can open any number of files before the game's code is there.
+        static bool said = false;
+        if (!said) log_write("[ADDITIVE] waiting/refused: unique executable Il2CppUserAssemblies.prx module unavailable");
+        said = true;
         return;
     }
+    ++g_additive_attempts;
     // All 17 bytes are complete push/mov/sub instructions, with NO relative
     // branches or RIP-relative operands. SDK's 14-byte jump copies 17 bytes.
     static const unsigned char prologue[] = {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,
@@ -490,15 +491,15 @@ static void try_install_additive_hook(void) {
 
 static Detour Detour_hook_open;  // HOOK_CONTINUE expects this name.
 
-// The game's code is loaded after its plugins. Its first file accesses are a good moment to continue.
+// The game's code is loaded after its plugins. Its first own files after that are a good moment to continue: the game waits for them, and nothing of
+// the code that gets hooks is running yet. Our helper thread and other plugins open files too, which would do it while the game goes on.
 static int open_hook(const char* path, int flags, int mode) {
     static int inside = 0;
-    if (!__sync_lock_test_and_set(&inside, 1)) {
+    if (path && !strncmp(path, "/app0/", 6) && !__sync_lock_test_and_set(&inside, 1)) {
         try_install_additive_hook();
         __sync_lock_release(&inside);
     }
-    // The "..." matters: the system's open() has it too and expects the caller to say how many vector registers hold arguments. Without it, open()
-    // saves these registers, which ends the game when the stack is not aligned.
+    // The "..." matters: the system's open() has it too and expects the caller to say how many vector registers hold arguments.
     return HOOK_CONTINUE(hook_open, int (*)(const char*, int, ...), path, flags, mode);
 }
 extern "C" int open(const char* path, int flags, ...);
@@ -529,10 +530,7 @@ static void read_settings() {
     g_settings = parse_settings(text);
 }
 
-// GoldHEN calls these two with a stack that is not aligned, so they align it for everything they call.
-#define FROM_GOLDHEN extern "C" __attribute__((force_align_arg_pointer)) int
-
-FROM_GOLDHEN module_start(size_t, const void*) {
+extern "C" int module_start(size_t, const void*) {
     sceKernelMkdir("/data/GoldHEN/AFR", 0777);
     sceKernelMkdir(FOLDER, 0777);
     sceKernelRename(LOG_PATH, FOLDER "/log-previous.txt");  // One log per start, and the one before it.
@@ -550,7 +548,7 @@ FROM_GOLDHEN module_start(size_t, const void*) {
     return 0;
 }
 
-FROM_GOLDHEN module_stop(size_t, const void*) {
+extern "C" int module_stop(size_t, const void*) {
     if (!stop_extras()) return -1;  // The game may be inside one of our functions.
     if (g_additive_installed) {
         Detour_RestoreFunction(&g_additive_detour);

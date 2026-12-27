@@ -18,8 +18,9 @@ CLAUDE.md and .opencode/rules.md synchronized when changing them.
   no longer required.
 
 ## Code and validation
-- Production plugin changes bump plugin version by0.0001 and update its changelog.
-  App changes update `app/VERSION` and `app/CHANGELOG.md`.
+- The app and the plugin share one version, MAJOR.MINOR.PATCH in `VERSION`: PATCH for
+  fixes, MINOR for new features. Every build for a console gets a new one, with entries
+  in `plugin/CHANGELOG.md` and/or `app/CHANGELOG.md`.
 - Add regressions for behavior changes, run the full host test suite before
   reporting implementation ready, and build native candidates before deployment.
 - Treat local tests, upload/readback, and user-observed hardware results as

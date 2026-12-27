@@ -96,8 +96,9 @@ def test_logo(run):
 
 
 def test_version_is_in_the_changelog():
-    version = re.search(r'PLUGIN_VERSION "v([0-9.]+)"', (PLUGIN / "src/main.cpp").read_text())[1]
-    assert re.search(r"^## \[?v?" + re.escape(version), (PLUGIN / "CHANGELOG.md").read_text(), re.M)
+    version = (PLUGIN.parent / "VERSION").read_text().strip()
+    changelogs = [(folder / "CHANGELOG.md").read_text() for folder in (PLUGIN, PLUGIN.parent / "app")]
+    assert any(re.search(rf"^## {re.escape(version)}\b", text, re.M) for text in changelogs)
 
 
 # ---- Extras ---------------------------------------------------------------------------------------------

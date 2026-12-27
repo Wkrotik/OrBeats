@@ -114,7 +114,8 @@ def main():
 
     # What a release says about itself. The installed app reads this to find updates, see core/setup.cpp.
     plugin = next(f for f in a.assets if f.name == "orbeats.prx").read_bytes()
-    number = re.search(rb"=== OrBeats v(\d+\.\d{4}) ", plugin).group(1).decode()
+    number = re.search(rb"=== OrBeats v([\d.]+) ", plugin).group(1).decode()
+    assert number == a.version, f"the plugin is {number}"
     (out.parent / "release-manifest.json").write_text(json.dumps({
         "schema": 2, "app": {"version": a.version}, "plugin": {"version": number, "bytes": len(plugin), "sha256": hashlib.sha256(plugin).hexdigest()}}, indent=1) + "\n")
     print(f"{out}\n{out.stat().st_size / 1e6:.1f} MB, {len(names)} files checked, version {version}\nSHA-256 {hashlib.sha256(out.read_bytes()).hexdigest()}")

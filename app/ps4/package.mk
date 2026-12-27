@@ -7,7 +7,7 @@ PS4OBJ  := $(patsubst %,$(PS4)/%.o,$(notdir $(CORE) ps4/main.cpp ps4/platform_ps
 ASSETS  := assets/archivo-medium.ttf assets/archivo-bold.ttf assets/header.png assets/splash.png $(PLUGIN) assets/cacert.pem
 vpath %.c ps4 third_party $(MBEDTLS)/library
 
-$(PS4)/%.cpp.o: %.cpp Makefile ps4/package.mk VERSION | $(PS4)
+$(PS4)/%.cpp.o: %.cpp Makefile ps4/package.mk ../VERSION | $(PS4)
 	clang++ -std=c++17 $(PS4FLAGS) -nostdinc++ -isystem $(SDK)/include/c++/v1 -fno-threadsafe-statics $(WARN) -c -o $@ $<
 $(PS4)/%.c.o: %.c Makefile ps4/package.mk | $(PS4)
 	clang $(PS4FLAGS) -w -c -o $@ $<

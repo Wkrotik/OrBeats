@@ -17,7 +17,7 @@ make -C app pkg           # plugin and app -> app/build/OrBeats-<version>.pkg
 make -C app host          # app/build/host/orbtool, with memory checks
 ```
 
-`make pkg` also writes `release-manifest.json`. A release needs three files under the tag `v<app version>`: the package, `orbeats.prx` and this
+`make pkg` also writes `release-manifest.json`. A release needs three files under the tag `v<version>`: the package, `orbeats.prx` and this
 manifest. The app looks for newer versions there and checks the plugin's checksum before it installs it.
 
 The pictures come from `icon.svg`: run `app/assets/generate.py` and `plugin/generate_logo.py` after changing it.
@@ -28,7 +28,7 @@ The tests need `pytest`; `compare_media.py` also needs Pillow, NumPy and FFmpeg.
 
 | Command | What it checks |
 |---|---|
-| `make -C plugin check` | The plugin's code with stand-ins for the game and the system, and the finished plugin file started the way GoldHEN does it |
+| `make -C plugin check` | The plugin's code with stand-ins for the game and the system, and the finished plugin file started the way GoldHEN does it, next to other plugins |
 | `pytest app/tests/test_app.py` | Setup, settings, installing and removing on a pretend console, read back with the plugin's own code |
 | `app/tests/record.py <maps>` | Every map converts exactly as recorded in `converted.json`, and its badge says the same |
 | `app/tests/compare_builds.sh <maps>` | The PS4 build converts every map like the build for this computer |
@@ -61,6 +61,7 @@ Close Beat Saber before you change any of its files.
 
 ## Rules
 
-- Plugin changes raise its version by 0.0001 and get an entry in `plugin/CHANGELOG.md`. App changes go into `app/CHANGELOG.md`.
+- The app and the plugin share the version in `VERSION`: the last number goes up for fixes, the middle one for new features. Changes get an entry in
+  `plugin/CHANGELOG.md` or `app/CHANGELOG.md`.
 - A change in behaviour comes with a test.
 - Never commit game files, songs, console backups or personal data.
