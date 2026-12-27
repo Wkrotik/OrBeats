@@ -17,6 +17,7 @@ struct MapSource {
     explicit MapSource(const Files& files);
     const Bytes& file(const Value& name) const;  // Throws when it is missing.
     std::shared_ptr<const Value> chart(const Value& name);
+    Value take(const Value& name, std::shared_ptr<const Value> chart = {});  // To change it. Without a copy when nothing else needs it.
     bool isV4() const { return !startsWith(versionOf(info, "_version"), "2."); }
     std::vector<std::string> chartNames() const;  // In the order that BeatSaver hashes them.
 };
@@ -45,6 +46,7 @@ struct Converted {
     Song song;
     SongAudio audio;
     std::vector<std::string> changes;  // Empty for a 1:1 conversion.
+    bool endMatters = false;           // Something was cut or refused that a longer song could keep.
 };
 
 Song importExact(MapSource source, const SongAudio& audio);
@@ -52,6 +54,7 @@ Song importExact(MapSource source, const SongAudio& audio);
 // A map that can only be installed with changes comes back with those changes listed.
 // The caller must show them and get the player's agreement before installing it.
 // With `mods`, difficulties for the mods that the plugin has keep everything they were made with.
+// Without music (`audio.fsb` is empty) it only finds out what would change: the song has no fingerprint then.
 Converted convertMap(const Files& files, unsigned mods);
 Converted convertMap(const MapSource& source, SongAudio audio, unsigned mods);
 const Bytes& songFile(const MapSource& source);

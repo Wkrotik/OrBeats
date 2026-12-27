@@ -8,13 +8,15 @@
 
 namespace orb {
 
-static Verdict convertSilently(const Files& files, double seconds, unsigned mods, const Bytes* song) {
+// `sure`: a slightly longer song would not change the result.
+static Verdict convertSilently(const Files& files, double seconds, unsigned mods, const Bytes* song, bool* sure = nullptr) {
     try {
         MapSource source(files);
         SongAudio audio;
-        if (song) audio = storeAudio(*song);
+        if (song) audio = storeAudio(*song), audio.fsb.clear();
         else audio.frames = audio.samples = int64_t(seconds * 44100);
         Converted made = convertMap(source, std::move(audio), mods);
+        if (sure) *sure = !made.endMatters;
         return {made.changes.empty() ? Fit::Full : Fit::Changes, made.changes};
     } catch (const Malformed& e) {
         return {Fit::No, {std::string("malformed map data: ") + e.what()}};
@@ -39,7 +41,10 @@ Verdict checkFiles(const Files& files, int seconds, unsigned mods, const std::fu
         return {Fit::No, {e.what()}};
     }
     // BeatSaver rounds to the nearest second.
-    Verdict shorter = convertSilently(files, std::max(0.1, seconds - 0.51), mods, nullptr), longer = convertSilently(files, seconds + 0.51, mods, nullptr);
+    bool sure = false;
+    Verdict shorter = convertSilently(files, std::max(0.1, seconds - 0.51), mods, nullptr, &sure);
+    if (sure && seconds < 599) return shorter;  // The longest song that can be installed has 600.
+    Verdict longer = convertSilently(files, seconds + 0.51, mods, nullptr);
     if (shorter.fit == longer.fit && shorter.notes == longer.notes) return longer;
     Bytes music = song();  // Something happens right at the end of the song.
     return convertSilently(files, 0, mods, &music);

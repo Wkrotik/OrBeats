@@ -331,28 +331,77 @@ public:
     }
 };
 
+[[noreturn]] void notFinite() { throw Refuse("the map contains a number that is not finite"); }
+
+void putWhole(std::string& out, uint64_t n, int width = 0) {
+    char text[24];
+    int at = 24;
+    do text[--at] = char('0' + n % 10), n /= 10, --width;
+    while (n || width > 0);
+    out.append(text + at, size_t(24 - at));
+}
+void putNumber(std::string& out, double value) {
+    const double size = std::fabs(value);
+    // A decimal of up to 15 digits that gives this number is the only one, so the first one found is the shortest.
+    // Very small numbers are written with an exponent, below.
+    const bool plain = size < 1e9, small = size < 1e-4;
+    if (plain)
+        for (int places = 0; places <= (small ? 6 : 19); ++places) {
+            const double scaled = std::nearbyint(size * POW10[places]);
+            if (scaled >= 1e15) break;
+            if (scaled / POW10[places] != size) continue;
+            if (std::signbit(value)) out += '-';
+            if (places <= 15) {
+                const uint64_t whole = uint64_t(scaled), unit = uint64_t(POW10[places]);
+                putWhole(out, whole / unit), out += '.', putWhole(out, whole % unit, places);
+            } else {
+                out += "0.", putWhole(out, uint64_t(scaled), places);
+            }
+            return;
+        }
+    char text[40];
+    for (int digits = plain && !small ? 16 : 15; digits <= 17; ++digits) {
+        snprintf(text, sizeof text, "%.*g", digits, value);
+        if (digits == 17 || strtod(text, nullptr) == value) break;
+    }
+    if (!strpbrk(text, ".e")) strcat(text, ".0");
+    out += text;
+}
+void putText(std::string& out, const std::string& text) {
+    out += '"';
+    const char *p = text.data(), *end = p + text.size();
+    while (p < end) {
+        const char* from = p;
+        while (p < end && *p != '"' && *p != '\\' && (unsigned char)*p >= 0x20) ++p;
+        out.append(from, p);
+        if (p == end) break;
+        if (*p == '"' || *p == '\\') {
+            out += '\\', out += *p;
+        } else {
+            char code[8];
+            snprintf(code, sizeof code, "\\u%04x", unsigned(*p));
+            out += code;
+        }
+        ++p;
+    }
+    out += '"';
+}
+
 void write(std::string& out, const Value& value, bool sorted) {
     switch (value.v.index()) {
         case 0: out += "null"; break;
         case 1: out += value.flag() ? "true" : "false"; break;
-        case 2: out += std::to_string(value.whole()); break;
-        case 3:
-            if (!value.finite()) throw Refuse("the map contains a number that is not finite");
-            out += numberText(value.num());
-            break;
-        case 4: {
-            out += '"';
-            for (char c : value.str()) {
-                if (c == '"' || c == '\\') out += '\\', out += c;
-                else if ((unsigned char)c < 0x20) {
-                    char code[8];
-                    snprintf(code, sizeof code, "\\u%04x", c);
-                    out += code;
-                } else out += c;
-            }
-            out += '"';
+        case 2: {
+            const int64_t n = value.whole();
+            if (n < 0) out += '-';
+            putWhole(out, n < 0 ? 0 - uint64_t(n) : uint64_t(n));
             break;
         }
+        case 3:
+            if (!value.finite()) notFinite();
+            putNumber(out, value.num());
+            break;
+        case 4: putText(out, value.str()); break;
         case 5: {
             out += '[';
             bool first = true;
@@ -365,18 +414,18 @@ void write(std::string& out, const Value& value, bool sorted) {
             break;
         }
         case 6: {
-            std::vector<const Member*> members;
-            members.reserve(value.members().size());
-            for (const Member& m : value.members()) members.push_back(&m);
-            if (sorted) std::sort(members.begin(), members.end(), [](auto a, auto b) { return a->key < b->key; });
+            const Object& all = value.members();
+            const Member* few[24];  // Most objects are notes and events with a few fields.
+            std::vector<const Member*> many(all.size() > 24 ? all.size() : 0);
+            const Member** members = many.empty() ? few : many.data();
+            for (size_t i = 0; i < all.size(); ++i) members[i] = &all[i];
+            if (sorted) std::sort(members, members + all.size(), [](auto a, auto b) { return a->key < b->key; });
             out += '{';
-            bool first = true;
-            for (const Member* m : members) {
-                if (!first) out += ',';
-                first = false;
-                write(out, m->key, sorted);
+            for (size_t i = 0; i < all.size(); ++i) {
+                if (i) out += ',';
+                putText(out, members[i]->key);
                 out += ':';
-                write(out, m->value, sorted);
+                write(out, members[i]->value, sorted);
             }
             out += '}';
         }
@@ -385,27 +434,18 @@ void write(std::string& out, const Value& value, bool sorted) {
 
 }  // namespace
 
+void requireFinite(const Value& value) {
+    if (value.array())
+        for (const Value& item : value.items()) requireFinite(item);
+    else if (value.object())
+        for (const Member& m : value.members()) requireFinite(m.value);
+    else if (value.number() && !value.finite()) notFinite();
+}
+
 std::string numberText(double value) {
-    char text[40];
-    double size = std::fabs(value);
-    if (size < 1e9)
-        for (int places = 0; places <= 6; ++places) {
-            double scaled = std::nearbyint(size * POW10[places]);
-            if (scaled / POW10[places] != size) continue;
-            uint64_t whole = uint64_t(scaled), unit = uint64_t(POW10[places]);
-            const char* sign = std::signbit(value) ? "-" : "";
-            if (!places) snprintf(text, sizeof text, "%s%llu.0", sign, (unsigned long long)whole);
-            else
-                snprintf(text, sizeof text, "%s%llu.%0*llu", sign, (unsigned long long)(whole / unit), places,
-                         (unsigned long long)(whole % unit));
-            return text;
-        }
-    for (int digits = 15; digits <= 17; ++digits) {
-        snprintf(text, sizeof text, "%.*g", digits, value);
-        if (digits == 17 || strtod(text, nullptr) == value) break;
-    }
-    if (!strpbrk(text, ".e")) strcat(text, ".0");
-    return text;
+    std::string out;
+    putNumber(out, value);
+    return out;
 }
 
 Value parseJson(std::string_view text) { return Parser(text).document(); }

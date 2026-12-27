@@ -88,8 +88,10 @@ class Report {
     std::vector<std::pair<std::string, Names>> dropped;
 
 public:
+    bool endMatters = false;  // See Converted.
     void add(const char* code, const std::string& where, size_t count = 1, const std::string& detail = "") {
         if (!count) return;
+        endMatters = endMatters || startsWith(code, "late_");
         auto change = std::find_if(found.begin(), found.end(), [&](auto& c) { return c.code == code && c.detail == detail; });
         if (change == found.end()) change = found.insert(found.end(), {code, detail, {}});
         for (auto& [place, n] : change->places)
@@ -619,7 +621,7 @@ class Adapted {
             try {
                 auto read = [&](const char* key) {
                     try {
-                        return *source.chart(chart.entry.at(key));
+                        return v4 ? *source.chart(chart.entry.at(key)) : source.take(chart.entry.at(key));  // Lights of format 4 are often shared.
                     } catch (const Refuse&) {
                         throw Refuse("the chart file cannot be read");
                     }
@@ -785,7 +787,7 @@ Converted adaptMap(const MapSource& source, SongAudio audio, const Refuse& probl
         for (const Chart& c : charts) kept.push_back(c.name());
         Names changes = plan->report.lines(kept);
         if (changes.empty()) throw problem;
-        return Converted{std::move(song), std::move(audio), std::move(changes)};
+        return Converted{std::move(song), std::move(audio), std::move(changes), plan->report.endMatters};
     };
     auto nothingLeft = [&] { return Refuse("No difficulty can be installed. " + join(plan->report.refusals(), "; ")); };
     if (charts.empty()) throw nothingLeft();
@@ -799,7 +801,7 @@ Converted adaptMap(const MapSource& source, SongAudio audio, const Refuse& probl
                 importExact(plan->write({chart}), audio);
                 kept.push_back(chart);
             } catch (const Refuse& e) {
-                plan->report.drop(chart, reasonOf(e));
+                plan->report.drop(chart, reasonOf(e)), plan->report.endMatters = true;
             }
         }
         if (kept.size() == charts.size()) throw;

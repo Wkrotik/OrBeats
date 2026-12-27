@@ -30,6 +30,12 @@ std::shared_ptr<const Value> MapSource::chart(const Value& name) {
     if (!parsed->object()) throw Refuse("the chart file cannot be read");
     return charts[name.str()] = parsed;
 }
+Value MapSource::take(const Value& name, std::shared_ptr<const Value> known) {
+    if (!known) known = chart(name);
+    charts.erase(name.str());
+    if (known.use_count() == 1) return std::move(const_cast<Value&>(*known));  // Made by chart(), which does not make constants.
+    return *known;
+}
 std::vector<std::string> MapSource::chartNames() const {
     std::vector<std::string> out;
     if (!isV4()) {
@@ -249,7 +255,7 @@ static Song importV2(MapSource source, const SongAudio& audio) {
     std::vector<std::string> skipped, stagesUsed;
     std::vector<bool> plain;  // Per level: a constant-tempo format 3 chart that still needs its final check.
     std::vector<const Value*> kept;
-    for (const Entry& entry : entries) {
+    for (Entry& entry : entries) {
         const Value& d = *entry.data;
         checkMetadata(d.get("_customData", EMPTY_OBJECT), Place::DifficultyV2);
         std::string name = mapKey(MODES[entry.mode], d.at("_difficulty"));
@@ -259,10 +265,10 @@ static Song importV2(MapSource source, const SongAudio& audio) {
         level.offset = finite(d.get("_noteJumpStartBeatOffset"), "jump offset", -10, 10);
         bool native = false, preserved = false;
         if (const Value* mods = d.find("_orbeatsMods")) {
-            level.mods = mods->str(), level.chart = *entry.chart, level.light = *source.chart(d.at("_orbeatsLightshow"));
+            level.mods = mods->str(), level.chart = source.take(d.at("_beatmapFilename"), std::move(entry.chart)), level.light = source.take(d.at("_orbeatsLightshow"));
             preserved = level.chart.on("_notes") || playable(level.chart);
         } else try {
-            Value raw = *entry.chart;
+            Value raw = source.take(d.at("_beatmapFilename"), std::move(entry.chart));
             if (startsWith(versionOf(raw, "version"), "3.")) raw = withModernEditorData(std::move(raw));
             if (startsWith(versionOf(raw, "_version"), "2.")) {
                 int placeholders = 0;
@@ -366,6 +372,11 @@ static Song importV2(MapSource source, const SongAudio& audio) {
         return std::pair(a.mode, a.difficulty) < std::pair(b.mode, b.difficulty);
     });
 
+    if (audio.fsb.empty()) {
+        for (const Level& l : song.levels) requireFinite(l.chart), requireFinite(l.light);
+        requireFinite(nativeAudio);
+        return song;
+    }
     std::string everything = song.title + "\n" + song.author + "\n" + numberText(song.bpm) + "\n" + song.stage + writeJson(nativeAudio);
     for (const Level& l : song.levels)
         everything += sha256(writeJson(l.chart)) + sha256(writeJson(l.light)) + l.name() + numberText(l.njs) + "/" + numberText(l.offset);

@@ -7,7 +7,7 @@ VERSION := $(shell cat ../VERSION)
 LEVEL   ?= -O1
 
 CORE    := $(wildcard core/*.cpp) $(wildcard ui/*.cpp)
-VENDOR  := third_party/build.c third_party/miniz.c $(wildcard $(MBEDTLS)/library/*.c)
+VENDOR  := third_party/meshoptimizer/simplifier.cpp third_party/meshoptimizer/allocator.cpp third_party/build.c third_party/miniz.c $(wildcard $(MBEDTLS)/library/*.c)
 COMMON  := -Icore -Iui -isystem third_party -isystem $(ROOT)/plugin -isystem $(MBEDTLS)/include -DMBEDTLS_CONFIG_FILE='"tls_config.h"' \
            -DAPP_VERSION='"$(VERSION)"' -DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -ffp-contract=off -MD -MP
 WARN    := -Wall -Wextra -Wshadow -Wno-missing-field-initializers -Wno-missing-designated-field-initializers
@@ -16,7 +16,7 @@ WARN    := -Wall -Wextra -Wshadow -Wno-missing-field-initializers -Wno-missing-d
 HOST    := build/host
 CHECKS  ?= -fsanitize=address,undefined -fno-omit-frame-pointer
 HOSTOBJ := $(patsubst %,$(HOST)/%.o,$(notdir $(CORE) $(wildcard host/*.cpp) $(VENDOR)))
-vpath %.cpp core ui host ps4 tests
+vpath %.cpp core ui host ps4 tests third_party/meshoptimizer
 vpath %.c third_party $(MBEDTLS)/library
 
 include ps4/package.mk

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "model_parts.h"
+#include "meshoptimizer/meshoptimizer.h"
 
 namespace orb {
 
@@ -224,17 +225,14 @@ void pose(Shape& shape, const std::vector<Mat>& joints) {
 // ---- Shrinking and writing ---------------------------------------------------------------------
 
 namespace {
-struct Cell {
-    int32_t place[3], uv[2];
-    uint32_t facing;  // The rough direction keeps hard edges apart, and the place in the picture keeps seams.
-    bool operator==(const Cell& o) const { return !memcmp(this, &o, sizeof o); }
+struct Same {
+    uint32_t words[8];
+    bool operator==(const Same& o) const { return !memcmp(this, &o, sizeof o); }
 };
-struct CellHash {
-    size_t operator()(const Cell& c) const {
+struct SameHash {
+    size_t operator()(const Same& s) const {
         uint64_t h = 1469598103934665603u;
-        uint32_t words[6];
-        memcpy(words, &c, sizeof words);
-        for (uint32_t w : words) h = (h ^ w) * 0x9E3779B97F4A7C15u, h ^= h >> 29;
+        for (uint32_t w : s.words) h = (h ^ w) * 0x9E3779B97F4A7C15u, h ^= h >> 29;
         return h;
     }
 };
@@ -256,58 +254,100 @@ Part choose(const Part& p, const std::vector<uint32_t>& which, std::vector<uint3
     return {chosen(p.pos, which), chosen(p.normal, which), chosen(p.uv, which), chosen(p.color, which), chosen(p.skin, which), std::move(triangles)};
 }
 
-// Merges close vertices until the model fits. Coarser cells are tried until it does.
-void shrink(Model& model, size_t limit) {
-    size_t total = countOf(model.parts);
-    if (total <= limit) return;
-    double size = 0;
-    for (size_t k = 0; k < 3; ++k) {
-        float low = INFINITY, high = -INFINITY;
-        for (auto& [key, p] : model.parts)
-            for (const Point& v : p.pos) low = std::min(low, v[k]), high = std::max(high, v[k]);
-        size = std::max(size, double(high) - low);
+// Vertices that are the same in every way, which files often repeat for each triangle.
+void weld(Part& p) {
+    std::unordered_map<Same, uint32_t, SameHash> known;
+    std::vector<uint32_t> keep, into;
+    for (size_t v = 0; v < p.pos.size(); ++v) {
+        Same s{};
+        memcpy(s.words, &p.pos[v], 12), memcpy(s.words + 3, &p.uv[v], 8), memcpy(s.words + 5, &p.color[v], 4);
+        if (!p.skin.empty()) memcpy(s.words + 6, &p.skin[v], 8);
+        auto [at, fresh] = known.emplace(s, uint32_t(keep.size()));
+        if (fresh) keep.push_back(uint32_t(v));
+        into.push_back(at->second);
     }
-    double step = std::max(size, 1e-6) / 2000, seams = 32;
-    struct Merged {
-        std::vector<uint32_t> keep, into;
-    };
-    std::map<PartKey, Merged> merged;
-    for (int tries = 0;; ++tries) {
-        if (tries > 200) throw Refuse("the model is too large for the PS4");
-        size_t n = 0;
-        for (auto& [key, p] : model.parts) {
-            Merged& m = merged[key];
-            m.keep.clear(), m.into.clear();
-            std::unordered_map<Cell, uint32_t, CellHash> cells;
-            for (size_t v = 0; v < p.pos.size(); ++v) {
-                Cell c;
-                auto whole = [](double x) { return int32_t(std::nearbyint(std::clamp(x, -2e9, 2e9))); };
-                c.facing = 0;
-                for (size_t k = 0; k < 3; ++k) {
-                    c.place[k] = whole(p.pos[v][k] / step);
-                    c.facing |= unsigned(p.normal[v][k] > 0.3f) << k | unsigned(p.normal[v][k] < -0.3f) << (k + 3);
-                }
-                for (size_t k = 0; k < 2; ++k) c.uv[k] = whole(double(p.uv[v][k]) * seams);
-                auto [at, fresh] = cells.emplace(c, uint32_t(m.keep.size()));
-                if (fresh) m.keep.push_back(uint32_t(v));
-                m.into.push_back(at->second);
-            }
-            n += m.keep.size();
-        }
-        if (n <= limit) break;
-        if (tries > 12) seams *= 0.7;  // Models with countless small pieces in their pictures would never fit.
-        step *= std::max(1.12, std::sqrt(double(n) / double(limit)));  // A surface's vertex count falls with the square of the cell size.
+    if (keep.size() == p.pos.size()) return;
+    std::vector<uint32_t> triangles;
+    for (uint32_t t : p.triangles) triangles.push_back(into[t]);
+    p = choose(p, keep, std::move(triangles));
+}
+
+}  // namespace
+Part withTriangles(const Part& p, const std::vector<uint32_t>& triangles) {  // Without the vertices that no triangle needs any more.
+    std::vector<uint32_t> number(p.pos.size(), UINT32_MAX), which, out;
+    for (uint32_t t : triangles) {
+        if (number[t] == UINT32_MAX) number[t] = uint32_t(which.size()), which.push_back(t);
+        out.push_back(number[t]);
     }
+    return choose(p, which, std::move(out));
+}
+namespace {
+
+// What hangs on a part that never moves is put in place for good. The game then has fewer parts to move, and more can be left out below.
+void settle(Model& model) {
+    std::vector<std::optional<Mat>> still;  // Of each node, from the top.
+    for (const bsm_node& n : model.nodes) {
+        const auto& k = model.keys[n.first];
+        bool same = n.up < 0 || still[size_t(n.up)];
+        for (uint32_t i = 1; i < n.count && same; ++i) same = model.keys[n.first + i] == k;
+        if (!same) { still.push_back({}); continue; }
+        const Mat own = trs({k[0], k[1], k[2]}, {k[3], k[4], k[5], k[6]}, {k[7], k[8], k[9]});
+        still.push_back(n.up < 0 ? own : mul(*still[size_t(n.up)], own));
+    }
+    std::map<PartKey, Part> out;
     for (auto& [key, p] : model.parts) {
-        Merged& m = merged[key];
-        std::set<std::array<uint32_t, 3>> seen;
-        std::vector<uint32_t> triangles;
-        for (size_t i = 0; i + 2 < p.triangles.size(); i += 3) {
-            std::array<uint32_t, 3> t{m.into[p.triangles[i]], m.into[p.triangles[i + 1]], m.into[p.triangles[i + 2]]};
-            if (t[0] == t[1] || t[1] == t[2] || t[0] == t[2] || !seen.insert(t).second) continue;
-            triangles.insert(triangles.end(), t.begin(), t.end());
+        PartKey place = key;
+        if (key.node >= 0 && still[size_t(key.node)]) {
+            const Mat& m = *still[size_t(key.node)];
+            const NormalMatrix turn(m);
+            const bool matte = model.materials[size_t(key.material)].kind == BSM_MATTE;
+            for (size_t v = 0; v < p.pos.size(); ++v) {
+                p.pos[v] = toPoint(point(m, toVec(p.pos[v])));
+                const Vec n = turn(toVec(p.normal[v]));
+                p.normal[v] = toPoint(n);
+                if (const double c = shade(n); matte) p.color[v] = toColor(c, c, c, 1);
+            }
+            if (turn.det < 0)
+                for (size_t i = 0; i + 2 < p.triangles.size(); i += 3) std::swap(p.triangles[i + 1], p.triangles[i + 2]);
+            place.node = -1;
         }
-        p = choose(p, m.keep, std::move(triangles));
+        Part& to = out[place];
+        const uint32_t base = uint32_t(to.pos.size());
+        to.pos.insert(to.pos.end(), p.pos.begin(), p.pos.end()), to.normal.insert(to.normal.end(), p.normal.begin(), p.normal.end());
+        to.uv.insert(to.uv.end(), p.uv.begin(), p.uv.end()), to.color.insert(to.color.end(), p.color.begin(), p.color.end());
+        for (uint32_t t : p.triangles) to.triangles.push_back(base + t);
+    }
+    model.parts = std::move(out);
+}
+
+// Removes detail until the model fits, wherever that moves the surface least. In a stage, what is far from the player goes first.
+void shrink(Model& model, size_t limit) {
+    if (countOf(model.parts) <= limit) return;
+    const bool stage = model.kind == STAGE;
+    for (auto& [key, p] : model.parts) weld(p);
+    if (stage && countOf(model.parts) > limit) dropHidden(model.parts, model.materials);
+    double error = stage ? 0.002 : 0.0002;  // Metres, at one metre from the player.
+    for (int tries = 0; countOf(model.parts) > limit; ++tries, error *= 1.6) {
+        if (tries > 24) throw Refuse("the model is too large for the PS4");
+        // Late steps may also cross the seams of a picture: some models are nothing but separate squares.
+        const unsigned options = meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune | (tries > 6 ? unsigned(meshopt_SimplifyPermissive) : 0u);
+        for (auto& [key, p] : model.parts) {
+            if (p.triangles.size() < 60) continue;
+            std::vector<Point> near = p.pos;
+            if (stage)
+                for (Point& v : near) {
+                    const float far = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), size = std::log1p(far) / std::max(far, 1e-3f);
+                    for (float& c : v) c *= size;
+                }
+            struct Extra { float n[3], uv[2]; };
+            std::vector<Extra> extra(p.pos.size());
+            for (size_t v = 0; v < extra.size(); ++v) extra[v] = {{p.normal[v][0], p.normal[v][1], p.normal[v][2]}, {float(p.uv[v][0]), float(p.uv[v][1])}};
+            const float weights[] = {0.02f, 0.02f, 0.02f, 0.05f, 0.05f};
+            std::vector<uint32_t> out(p.triangles.size());
+            out.resize(meshopt_simplifyWithAttributes(out.data(), p.triangles.data(), out.size(), near[0].data(), near.size(), sizeof(Point), extra[0].n, sizeof(Extra),
+                                                      weights, 5, nullptr, 0, float(error), options, nullptr));
+            p = withTriangles(p, out);
+        }
     }
 }
 
@@ -345,8 +385,9 @@ void putName(Bytes& out, std::string text) {
 }
 
 void write(Model& model, ModelFile& out) {
-    static constexpr size_t LIMIT[] = {40000, 90000, 40000};
+    static constexpr size_t LIMIT[] = {100000, 400000, 60000};
     out.before = int(countOf(model.parts));
+    if (!model.nodes.empty()) settle(model);
     shrink(model, LIMIT[model.kind]);
     struct Mesh {
         int hand, material, node;

@@ -89,6 +89,9 @@ struct PartKey {
     bool operator<(const PartKey& o) const { return std::tie(hand, material, node) < std::tie(o.hand, o.material, o.node); }
 };
 
+Part withTriangles(const Part& p, const std::vector<uint32_t>& triangles);  // Without the vertices that these do not need.
+void dropHidden(std::map<PartKey, Part>& parts, const std::vector<Material>& materials);  // model_visible.cpp, for stages.
+
 struct Model {
     int kind = SABER;
     unsigned hide = 0;
