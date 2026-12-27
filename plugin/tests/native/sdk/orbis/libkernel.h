@@ -20,6 +20,7 @@ int sceKernelSendNotificationRequest(int,struct OrbisNotificationRequest*,size_t
 int sceKernelFchmod(int,int);
 int sceKernelMmap(void*,size_t,int,int,int,int64_t,void**);
 int sceKernelMunmap(void*,size_t);
+int sceKernelMprotect(const void*,size_t,int);
 int sceKernelGetModuleList(OrbisKernelModule*,size_t,size_t*);
 int sceKernelGetModuleInfo(OrbisKernelModule,OrbisKernelModuleInfo*);
 int sceKernelDlsym(OrbisKernelModule,const char*,void**);

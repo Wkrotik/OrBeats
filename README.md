@@ -8,7 +8,7 @@
 
 </div>
 
-OrBeats is a PS4 app. It finds maps on [BeatSaver](https://beatsaver.com), converts them and adds them to Beat Saber as a pack of their own.
+OrBeats is a PS4 app. It finds maps on [BeatSaver](https://beatsaver.com), converts them and adds them to Beat Saber in a tab of their own.
 You don't need a computer, and the game's own songs and DLC stay as they are.
 
 <table>
@@ -28,7 +28,7 @@ You don't need a computer, and the game's own songs and DLC stay as they are.
 
 1. Download `OrBeats-<version>.pkg` from the [latest release](https://github.com/Wkrotik/OrBeats/releases/latest) and install it like any other package.
 2. Open OrBeats and choose **Install the plugin**.
-3. Pick a map and install it. It is in the **OrBeats** pack the next time you start Beat Saber.
+3. Pick a map and install it. The next time you start Beat Saber, the song selection has a tab for your songs.
 
 Coming from the desktop app? Install the package and choose **Update the plugin**. Your songs stay installed, and the separate Extras plugin is
 replaced: it is part of the main plugin now.
@@ -45,8 +45,8 @@ Every map in **Discover** gets a badge:
 
 - **Search** by song, artist, mapper or BeatSaver ID.
 - **Library** shows your songs. Press Square to select several or all of them and remove them together. There is room for 64 songs.
-- **Settings** has switches for what the plugin does in the game: your songs, ScoreSaber scores, skipping the health warning and hiding the shop
-  banner. Changes apply the next time the game starts.
+- **Settings** has switches for what the plugin does in the game: your songs and their tab, ScoreSaber scores, skipping the health warning and hiding
+  the shop banner. Without the tab, your songs are the **OrBeats** pack next to the game's packs. Changes apply the next time the game starts.
 - **PS Move:** hold the Move button and turn your wrist to browse, and pull the trigger to select. Select and Start change the page.
 
 If something goes wrong, `/data/orbeats/log.txt` (the app) and `/data/GoldHEN/AFR/CUSA12878/log.txt` (the plugin) say what happened. After a plugin
@@ -56,6 +56,8 @@ update, the one before it is kept as `/data/orbeats/previous-orbeats.prx`.
 
 Developed by **Wkrotik**, building on [Beat Saber Deluxe by Chris Primeish and contributors](https://github.com/free5ty1e/BeatSaberPcCustomSongToPs4InstallConverter).
 OrBeats retains and modifies upstream code under [GPL-3.0](LICENSE). See also [where the source comes from](SOURCE_ORIGIN.md).
+
+The tab for your songs follows [Custom4Saber by Mateusz Dera](https://github.com/Mateusz-Dera/Custom4Saber) (GPL-3.0).
 
 Thanks to the GoldHEN, OpenOrbis and BeatSaver projects. OrBeats is not affiliated with Beat Games, Meta or Sony. Game files, music and DLC are not
 distributed; song creators retain the rights to their work.

@@ -4,7 +4,7 @@
 
 struct OrBeatsSettings {
     // What a missing file or a missing entry means.
-    bool songs = true, scoresaber = true, skip_health_warning = true, hide_promotion = true;
+    bool songs = true, own_tab = true, scoresaber = true, skip_health_warning = true, hide_promotion = true;
 };
 
 // The app writes a flat JSON object of booleans. Anything that is not an explicit "false" keeps a switch on.
@@ -18,6 +18,7 @@ inline OrBeatsSettings parse_settings(const char* text) {
     };
     OrBeatsSettings out;
     out.songs = on("\"songs\"");
+    out.own_tab = on("\"own_tab\"");
     out.scoresaber = on("\"scoresaber\"");
     out.skip_health_warning = on("\"skip_health_warning\"");
     out.hide_promotion = on("\"hide_promotion\"");

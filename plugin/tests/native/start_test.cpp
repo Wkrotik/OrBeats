@@ -18,7 +18,7 @@ static std::string root;
 static std::vector<std::string> notices;
 static OrBeatsSettings extras;
 static bool full = false;  // No space left on the console.
-static int game_open(const char*, int, int) { return 77; }
+static int game_open(const char*, int, ...) { return 77; }
 static std::string at(const char* path) { return root + path; }
 static int result(int value) { return value < 0 ? (int)(0x80020000u | (unsigned)errno) : value; }
 extern "C" {
@@ -36,6 +36,7 @@ int sceKernelGetModuleList(OrbisKernelModule*, size_t, size_t* count) { *count =
 int sceKernelGetModuleInfo(OrbisKernelModule, OrbisKernelModuleInfo*) { return -1; }
 int sceKernelQueryMemoryProtection(void*, void**, void**, int32_t*) { return -1; }
 int sceKernelDlsym(OrbisKernelModule, const char*, void**) { return -1; }
+int sceKernelMprotect(const void*, size_t, int) { return -1; }
 }
 void start_extras(const OrBeatsSettings& s, void (*)(const char*)) { extras = s; }
 bool stop_extras() { return true; }
@@ -54,21 +55,21 @@ int main(int argc, char** argv) {
     root = argv[2];
     const std::string scenario = argv[1];
     std::filesystem::create_directories(root + "/data/GoldHEN/plugins");
-    Detour_hook_open.StubPtr = (void*)game_open;
     if (scenario == "settings") {
-        assert(parse_settings("").songs && parse_settings("not json").scoresaber && parse_settings("{\"songs\":true}").songs);
-        put(FOLDER "/settings.json", "{\n  \"songs\": false,\n  \"scoresaber\":false, \"skip_health_warning\" : true\n}\n");
+        assert(parse_settings("").songs && parse_settings("not json").scoresaber && parse_settings("{}").own_tab && parse_settings("{\"songs\":true}").songs);
+        put(FOLDER "/settings.json", "{\n  \"songs\": false,\n  \"own_tab\": false,\n  \"scoresaber\":false, \"skip_health_warning\" : true\n}\n");
         put(LOG_PATH, "before\n");
         assert(module_start(0, nullptr) == 0);
-        assert(!g_settings.songs && !extras.scoresaber && extras.skip_health_warning && extras.hide_promotion);
+        assert(!g_settings.songs && !g_settings.own_tab && !extras.scoresaber && extras.skip_health_warning && extras.hide_promotion);
         assert(get(FOLDER "/log-previous.txt") == "before\n");
-        assert(get(LOG_PATH) == "=== OrBeats " PLUGIN_VERSION " started ===\nsettings: songs=0 scoresaber=0 skip_health_warning=1 hide_promotion=1\n");
+        assert(get(LOG_PATH) == "=== OrBeats " PLUGIN_VERSION " started ===\nsettings: songs=0 own_tab=0 scoresaber=0 skip_health_warning=1 hide_promotion=1\n");
         assert(notices.size() == 1 && notices[0].find("turned off") != std::string::npos);
         assert(module_stop(0, nullptr) == 0);
         return 0;
     }
     full = scenario == "no-space";
     assert(module_start(0, nullptr) == 0 && notices.size() == 1 && g_settings.songs && extras.scoresaber);
+    Detour_hook_open.StubPtr = (void*)game_open;
     for (int i = 0; i < 3; ++i) assert(open_hook("/app0/anything", 0, 0) == 77);
     assert(g_additive_attempts);  // The songs were tried.
     assert(get(LOG_PATH).size() < 1000);  // Opened files are not logged.

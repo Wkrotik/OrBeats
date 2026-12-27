@@ -1,6 +1,6 @@
 // OrBeats for Beat Saber on PS4 (CUSA12878, version 2.04), a GoldHEN plugin.
 //
-// It adds the songs that the OrBeats app installed as a pack of their own and starts the extras (extras.cpp).
+// It adds the songs that the OrBeats app installed, in a tab of their own, and starts the extras (extras.cpp).
 // Everything is read once, when the game starts, and nothing in the game's own files is changed.
 //
 // Based on Beat Saber Deluxe by Chris Primeish and contributors (GPL-3.0).
@@ -22,8 +22,9 @@
 #include "extras.h"
 #include "orbeats_branding.h"
 #include "settings.h"
+#include "song_tab.h"
 
-#define PLUGIN_VERSION "v0.8082"
+#define PLUGIN_VERSION "v0.8084"
 #define FOLDER "/data/GoldHEN/AFR/CUSA12878"
 #define LOG_PATH FOLDER "/log.txt"
 
@@ -246,6 +247,61 @@ static void additive_restore_probe_routes(void){
 static int additive_probe_active(void){
     return g_settings.songs && g_probe_enabled && g_probe_registered;
 }
+
+// ---- The tab (song_tab.h) ---------------------------------------------------------------------
+
+static Detour g_tab_detour;
+static BsdAdditive::TabApis g_tab_apis = {};
+static BsdAdditive::OwnTab g_tab;
+static const void* g_tab_method = NULL;       // Task.FromResult<BeatmapLevelsRepository>
+static unsigned char* g_tab_switch = NULL;    // The getter in the game's code, once it may be written.
+static bool g_tab_hooked = false, g_tab_on = false, g_tab_asked = false;
+
+static void* tab_from_result(void* result, const void* method) {
+    if (!result && method && method == g_tab_method && g_tab.repository) {
+        result = g_tab.repository;
+        if (!g_tab_asked) g_tab_asked = true, log_write("[TAB] the game asked for the songs of the tab");
+    }
+    return Detour_Stub(&g_tab_detour, void* (*)(void*, const void*), result, method);
+}
+static int additive_code_matches(uint64_t address, const unsigned char* expected, size_t size);
+// With the other hooks, before the game runs. Changes nothing that can be seen until the songs are ready.
+static void prepare_tab(uint64_t base) {
+    using namespace BsdAdditive;
+    if (!g_settings.own_tab) return;
+    if (!additive_code_matches(base + kTabSwitchRva, kTabSwitch, sizeof kTabSwitch) || !additive_code_matches(base + kFromResultRva, kFromResult, sizeof kFromResult))
+        return log_write("[TAB] refused: unknown/already-patched method bytes; the songs stay a pack");
+    g_tab_apis.get_corlib = (void* (*)())additive_resolve("il2cpp_get_corlib");
+    g_tab_apis.class_from_name = g_menu_apis.class_from_name;
+    g_tab_apis.class_get_type = g_palette_apis.class_get_type;
+    g_tab_apis.type_get_object = g_palette_apis.type_get_object;
+    g_tab_apis.method_get_object = (void* (*)(const void*, void*))additive_resolve("il2cpp_method_get_object");
+    if (!g_tab_apis.complete()) return log_write("[TAB] refused: a function of the game is missing; the songs stay a pack");
+    if (sceKernelMprotect((void*)(base + kTabSwitchRva), sizeof kTabSwitch, 7) < 0) return log_write("[TAB] refused: the switch can't be changed; the songs stay a pack");
+    Detour_Construct(&g_tab_detour, DetourMode_x64);
+    if (!Detour_DetourFunction(&g_tab_detour, base + kFromResultRva, (void*)tab_from_result)) return log_write("[TAB] refused: no memory for the hook; the songs stay a pack");
+    g_tab_hooked = true;
+    g_tab_switch = (unsigned char*)(base + kTabSwitchRva);
+}
+// On the game's thread, before the songs are added: whether they go to the tab.
+static bool tab_ready(void* model) {
+    if (!g_tab_switch) return false;
+    if (!g_tab_method) {
+        const void* method = BsdAdditive::repository_from_result(g_additive_api, g_tab_apis, model);
+        if (!method || !additive_module_executable(&g_additive_module_info, *(const void* const*)method)) {
+            g_tab_switch = NULL;  // The hook stays, but passes everything on.
+            log_write("[TAB] refused: the game's list method was not found; the songs stay a pack");
+            return false;
+        }
+        g_tab_method = method;
+    }
+    return true;
+}
+static void turn_tab(bool on) {
+    if (!g_tab_switch || on == g_tab_on) return;
+    memcpy(g_tab_switch, on ? BsdAdditive::kTabSwitchOn : BsdAdditive::kTabSwitch, sizeof BsdAdditive::kTabSwitchOn);
+    g_tab_on = on;
+}
 static void additive_load_all_hook(void* model, const void* method) {
     Detour_Stub(&g_additive_detour, void (*)(void*, const void*), model, method);
     if (!g_settings.songs || g_menu_failed) return;
@@ -283,13 +339,15 @@ static void additive_load_all_hook(void* model, const void* method) {
     BsdAdditive::FactoryBatch batch={contexts,g_library.approved,g_library.count,
         BsdAdditive::prepare_local_content_many,&local};
     g_probe_registered=0; // clear stale routes before any failed re-registration
+    const bool tab=g_probe_enabled && tab_ready(model);
     BsdAdditive::Result result = BsdAdditive::append_stock_pack(g_additive_api,model,&diagnostic,
         g_probe_enabled?BsdAdditive::make_probe_level:NULL,NULL,NULL,NULL,
-        g_menu_enabled?g_menu_media[0].pack_sprite:NULL,g_probe_enabled?&batch:NULL);
+        g_menu_enabled?g_menu_media[0].pack_sprite:NULL,g_probe_enabled?&batch:NULL,tab?&g_tab:NULL);
     if(g_probe_enabled)result=local.finish(result,&diagnostic);
     if(g_probe_enabled && local.ready &&
        (result==BsdAdditive::Added||result==BsdAdditive::AlreadyPresent)) {
         g_probe_registered=1;
+        if(tab){turn_tab(true);log_write("[TAB] the songs have a tab of their own");}
         log_write("[ADDITIVE CONTENT] local/free membership verified for ONLY validated library generated IDs and our pack; platform/DLC checks unchanged");
         for(size_t i=0;i<g_library.count;++i){
             const BsdAdditive::ReviewedSong& song=g_library.songs[i];
@@ -417,6 +475,7 @@ static void try_install_additive_hook(void) {
             log_write("[ADDITIVE CONTENT] check detour failed; load detour restored");return;
         }
         g_probe_routes_installed=3;g_probe_enabled=1;
+        prepare_tab(base);
         log_write("[ADDITIVE CONTENT] library bundles verified; exact OWN-ID-only routes armed; no stock path redirect");
     }
     Detour_Construct(&g_additive_detour, DetourMode_x64);
@@ -438,7 +497,9 @@ static int open_hook(const char* path, int flags, int mode) {
         try_install_additive_hook();
         __sync_lock_release(&inside);
     }
-    return HOOK_CONTINUE(hook_open, int (*)(const char*, int, int), path, flags, mode);
+    // The "..." matters: the system's open() has it too and expects the caller to say how many vector registers hold arguments. Without it, open()
+    // saves these registers, which ends the game when the stack is not aligned.
+    return HOOK_CONTINUE(hook_open, int (*)(const char*, int, ...), path, flags, mode);
 }
 extern "C" int open(const char* path, int flags, ...);
 
@@ -468,29 +529,36 @@ static void read_settings() {
     g_settings = parse_settings(text);
 }
 
-extern "C" int module_start(size_t, const void*) {
+// GoldHEN calls these two with a stack that is not aligned, so they align it for everything they call.
+#define FROM_GOLDHEN extern "C" __attribute__((force_align_arg_pointer)) int
+
+FROM_GOLDHEN module_start(size_t, const void*) {
     sceKernelMkdir("/data/GoldHEN/AFR", 0777);
     sceKernelMkdir(FOLDER, 0777);
     sceKernelRename(LOG_PATH, FOLDER "/log-previous.txt");  // One log per start, and the one before it.
     log_write("=== OrBeats " PLUGIN_VERSION " started ===");
     read_settings();
     char line[160];
-    snprintf(line, sizeof line, "settings: songs=%d scoresaber=%d skip_health_warning=%d hide_promotion=%d", g_settings.songs, g_settings.scoresaber,
-             g_settings.skip_health_warning, g_settings.hide_promotion);
+    snprintf(line, sizeof line, "settings: songs=%d own_tab=%d scoresaber=%d skip_health_warning=%d hide_promotion=%d", g_settings.songs, g_settings.own_tab,
+             g_settings.scoresaber, g_settings.skip_health_warning, g_settings.hide_promotion);
     log_write(line);
-    Detour_Construct(&Detour_hook_open, DetourMode_x64);
-    Detour_DetourFunction(&Detour_hook_open, (uint64_t)(void*)&open, (void*)open_hook);
-    start_extras(g_settings, log_write);
     notify(g_settings.songs ? "OrBeats " PLUGIN_VERSION "\nBy Wkrotik" : "OrBeats " PLUGIN_VERSION "\nCustom songs are turned off", true);
+    // Not earlier, so that nothing above goes through the hook, and not later: the extras have a thread, which must not open a file meanwhile.
+    Detour_Construct(&Detour_hook_open, DetourMode_x64);
+    if (!Detour_DetourFunction(&Detour_hook_open, (uint64_t)(void*)&open, (void*)open_hook)) log_write("the system's open() could not be hooked: no songs");
+    start_extras(g_settings, log_write);
     return 0;
 }
 
-extern "C" int module_stop(size_t, const void*) {
+FROM_GOLDHEN module_stop(size_t, const void*) {
     if (!stop_extras()) return -1;  // The game may be inside one of our functions.
     if (g_additive_installed) {
         Detour_RestoreFunction(&g_additive_detour);
         g_additive_installed = 0;
     }
+    turn_tab(false);
+    if (g_tab_hooked) Detour_RestoreFunction(&g_tab_detour);
+    g_tab_hooked = false;
     additive_restore_probe_routes();
     return 0;
 }

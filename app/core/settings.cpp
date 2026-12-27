@@ -12,7 +12,8 @@ struct Switch {
 };
 constexpr Switch OWN[] = {{"hide_unsupported", &Settings::hideUnsupported}};
 constexpr Switch PLUGIN[] = {
-    {"songs", &Settings::songs}, {"scoresaber", &Settings::scoresaber}, {"skip_health_warning", &Settings::skipHealthWarning}, {"hide_promotion", &Settings::hidePromotion}};
+    {"songs", &Settings::songs}, {"own_tab", &Settings::ownTab}, {"scoresaber", &Settings::scoresaber},
+    {"skip_health_warning", &Settings::skipHealthWarning}, {"hide_promotion", &Settings::hidePromotion}};
 const std::string OWN_FILE = "/data/orbeats/settings.json", PLUGIN_FILE = GAME + "/settings.json";
 
 template <size_t N>

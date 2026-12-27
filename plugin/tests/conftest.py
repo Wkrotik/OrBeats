@@ -31,7 +31,7 @@ def programs():
     # name -> (extra source files, functions from main.cpp that the test includes as extracted.h)
     out = {name: ([], "") for name in (
         "additive_menu_files", "additive_menu_media", "additive_module_symbols", "additive_song_packs", "extras_health_activation",
-        "extras_ui", "extras_startup", "extras_promo", "health_guard", "score_source", "start", "read_library")}
+        "extras_ui", "extras_startup", "extras_promo", "health_guard", "score_source", "song_tab", "start", "read_library")}
     out["extras_worker"] = out["extras_lifecycle"] = ([src / "worker.cpp"], "")
     out["extras_scores"] = ([src / "scoresaber.cpp", "json.o"], "")
     out["extras_transport"] = ([src / "transport.cpp", src / "scoresaber.cpp", "json.o"], "")

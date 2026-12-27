@@ -164,6 +164,11 @@ inline Result refuse(Diagnostic* diagnostic, const char* stage) {
 typedef Result (*LevelFactory)(const Api&, void*, Roots&, void**, void*, Diagnostic*);
 typedef Result (*BeforePublish)(const Api&, void*, void*, void*, void*, Diagnostic*);
 typedef Result (*BeforePublishMany)(const Api&, void*, void*, void* const*, size_t, void*, Diagnostic*);
+// With a tab of their own the songs stay out of the repository behind the game's packs. The tab shows this one instead, which holds only our pack.
+struct OwnTab {
+    void* repository = NULL;
+    uint32_t handle = 0;  // Keeps it alive until the game ends or a newer one replaces it.
+};
 struct FactoryBatch {
     void* const* contexts;
     const char* const* expected_ids;
@@ -174,7 +179,9 @@ struct FactoryBatch {
 inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnostic = NULL,
                                 LevelFactory factory = NULL, void* factory_context = NULL,
                                 BeforePublish before_publish = NULL, void* policy_context = NULL,
-                                void* own_pack_sprite = NULL, const FactoryBatch* batch = NULL) {
+                                void* own_pack_sprite = NULL, const FactoryBatch* batch = NULL, OwnTab* tab = NULL) {
+    if (tab && !batch) return refuse(diagnostic, "tab-without-batch");
+    const int first_repository = tab ? 1 : 0;  // Of the model's repositories that get our pack.
     if(batch && (!factory || before_publish || !batch->contexts || !batch->expected_ids ||
                  !batch->count || batch->count>kMaxGeneratedLevels))
         return refuse(diagnostic,"batch-spec");
@@ -251,8 +258,10 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
     // Repeated callbacks must verify BOTH IDs in ALL repositories before
     // enabling routes; never call a partial pack already present a success.
     if(batch&&(existing_packs[0]||existing_packs[1]||existing_packs[2])){
-        void* pack=existing_packs[0];
-        if(!pack||existing_packs[1]!=pack||existing_packs[2]!=pack)return VerificationFailed;
+        void* pack=existing_packs[1];
+        if(!pack||existing_packs[2]!=pack||existing_packs[0]!=(tab?NULL:pack))return VerificationFailed;
+        if(tab){size_t shown=0;void** packs=tab->repository?vector(a,read_ref(a,tab->repository,rf),"BeatmapLevelPack",1,&shown):NULL;
+            if(!packs||shown!=1||packs[0]!=pack)return VerificationFailed;}
         size_t n=0;void** levels=vector(a,read_ref(a,pack,pf_levels),"BeatmapLevel",kMaxGeneratedLevels,&n);
         if(!levels||n!=generated_count)return VerificationFailed;
         void* ids[kMaxGeneratedLevels]={};
@@ -265,7 +274,7 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
             ids[j]=f?read_ref(a,levels[j],f):NULL;
             if(!ascii_equals(a,ids[j],batch->expected_ids[j]))return VerificationFailed;
             if(!roots.keep(levels[j])||!roots.keep(ids[j]))return AllocationFailed;
-            for(int i=0;i<3;++i){bool threw=false;void* args[]={ids[j]};
+            for(int i=first_repository;i<3;++i){bool threw=false;void* args[]={ids[j]};
                 void* v=invoke(a,get,old[i],args,&threw);if(threw)return ManagedException;
                 void* p=invoke(a,get_pack,old[i],args,&threw);if(threw)return ManagedException;
                 if(v!=levels[j]||p!=pack)return VerificationFailed;
@@ -373,16 +382,17 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
     const size_t stock_begin = custom_first ? 1 : 0;
     void* prepared[3];
     for (int i = 0; i < 3; ++i) {
-        void* new_array = a.array_new(pc, counts[i] + 1);
+        const size_t stock_count = i < first_repository ? 0 : counts[i];  // The tab's own repository takes the first place.
+        void* new_array = a.array_new(pc, stock_count + 1);
         if (!roots.keep(new_array)) return AllocationFailed;
         size_t new_count = 0, old_count = 0;
         void** dst = vector(a, new_array, "BeatmapLevelPack", kMaxPacks, &new_count);
         void** src = vector(a, arrays[i], "BeatmapLevelPack", kMaxPacks, &old_count);
         if (diagnostic) diagnostic->repository = i;
-        if (!dst || !src || new_count != counts[i] + 1 || old_count != counts[i]) return refuse(diagnostic, "prepared-pack-array-layout");
-        for (size_t n = 0; n < old_count; ++n)
+        if (!dst || !src || new_count != stock_count + 1 || old_count != counts[i]) return refuse(diagnostic, "prepared-pack-array-layout");
+        for (size_t n = 0; n < stock_count; ++n)
             a.gc_wbarrier_set_field(new_array, dst + stock_begin + n, src[n]);
-        const size_t custom_index = custom_first ? 0 : old_count;
+        const size_t custom_index = custom_first ? 0 : stock_count;
         a.gc_wbarrier_set_field(new_array, dst + custom_index, pack);
         prepared[i] = a.object_new(rc);
         if (!roots.keep(prepared[i])) return AllocationFailed;
@@ -400,8 +410,8 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
         if (threw) return ManagedException;
         void* new_level_pack = invoke(a, get_level_pack, prepared[i], level_args, &threw);
         if (threw) return ManagedException;
-        if (found_pack != pack || found_level != stock_level || original_level != stock_level ||
-            !original_pack || new_level_pack != original_pack) return VerificationFailed;
+        if (found_pack != pack || original_level != stock_level || !original_pack || found_level != (stock_count ? stock_level : NULL) ||
+            new_level_pack != (stock_count ? original_pack : NULL)) return VerificationFailed;
         if (custom_level_id) for(size_t j=0;j<generated_count;++j){
             void* custom_args[]={custom_ids[j]};
             void* old_custom=invoke(a,get_level,old[i],custom_args,&threw);
@@ -415,7 +425,7 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
         size_t verify_count = 0;
         void** verify = vector(a, read_ref(a, prepared[i], rf), "BeatmapLevelPack", kMaxPacks, &verify_count);
         if (!verify || verify_count != new_count) return VerificationFailed;
-        for (size_t n = 0; n < old_count; ++n)
+        for (size_t n = 0; n < stock_count; ++n)
             if (verify[stock_begin + n] != src[n]) return VerificationFailed;
         if (verify[custom_index] != pack) return VerificationFailed;
     }
@@ -432,6 +442,12 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
         Result ready = before_publish(a, model, id, custom_level_id, policy_context, diagnostic);
         if (ready != Added) return ready;
     }
+    OwnTab shown;
+    if (tab) {
+        shown.repository = prepared[0];
+        shown.handle = a.gchandle_new(prepared[0], true);
+        if (!shown.handle) return AllocationFailed;
+    }
     // No allocations/managed invocations after this point. One game-thread
     // publication phase, not an atomic transaction for concurrent readers.
     // Exact PS4 field_set_value ABI: managed reference is the third argument
@@ -447,9 +463,10 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
         a.field_get_value(model, count_field, &count_after);
         if (count_after != pack_count) restored = false;
         if (diagnostic) diagnostic->stage = stage;
+        if (shown.handle) a.gchandle_free(shown.handle);
         return restored ? PublicationRestored : PublicationUnsafe;
     };
-    for (int i = 0; i < 3; ++i) {
+    for (int i = first_repository; i < 3; ++i) {
         a.field_set_value(model, mf[i], prepared[i]);
         // Getter copies to native storage; validate pointer equality before
         // dereferencing or releasing any prepared/original GC roots.
@@ -464,6 +481,11 @@ inline Result append_stock_pack(const Api& a, void* model, Diagnostic* diagnosti
         int32_t count_after = -1;
         a.field_get_value(model, count_field, &count_after);
         if (count_after != updated_count) return restore("publication-count-readback");
+    }
+    if (tab) {
+        const uint32_t old_handle = tab->handle;
+        *tab = shown;
+        if (old_handle) a.gchandle_free(old_handle);
     }
     if (diagnostic) diagnostic->stage = pack_count == 0 ? "published-constructor-count-deferred" : "published-reload-count-updated";
     return Added;

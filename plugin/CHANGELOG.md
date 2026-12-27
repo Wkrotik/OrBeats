@@ -1,5 +1,24 @@
 # Plugin changes
 
+## 0.8084 — Beat Saber starts again
+
+- Fixed: with 0.8081 and 0.8082, Beat Saber crashed while it was starting, and the PS4 stayed at "Please wait" until it was restarted. GoldHEN
+  starts plugins with a stack that is not aligned, and the plugin passed calls on to the system's `open()` in a way that such a stack doesn't
+  survive. The plugin now aligns the stack, calls `open()` correctly and changes it only after its own start-up work.
+- `log.txt` says so if `open()` can't be hooked.
+- A new test runs the finished plugin file as the PS4 does. It crashes with 0.8082 at the same place as the console did.
+- Not tested on a PS4 yet.
+
+## 0.8083 — a tab for your songs
+
+- The songs are in a tab of their own in the song selection instead of a pack between the game's packs. It is the game's own category for custom
+  levels, which the PS4 version keeps switched off. How to bring it back comes from Custom4Saber (GPL-3.0).
+- The new switch `own_tab` in `settings.json` turns the tab off; the songs are a pack again then. The same happens by itself when the game's code is
+  not what the plugin expects. `log.txt` says which of the two it is, in the lines with `[TAB]`.
+- Two more places in the game's code are changed while it runs: `Task.FromResult<object>` and
+  `SinglePlayerLevelSelectionFlowCoordinator.get_enableCustomLevels`.
+- Not tested on a PS4 yet.
+
 ## 0.8082 — no song template
 
 - The app builds songs without a copy of one of the game's own now, so the plugin no longer copies one. Nothing else changed.

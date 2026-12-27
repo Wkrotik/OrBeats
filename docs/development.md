@@ -3,7 +3,7 @@
 | Folder | Content |
 |---|---|
 | `app/` | The PS4 app: `core/` (converter, song list, setup, downloads), `ui/` (screens), `ps4/` (system and packaging), `host/` (the same app as a command-line tool), `tests/` |
-| `plugin/` | The GoldHEN plugin that Beat Saber loads: adds the songs, shows ScoreSaber scores, skips the health warning, hides the shop banner |
+| `plugin/` | The GoldHEN plugin that Beat Saber loads: adds the songs and their tab, shows ScoreSaber scores, skips the health warning, hides the shop banner |
 | `docs/` | [Map support](maps.md) and [notes about porting mods](mod-research.md) |
 
 ## Build
@@ -28,7 +28,7 @@ The tests need `pytest`; `compare_media.py` also needs Pillow, NumPy and FFmpeg.
 
 | Command | What it checks |
 |---|---|
-| `make -C plugin check` | The plugin's code with stand-ins for the game and the system |
+| `make -C plugin check` | The plugin's code with stand-ins for the game and the system, and the finished plugin file started the way GoldHEN does it |
 | `pytest app/tests/test_app.py` | Setup, settings, installing and removing on a pretend console, read back with the plugin's own code |
 | `app/tests/record.py <maps>` | Every map converts exactly as recorded in `converted.json`, and its badge says the same |
 | `app/tests/compare_builds.sh <maps>` | The PS4 build converts every map like the build for this computer |

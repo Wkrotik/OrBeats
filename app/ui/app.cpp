@@ -424,7 +424,7 @@ void App::setUp() {
                 reloadLibrary();
                 if (!first || !setup.ready()) return;
                 openTab(DISCOVER);
-                message("OrBeats is ready", "Pick a map and install it, then start Beat Saber. Your songs are in the OrBeats pack. If the pack is missing there, turn on plugins in GoldHEN's settings.", false);
+                message("OrBeats is ready", "Pick a map and install it, then start Beat Saber. Your songs have a tab of their own in the song selection. If they are missing there, turn on plugins in GoldHEN's settings.", false);
             });
         },
         [this](const std::string& error) {
@@ -474,7 +474,8 @@ std::vector<App::Row> App::settingRows() {
     else text = std::string(updatesChecked ? "Up to date: " : "") + "OrBeats " APP_VERSION ", plugin " + setup.plugin.installed;
     Action update = offer.empty() ? Action{"Check for updates", [this] { if (!checkingUpdates) checkUpdates(); }} : Action{"Update the plugin", [this] { setUp(); }, true};
     return {{"Discover", "Hide maps that can't be installed", "Maps that need mods, or charts the PS4 version doesn't have.", &Settings::hideUnsupported, {}},
-            {"In Beat Saber", "Your songs", "Adds the OrBeats pack with your installed songs.", &Settings::songs, {}},
+            {"In Beat Saber", "Your songs", "Adds your installed songs to the game.", &Settings::songs, {}},
+            {"", "Tab for your songs", "Shows them in a tab of their own. When this is off, they are a pack next to the game's packs.", &Settings::ownTab, {}},
             {"", "ScoreSaber scores", "Shows the world's best scores for your songs.", &Settings::scoresaber, {}},
             {"", "Skip the health warning", "Goes straight to the menu when the game starts.", &Settings::skipHealthWarning, {}},
             {"", "Hide the shop banner", "Removes the advertisement for music packs from the main menu.", &Settings::hidePromotion, {}},
@@ -796,15 +797,15 @@ void App::drawSetup(Canvas& c) {
 void App::drawSettings(Canvas& c) {
     auto rows = settingRows();
     focus() = std::clamp(focus(), 0, int(rows.size()) - 1);
-    constexpr int HEIGHT = 92;
+    constexpr int HEIGHT = 80;
     int y = 172;
     for (int i = 0; i < int(rows.size()); ++i) {
         const Row& row = rows[size_t(i)];
         if (!row.group.empty()) c.text(bold, 27, MARGIN, y + 28, row.group, MUTED), y += 46;
         Rect box{MARGIN, y, WIDTH, HEIGHT};
         c.fill(box, PANEL, 16);
-        c.text(bold, 30, box.x + 32, y + 40, row.title, INK);
-        c.text(medium, 25, box.x + 32, y + 73, row.text, MUTED, WIDTH - 480);
+        c.text(bold, 30, box.x + 32, y + 35, row.title, INK);
+        c.text(medium, 25, box.x + 32, y + 66, row.text, MUTED, WIDTH - 480);
         const int right = box.right() - 32, middle = y + HEIGHT / 2;
         if (row.field) {
             const bool on = settings.*row.field;
@@ -821,7 +822,7 @@ void App::drawSettings(Canvas& c) {
             c.text(bold, 27, right - width + 28, middle + 10, row.action.label, row.action.main ? ON_BLUE : INK);
         }
         if (i == focus()) c.outline(box.grown(5), BLUE, 21, 4);
-        y += HEIGHT + (i + 1 < int(rows.size()) && rows[size_t(i) + 1].group.empty() ? 12 : 22);
+        y += HEIGHT + (i + 1 < int(rows.size()) && rows[size_t(i) + 1].group.empty() ? 11 : 20);
     }
     if (!setup.problem.empty()) c.text(medium, 26, MARGIN, y + 20, setup.problem, RED, WIDTH);
     drawHints(c, {{CROSS, rows[size_t(focus())].field ? "Turn on or off" : "Select"}});

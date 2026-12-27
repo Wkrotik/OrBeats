@@ -234,12 +234,12 @@ static void batch_contexts(ProbeContext (&contexts)[2]){
  for(size_t i=0;i<2;++i){const ReviewedSong& p=kReviewedSongs[i];
   contexts[i]={{p.id,p.title,p.bpm,p.duration,1,p.difficulties,p.author,p.difficulty_mask},value_size};}
 }
-static Result batch_register(Fixture& f,Diagnostic* d=NULL){
+static Result batch_register(Fixture& f,Diagnostic* d=NULL,OwnTab* tab=NULL){
  Api a=api();ProbeContext contexts[2];batch_contexts(contexts);void* cs[]={&contexts[0],&contexts[1]};
  LocalContent local(a,unbox,bool_size,kReviewedIds,2);
  FactoryBatch batch={cs,kReviewedIds,2,prepare_local_content_many,&local};
  s->writes_at_policy_start=s->writes;
- Result result=append_stock_pack(a,f.model,d,make_probe_level,NULL,NULL,NULL,NULL,&batch);
+ Result result=append_stock_pack(a,f.model,d,make_probe_level,NULL,NULL,NULL,NULL,&batch,tab);
  return local.finish(result,d);
 }
 // Different real stock packs, not just a one-element fixture: reordering must
@@ -677,5 +677,35 @@ int main(){
  {Fixture f;configure_local(f);Api a=api();Diagnostic d;LocalContent local(a,unbox,bool_size,kReviewedIds,1);
   assert(local.prepare(f.model,string_new("PaidDlcPack"),string_new(kProbeLevelId),&d)==Incompatible);
   assert(s->set_calls==0);}
+ // A tab of their own: the game's packs stay as they are, and a repository with only our pack is kept for the tab.
+ {Fixture f;configure_probe(f);configure_local(f);auto stock=stock_sequence(f);OwnTab tab;Diagnostic d;
+  assert(batch_register(f,&d,&tab)==Added);
+  assert(ref(f.model,0x10)==f.original[0]&&array_items(ref(f.original[0],0x10))==stock);
+  assert(tab.repository&&s->roots.size()==1&&s->roots.at(tab.handle)==tab.repository);
+  auto shown=array_items(ref(tab.repository,0x10));assert(shown.size()==1);
+  for(size_t offset:{0x50,0x58}){auto packs=array_items(ref(ref(f.model,offset),0x10));
+   assert(packs[0]==shown[0]&&std::vector<void*>(packs.begin()+1,packs.end())==stock);}
+  auto levels=array_items(ref(shown[0],0x40));assert(levels.size()==2);
+  for(size_t i=0;i<2;++i)assert(key(ref(levels[i],0x18))==kReviewedIds[i]&&s->repos[tab.repository].levels.at(kReviewedIds[i])==levels[i]);
+  int32_t count;memcpy(&count,(char*)f.model+0x20,4);assert(count==(int32_t)stock.size()+1);
+  // The same model again: nothing changes. It must still be the pack that the tab shows.
+  OwnTab before=tab;int writes=s->writes;
+  assert(batch_register(f,&d,&tab)==AlreadyPresent&&tab.repository==before.repository&&tab.handle==before.handle&&s->writes==writes);
+  OwnTab none;assert(batch_register(f,&d,&none)==VerificationFailed&&!none.repository);
+  assert(batch_register(f,&d)==VerificationFailed&&s->writes==writes&&s->roots.size()==1);
+  // The game loaded its packs anew: the tab gets the new pack, and the old one may go.
+  for(int i=0;i<3;++i)put(f.model,i==0?0x10:i==1?0x50:0x58,f.original[i]);
+  assert(batch_register(f,&d,&tab)==Added&&tab.repository!=before.repository);
+  assert(s->roots.size()==1&&s->roots.at(tab.handle)==tab.repository);unroot(tab.handle);}
+ // Whatever fails, the game's packs, the approvals and the tab are as before.
+ for(int kind=0;kind<4;++kind){int added=0;
+  for(int n=1;n<=160&&added<3;++n){Fixture f;configure_probe(f);configure_local(f);auto before=s->sets;OwnTab tab;
+   (kind==0?s->fail_alloc:kind==1?s->fail_root:kind==2?s->throw_at:s->drop_ref_at)=n;
+   Result r=batch_register(f,NULL,&tab);
+   if(r==Added){++added;assert(tab.repository&&s->roots.size()==1);unroot(tab.handle);continue;}
+   assert(!added&&!tab.repository&&!tab.handle&&s->roots.empty()&&s->sets==before);
+   for(int i=0;i<3;++i)assert(ref(f.model,i==0?0x10:i==1?0x50:0x58)==f.original[i]);}
+  assert(added==3);}
+ {Fixture f;OwnTab tab;assert(append_stock_pack(api(),f.model,NULL,NULL,NULL,NULL,NULL,NULL,NULL,&tab)==Incompatible);f.unchanged();}
  puts("additive synthetic success, idempotence, allocation/root/exception/metadata/lookup rollback checks passed");
 }

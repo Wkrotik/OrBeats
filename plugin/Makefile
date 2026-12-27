@@ -16,7 +16,7 @@ $(BUILD)/cJSON.o: third_party/cjson/cJSON.c Makefile | $(BUILD)
 	clang $(FLAGS) -DCJSON_NESTING_LIMIT=16 -fvisibility=hidden -c -o $@ $<
 $(BUILD):
 	mkdir -p $@
-check:
+check: $(if $(wildcard $(SDK)),orbeats.prx)
 	$(PYTHON) -m pytest -q -p no:cacheprovider tests
 clean:
 	rm -rf $(BUILD) orbeats.prx

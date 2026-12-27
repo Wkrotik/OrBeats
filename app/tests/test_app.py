@@ -125,7 +125,7 @@ def test_from_two_plugins(console, reader):
     assert state["fits"] and state["enabled"] and console.plugin.read_bytes() == current
     assert (console.own / "previous-orbeats.prx").read_bytes() == older
     assert not [p for p in gone if p.exists()] and other.exists()
-    assert reader(console)[2] == "1101"  # The health warning had been kept on purpose.
+    assert reader(console)[2] == "11101"  # The health warning had been kept on purpose.
 
 
 def test_unknown_file_in_place_of_the_plugin(console):
@@ -224,11 +224,11 @@ def test_settings_and_selection(console, reader, maps):
     assert reader(console)[0] == ids[:2]
     console.run("ui", "wait", "r1", "wait", "square", "triangle", "square", "cross", "wait")
     assert reader(console)[0] == []
-    # Settings: hide maps (off), your songs, ScoreSaber, health warning (off), shop banner
-    console.run("ui", "wait", "r1", "r1", "cross", "down", "down", "down", "cross")
-    assert reader(console)[2] == "1101" and json.loads((console.own / "settings.json").read_text()) == {"hide_unsupported": False}
-    console.run("ui", "wait", "r1", "r1", "cross", "down", "down", "down", "cross")
-    assert reader(console)[2] == "1111" and json.loads((console.own / "settings.json").read_text()) == {"hide_unsupported": True}
+    # Settings: hide maps (off), your songs, their tab (off), ScoreSaber, health warning (off), shop banner
+    console.run("ui", "wait", "r1", "r1", "cross", "down", "down", "cross", "down", "down", "cross")
+    assert reader(console)[2] == "10101" and json.loads((console.own / "settings.json").read_text()) == {"hide_unsupported": False}
+    console.run("ui", "wait", "r1", "r1", "cross", "down", "down", "cross", "down", "down", "cross")
+    assert reader(console)[2] == "11111" and json.loads((console.own / "settings.json").read_text()) == {"hide_unsupported": True}
 
 
 @online

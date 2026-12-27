@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import os
 import re
 import struct
 import subprocess
@@ -15,7 +16,7 @@ DATA = Path(__file__).parent / "data"
 
 
 # ---- Songs -------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("name", ["additive_menu_files", "additive_menu_media", "additive_module_symbols", "additive_song_packs", "bundle_check", "routes"])
+@pytest.mark.parametrize("name", ["additive_menu_files", "additive_menu_media", "additive_module_symbols", "additive_song_packs", "bundle_check", "routes", "song_tab"])
 def test_songs(run, name):
     assert b"pass" in run(name).stdout
 
@@ -64,6 +65,27 @@ def test_song_list(run, tmp_path):
 @pytest.mark.parametrize("scenario", ["settings", "usual", "no-space"])
 def test_start(run, tmp_path, scenario):
     run("start", scenario, tmp_path)
+
+
+@pytest.mark.parametrize("stack", ["shifted", "straight"])
+@pytest.mark.parametrize("songs", [False, True], ids=["empty", "songs"])
+def test_finished_plugin(tmp_path, tmp_path_factory, songs, stack):
+    """What the compiler and the linker made of it, started as on the PS4. Needs the toolkit, and the app's command-line tool to install a song."""
+    plugin, tool = PLUGIN / "build/orbeats.elf", PLUGIN.parent / "app/build/host/orbtool"
+    if not plugin.exists() or songs and not tool.exists():
+        pytest.skip("not built")
+    program = tmp_path_factory.getbasetemp() / "run_plugin"
+    if not program.exists():
+        subprocess.run(["clang++", "-std=c++17", "-O1", "-g", "-Wall", "-Werror", "-mstackrealign", f"-I{PLUGIN}/include", f"-I{NATIVE}/sdk",
+                        PLUGIN / "tests/run_plugin.cpp", "-o", program, "-lpthread", "-ldl"], check=True)
+    (tmp_path / "data/GoldHEN/AFR/CUSA12878/additive").mkdir(parents=True)  # The app's setup creates it.
+    if songs:
+        subprocess.run([tool, "install", PLUGIN.parent / "app/tests/sample-map"], check=True, capture_output=True, env={**os.environ, "ORBEATS_ROOT": str(tmp_path)})
+    done = subprocess.run([program, plugin, tmp_path, stack], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert done.stderr.count(" hooked") == (4 if songs else 0) and "no stand-in" not in done.stderr, done.stderr
+    log = (tmp_path / "data/GoldHEN/AFR/CUSA12878/log.txt").read_text()
+    assert ("post-LoadAll hook armed" if songs else "no songs installed") in log and "[TAB]" not in log
 
 
 def test_logo(run):

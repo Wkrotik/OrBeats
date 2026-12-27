@@ -1,5 +1,11 @@
 # App changes
 
+## 0.4.0
+
+- Your songs get a tab of their own in the game's song selection. A switch in Settings turns them back into a pack next to the game's packs.
+  Needs plugin 0.8084: choose **Update the plugin** in Settings. Not tested on a PS4 yet.
+- Fixed: Beat Saber crashed while it was starting, with the plugins that came with 0.2.0 and 0.3.0. Update the plugin before you play.
+
 ## 0.3.0
 
 - First setup is one step: install the plugin. Songs no longer need a copy of one of the game's own songs, so Beat Saber doesn't have to be

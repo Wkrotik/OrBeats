@@ -27,5 +27,5 @@ int main(int argc,char** argv){
   assert(OrBeatsExtras::source_identity(b,n,r.songs[i].id,r.songs[i].sha256,r.songs[i].difficulty_mask,hash));printf("score=%s\n",hash);}
  if(argc==4){char path[600],text[1024]={};snprintf(path,sizeof(path),"%s/../settings.json",argv[3]);
   if((f=fopen(path,"rb"))){n=fread(text,1,sizeof(text)-1,f);fclose(f);OrBeatsSettings s=parse_settings(text);
-   printf("settings=%d%d%d%d\n",s.songs,s.scoresaber,s.skip_health_warning,s.hide_promotion);}}
+   printf("settings=%d%d%d%d%d\n",s.songs,s.own_tab,s.scoresaber,s.skip_health_warning,s.hide_promotion);}}
 }
