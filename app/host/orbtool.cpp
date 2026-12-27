@@ -89,9 +89,11 @@ static void convert(const std::string& path, const std::string& outFolder) {
             BundleSong b;
             b.id = "bsd_additive_" + sha256(song.fingerprint + sha256(made.audio.fsb)).substr(0, 24);
             b.cabSeed = song.fingerprint, b.fsb = &made.audio.fsb, b.rate = made.audio.rate, b.frames = made.audio.frames, b.vorbis = made.audio.original;
-            b.audioData = song.audioData;
-            for (const Level& l : song.levels) b.levels.push_back({l.mode, l.difficulty, l.chart, l.light, !l.mods.empty()});
-            writeLocal(outFolder + "/" + id + ".bundle", buildBundle(b));
+            b.audioData = &song.audioData;
+            for (const Level& l : song.levels) b.levels.push_back({l.mode, l.difficulty, &l.chart, &l.light, !l.mods.empty()});
+            std::vector<Bytes> texts;
+            for (size_t i = 0; i < textsIn(b); ++i) texts.push_back(bundleText(b, i));
+            writeLocal(outFolder + "/" + id + ".bundle", buildBundle(b, texts));
             report.set("id", b.id);
         }
     } catch (const Refuse& e) {
@@ -275,7 +277,7 @@ static bool appCommand(const std::vector<std::string>& a) {
         for (const ModCard& m : fetchMods(http)) printf("%s | %s | %s | %d\n", m.id.c_str(), m.name.c_str(), m.version.c_str(), canRun(m));
     } else if (verb == "add-mod" && a.size() == 2) {
         for (const ModCard& m : fetchMods(http))
-            if (m.id == a[1]) installMod(http, m, {});
+            if (m.id == a[1]) installMod(m, downloadMod(http, m, {}));
     } else if (verb == "remove-mod" && a.size() == 2) {
         removeMod(a[1]);
     } else if (verb == "picture" && a.size() == 4) {  // Address, size, file: as the app shows it.
@@ -300,7 +302,7 @@ static bool appCommand(const std::vector<std::string>& a) {
 
 // Runs the app without a screen: button names, "wait", "done", "frames:N", "type:words", "fps" and "shot:file.png".
 static void playApp(const std::vector<std::string>& steps) {
-    static const std::map<std::string, uint32_t> BUTTONS{{"up", UP}, {"down", DOWN}, {"left", LEFT}, {"right", RIGHT}, {"cross", CROSS}, {"circle", CIRCLE}, {"square", SQUARE}, {"triangle", TRIANGLE}, {"l1", L1}, {"r1", R1}, {"l2", L2}, {"r2", R2}};
+    static const std::map<std::string, uint32_t> BUTTONS{{"up", UP}, {"down", DOWN}, {"left", LEFT}, {"right", RIGHT}, {"cross", CROSS}, {"circle", CIRCLE}, {"square", SQUARE}, {"triangle", TRIANGLE}, {"l1", L1}, {"r1", R1}, {"l2", L2}, {"r2", R2}, {"options", OPTIONS}};
     App app;
     Canvas canvas;
     auto frame = [&](uint32_t held) { app.update(held, 1.0 / 60), app.draw(canvas); };
@@ -331,7 +333,7 @@ static void playApp(const std::vector<std::string>& steps) {
             frame(0);
         } else if (startsWith(step, "mash:")) {  // Random buttons for a number of seconds: "mash:7,30".
             srand(unsigned(std::stoi(value)));
-            static const uint32_t LIKELY[] = {UP, DOWN, DOWN, LEFT, RIGHT, RIGHT, CROSS, CROSS, CROSS, CIRCLE, SQUARE, TRIANGLE, L1, R1, L2, R2};
+            static const uint32_t LIKELY[] = {UP, DOWN, DOWN, LEFT, RIGHT, RIGHT, CROSS, CROSS, CROSS, CIRCLE, SQUARE, TRIANGLE, L1, R1, L2, R2, OPTIONS};
             int presses = 0;
             for (int64_t end = platform::unixTime() + std::stoi(value.substr(value.find(',') + 1)); platform::unixTime() < end; ++presses) {
                 uint32_t pressed = LIKELY[size_t(rand()) % std::size(LIKELY)];

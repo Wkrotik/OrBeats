@@ -6,6 +6,7 @@
 
 #include "image.h"
 #include "platform.h"
+#include "parallel.h"
 
 namespace orb {
 
@@ -243,16 +244,14 @@ Prepared prepareSong(const Files& files, const Converted& made, const Bytes& det
     const SongAudio& audio = made.audio;
     Prepared out;
     Entry& e = out.entry;
-    e.id = "bsd_additive_" + sha256("orbeats-ps4-1" + song.fingerprint + sha256(audio.fsb)).substr(0, 24);
-    BundleSong bundle{e.id, song.fingerprint, &audio.fsb, audio.rate, audio.frames, audio.original, song.audioData, {}};
+    BundleSong bundle{"", song.fingerprint, &audio.fsb, audio.rate, audio.frames, audio.original, &song.audioData, {}};
     for (const Level& l : song.levels) {
-        bundle.levels.push_back({l.mode, l.difficulty, l.chart, l.light, !l.mods.empty()});
+        bundle.levels.push_back({l.mode, l.difficulty, &l.chart, &l.light, !l.mods.empty()});
         ModeStats& mode = e.modes[size_t(l.mode)];
         mode.mask |= 1u << l.difficulty;
         mode.rows[size_t(l.difficulty)] = {uint32_t(l.notes), uint32_t(l.bombs), uint32_t(l.walls), float(l.njs), float(l.offset)};
         for (char mod : l.mods) e.mods |= mod == 'N' ? 1 : mod == 'M' ? 2 : 4;
     }
-    out.bundle = buildBundle(bundle);
 
     MapSource source(files);
     const Value& info = source.info;
@@ -268,13 +267,22 @@ Prepared prepareSong(const Files& files, const Converted& made, const Bytes& det
     length = std::min({30.0, std::max(1.0, length), full});
     if (start + 1 > full) start = std::max(0.0, full - length);
     length = std::min(length, full - start);
-    out.preview = previewWav(source.file(ownClip ? *clipFile : songFile), start, length);
+
+    std::vector<Bytes> texts(textsIn(bundle));
+    std::string music;
+    const std::function<void()> parts[] = {[&] { music = sha256(audio.fsb); }, [&] { out.preview = previewWav(source.file(ownClip ? *clipFile : songFile), start, length); },
+                                           [&] { out.cover = encodePng(squareImage(decodeImage(source.file(info.at(v4 ? "coverImageFilename" : "_coverImageFilename"))), 512)); }};
+    inParallel(std::size(parts) + texts.size(), [&](size_t i) {
+        if (i < std::size(parts)) return parts[i]();
+        const size_t number = std::size(parts) + texts.size() - 1 - i;  // The last ones are the hardest charts, which take longest.
+        texts[number] = bundleText(bundle, number);
+    });
+    e.id = bundle.id = "bsd_additive_" + sha256("orbeats-ps4-1" + song.fingerprint + music).substr(0, 24);
+    out.bundle = buildBundle(bundle, texts);
     e.previewSeconds = std::min(float(double(out.preview.size() - 44) / 4 / 44100), float(full));
-    out.cover = encodePng(squareImage(decodeImage(source.file(info.at(v4 ? "coverImageFilename" : "_coverImageFilename"))), 512));
 
     e.title = listText(song.title), e.author = listText(song.author);
-    e.sha256 = sha256(out.bundle);
-    e.bundle = {uint32_t(out.bundle.size()), fnv1a(out.bundle)};
+    inParallel(2, [&](size_t i) { i ? void(e.bundle = {uint32_t(out.bundle.size()), fnv1a(out.bundle)}) : void(e.sha256 = sha256(out.bundle)); });
     e.cover = {uint32_t(out.cover.size()), fnv1a(out.cover)};
     e.preview = {uint32_t(out.preview.size()), fnv1a(out.preview)};
     e.bpm = float(song.bpm), e.duration = float(full), e.stage = song.stage;

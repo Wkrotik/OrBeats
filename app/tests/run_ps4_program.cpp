@@ -129,8 +129,14 @@ static int t_lock(void** m) { return t_check(pthread_mutex_lock(static_cast<pthr
 static int t_unlock(void** m) { return t_check(pthread_mutex_unlock(static_cast<pthread_mutex_t*>(*m)), "unlock"); }
 static int t_destroy(void** m) { return t_check(pthread_mutex_destroy(static_cast<pthread_mutex_t*>(*m)), "destroy lock"); }
 static int t_attr(void** a) { return *a = new pthread_attr_t, pthread_attr_init(static_cast<pthread_attr_t*>(*a)); }
-static int t_attrDone(void**) { return 0; }
+static int t_attrDone(void** a) {
+    auto* attr = static_cast<pthread_attr_t*>(*a);
+    int code = pthread_attr_destroy(attr);
+    delete attr;
+    return code;
+}
 static int t_stack(void** a, size_t n) { return pthread_attr_setstacksize(static_cast<pthread_attr_t*>(*a), n); }
+static int t_cores(void**, uint64_t cores) { return cores & ~0x7Ful ? int(0x80020016) : 0; }
 static int t_create(pthread_t* t, void** a, void* (*run)(void*), void* arg, const char* name) {
     fprintf(stderr, "[system] thread %s\n", name);
     return pthread_create(t, static_cast<pthread_attr_t*>(*a), run, arg);
@@ -163,7 +169,7 @@ static int keyboardPolls = 0;
 static uint32_t moveButtons = 0;  // What the PS Move reports until the next step.
 static float moveGyro[3];
 static int p_read(int, char* out) {
-    static const std::map<string, uint32_t> BUTTONS{{"up", 0x10}, {"right", 0x20}, {"down", 0x40}, {"left", 0x80}, {"l1", 0x400}, {"r1", 0x800}, {"triangle", 0x1000}, {"circle", 0x2000}, {"cross", 0x4000}, {"square", 0x8000}};
+    static const std::map<string, uint32_t> BUTTONS{{"up", 0x10}, {"right", 0x20}, {"down", 0x40}, {"left", 0x80}, {"l1", 0x400}, {"r1", 0x800}, {"triangle", 0x1000}, {"circle", 0x2000}, {"cross", 0x4000}, {"square", 0x8000}, {"options", 0x8}};
     static bool release = false;
     static uint64_t until = 0;
     memset(out, 0, 120);
@@ -293,7 +299,7 @@ static const std::map<string, void*> SYSTEM{
     F("sceKernelAllocateDirectMemory", k_allocate), F("sceKernelMapDirectMemory", k_map), F("sceKernelSendNotificationRequest", k_notify), F("sysctl", k_sysctl),
     F("sceKernelGetModuleList", m_list), F("sceKernelGetModuleInfo", m_info), F("sceKernelDlsym", m_find), F("sceSysmoduleLoadModule", m_load), F("sceSysmoduleLoadModuleInternal", m_load),
     F("scePthreadMutexInit", t_mutexInit), F("scePthreadMutexLock", t_lock), F("scePthreadMutexUnlock", t_unlock), F("scePthreadMutexDestroy", t_destroy), F("scePthreadAttrInit", t_attr),
-    F("scePthreadAttrDestroy", t_attrDone), F("scePthreadAttrSetstacksize", t_stack), F("scePthreadCreate", t_create), F("scePthreadJoin", t_join),
+    F("scePthreadAttrDestroy", t_attrDone), F("scePthreadAttrSetstacksize", t_stack), F("scePthreadAttrSetaffinity", t_cores), F("scePthreadCreate", t_create), F("scePthreadJoin", t_join),
     F("__error", __errno_location), F("_exit", _exit), F("_fcntl", fcntl), F("_open", open), F("_write", write), F("_writev", writev)};
 static const std::map<string, void*> SERVICES{
     F("sceVideoOutOpen", v_open), F("sceVideoOutSetBufferAttribute", v_attribute), F("sceVideoOutRegisterBuffers", v_register), F("sceVideoOutSetFlipRate", v_rate), F("sceVideoOutSubmitFlip", v_flip),

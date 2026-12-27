@@ -260,13 +260,19 @@ Bytes writeContainer(const std::string& name, const Bytes& objects, const Bytes&
 
 }  // namespace
 
-Bytes buildBundle(const BundleSong& song) {
+Bytes bundleText(const BundleSong& song, size_t number) {
+    if (!number) return gzip(writeJson(*song.audioData));
+    const BundleLevel& level = song.levels[(number - 1) / 2];
+    return number % 2 ? gzip(writeJson(*level.chart, !level.ordered)) : gzip(writeJson(*level.light));
+}
+
+Bytes buildBundle(const BundleSong& song, const std::vector<Bytes>& texts) {
     const std::string cab = "CAB-" + sha256(song.id + song.cabSeed).substr(0, 32), levelName = song.id + "BeatmapLevelData";
     enum : int64_t { LEVEL_ID = 2, CLIP_ID, AUDIO_ID, CHARTS };
     std::vector<Asset> objects;
-    auto text = [&](int64_t id, const std::string& name, const Value& content, bool ordered = false) {
+    auto text = [&](int64_t id, const std::string& name) {
         Writer w;
-        w.text(name), w.text(gzip(writeJson(content, !ordered)));
+        w.text(name), w.text(texts[size_t(id - AUDIO_ID)]);
         objects.push_back({id, TEXT, std::move(w.data)});
     };
 
@@ -310,11 +316,11 @@ Bytes buildBundle(const BundleSong& song) {
     objects.push_back({BUNDLE_ID, BUNDLE, std::move(bundle.data)});
     objects.push_back({LEVEL_ID, LEVEL, std::move(level.data)});
     objects.push_back({CLIP_ID, CLIP, std::move(clip.data)});
-    text(AUDIO_ID, song.id + ".audio.gz", song.audioData);
+    text(AUDIO_ID, song.id + ".audio.gz");
     next = CHARTS;
     for (const BundleLevel& l : song.levels) {
         std::string label = song.id + (l.mode ? std::string(MODES[l.mode]) + "-" : "") + DIFFS[l.difficulty];
-        text(next++, label + ".beatmap.gz", l.chart, l.ordered), text(next++, label + ".lightshow.gz", l.light);
+        text(next++, label + ".beatmap.gz"), text(next++, label + ".lightshow.gz");
     }
     objects.push_back({SCRIPT_ID, SCRIPT, std::move(script.data)});
     return writeContainer(cab, writeObjects(objects), *song.fsb);

@@ -103,9 +103,10 @@ void Mutex::unlock() { pthread_mutex_unlock(static_cast<pthread_mutex_t*>(handle
 void* startThread(const char*, void* (*run)(void*), void* argument) {
     pthread_t thread;
     pthread_attr_t attributes;
-    pthread_attr_init(&attributes);
-    pthread_attr_setstacksize(&attributes, 2 << 20);  // The same as on the PS4, so tests notice when it is too small.
-    if (pthread_create(&thread, &attributes, run, argument)) throw Refuse("cannot start a thread");
+    if (pthread_attr_init(&attributes)) throw Refuse("cannot set up a thread");
+    const bool failed = pthread_attr_setstacksize(&attributes, 2 << 20) || pthread_create(&thread, &attributes, run, argument);
+    pthread_attr_destroy(&attributes);
+    if (failed) throw Refuse("cannot start a thread");
     return reinterpret_cast<void*>(thread);
 }
 void waitForThread(void* thread) { pthread_join(reinterpret_cast<pthread_t>(thread), nullptr); }
@@ -128,6 +129,11 @@ void closeSound(int) {
 }
 
 int64_t unixTime() { return time(nullptr); }
+int64_t milliseconds() {
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return int64_t(now.tv_sec) * 1000 + now.tv_nsec / 1'000'000;
+}
 bool randomBytes(void* out, size_t size) { return getrandom(out, size, 0) == ssize_t(size); }
 std::string resource(const char* name) {
     const char* folder = getenv("ORBEATS_ASSETS");

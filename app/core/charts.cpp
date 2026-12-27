@@ -216,12 +216,9 @@ static Array checkedBoosts(const Value& entries, double maxBeat) {
     }
     return out;
 }
-static const Rows& filterFields() {
-    static const Rows fields{{"f", 0, 2, true},      {"p", 0, 100000, true}, {"t", 0, 100000, true},
-                             {"r", 0, 1, true},      {"c", 0, 100000, true}, {"n", 0, 3, true},
-                             {"s", -2147483648.0, 2147483647.0, true}, {"l", 0, 1, false}, {"d", 0, 3, true}};
-    return fields;
-}
+static const Rows FILTER_FIELDS{{"f", 0, 2, true},      {"p", 0, 100000, true}, {"t", 0, 100000, true},
+                                {"r", 0, 1, true},      {"c", 0, 100000, true}, {"n", 0, 3, true},
+                                {"s", -2147483648.0, 2147483647.0, true}, {"l", 0, 1, false}, {"d", 0, 3, true}};
 static void checkBoxes(const Value& data, double maxBeat) {
     size_t total = 0;
     for (const char* key : {COLOR_BOXES, ROTATION_BOXES}) {
@@ -246,7 +243,7 @@ static void checkBoxes(const Value& data, double maxBeat) {
             for (const Value& b : boxes.items()) {
                 if (!b.object()) throw Refuse("invalid lighting box object");
                 lightRecord(b, box, "box", "f", steps);
-                lightRecord(b.get("f", EMPTY_OBJECT), filterFields(), "filter");
+                lightRecord(b.get("f", EMPTY_OBJECT), FILTER_FIELDS, "filter");
                 const Value& events = b.get(steps, EMPTY_LIST);
                 if (!events.array() || events.items().size() > 20000) throw Refuse("invalid lighting base-event list");
                 for (const Value& e : events.items()) {
@@ -569,7 +566,7 @@ bool checkLightsV4(const Value& data, double maxBeat) {
     const std::pair<const char*, Rows> fields[] = {
         {"basicEventsData", {{"t", 0, 19, true}, {"i", -100000, 100000, true}, {"f", -100000, 100000, false}}},
         {"colorBoostEventsData", {{"b", 0, 1, true}}},
-        {"indexFilters", filterFields()},
+        {"indexFilters", FILTER_FIELDS},
         {"lightColorEvents", {on, ease, {"c", -1, 2, true}, {"b", 0, 100, false}, {"f", 0, 10000, true}, {"sb", 0, 100, false}, {"sf", 0, 10000, true}}},
         {"lightRotationEvents", {on, ease, {"l", 0, 10000, true}, {"r", -100000, 100000, false}, {"d", 0, 2, true}}},
         {"lightTranslationEvents", {on, ease, {"t", -100000, 100000, false}}},
@@ -856,7 +853,7 @@ Preserved checkPreservedV3(const Value& data, const Value& audioData, double njs
             onlyFields(box, {"f", "w", "d", "s", "t", "b", "i", "l"}, "native V4 V3 FX box");
             checkRecord(without(box, {"f", "l"}), {{"w", 0, maxBeat, false}, {"d", 0, 2, true}, {"s", -10000, 10000, false}, {"t", 0, 2, true},
                                                    {"b", 0, 1, true}, {"i", -1, 102, true}}, "V3 FX box");
-            checkRecord(box.get("f", EMPTY_OBJECT), filterFields(), "V3 FX filter");
+            checkRecord(box.get("f", EMPTY_OBJECT), FILTER_FIELDS, "V3 FX filter");
             for (const Value& ref : boundedRows(box.get("l", EMPTY_LIST), "V3 FX references", 20000)) {
                 const Value& e = at(ref, table, "V3 FX");
                 checkNumber(group.get("b").num() + e.get("b").num(), "absolute FX beat", 0, maxBeat);

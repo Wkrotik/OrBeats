@@ -32,7 +32,7 @@ void App::update(uint32_t held, double seconds) {
     before = held;
     if (fresh & ARROWS) repeatAt = kit.now + 0.38;
     else if (held & ARROWS && kit.now >= repeatAt) fresh |= held & ARROWS, repeatAt = kit.now + 0.085;
-    for (uint32_t bit = 1; bit <= R2; bit <<= 1)
+    for (uint32_t bit = 1; bit <= OPTIONS; bit <<= 1)
         if (fresh & bit) press(bit), kit.dirty = true;
     kit.dirty |= worker.collect();
     kit.dirty |= quiet.collect();

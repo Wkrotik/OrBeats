@@ -1,6 +1,7 @@
 #include "mods.h"
 
 #include <algorithm>
+#include <set>
 
 #include "library.h"
 #include "options.h"
@@ -37,8 +38,9 @@ static std::optional<ModCard> parseMod(const Value& row) {
 std::vector<ModCard> parseMods(const Value& index) {
     if (!index.get("schema").is(1)) throw Refuse("The list of mods needs a newer OrBeats.");
     std::vector<ModCard> out;
+    std::set<std::string> ids;
     for (const Value& row : index.at("mods").items())
-        if (auto mod = parseMod(row)) {
+        if (auto mod = parseMod(row); mod && ids.insert(mod->id).second) {
             if (validPath(mod->picture)) mod->picture = MOD_SOURCE + mod->picture + "?" + mod->version;  // A new version can have a new picture.
             else mod->picture.clear();
             if (!startsWith(MOD_SOURCE, "https://")) mod->picture = mod->picture.substr(0, mod->picture.find('?'));
@@ -69,24 +71,29 @@ std::vector<ModCard> loadMods() {
     return out;
 }
 
-void installMod(Http& http, const ModCard& card, const Http::Progress& progress) {
+ModFiles downloadMod(Http& http, const ModCard& card, const Http::Progress& progress) {
     if (!canRun(card)) throw Refuse("it needs OrBeats " + card.needs + " or newer");
-    const Bytes file = fetch(http, card.file, MOST_BYTES, progress);
-    if (file.size() != card.bytes || sha256(file) != card.sha256) throw Refuse("the download does not match its checksum. Nothing was installed. Try again in a few minutes");
-    Bytes picture;
+    ModFiles out;
+    out.plugin = fetch(http, card.file, MOST_BYTES, progress);
     try {
-        if (startsWith(card.picture, MOD_SOURCE)) picture = fetch(http, card.picture.substr(MOD_SOURCE.size()), MOST_BYTES);
+        if (startsWith(card.picture, MOD_SOURCE)) out.picture = fetch(http, card.picture.substr(MOD_SOURCE.size()), MOST_BYTES);
     } catch (const Refuse& e) {  // It works without.
         log("no picture for the mod " + card.id + ": " + e.what());
     }
+    return out;
+}
+
+void installMod(const ModCard& card, const ModFiles& files) {
+    if (!validId(card.id) || !canRun(card)) throw Refuse("this mod cannot be installed");
+    if (files.plugin.size() != card.bytes || sha256(files.plugin) != card.sha256) throw Refuse("the download does not match its checksum. Nothing was installed. Try again in a few minutes");
     if (!makeFolder(HOME) || !makeFolder(ORB_MODS)) throw Refuse("the PS4 could not create the folder " ORB_MODS);
     const std::string path = FOLDER + card.id + ".prx";
     listMod(readFile(PLUGIN_LIST, 1 << 20).value_or(""), path);  // Refuses a damaged list before anything is written.
-    if (!picture.empty()) replaceFile(FOLDER + card.id + ".png", picture);
+    if (!files.picture.empty()) replaceFile(FOLDER + card.id + ".png", files.picture);
     replaceFile(FOLDER + card.id + ".json", writeJson(Object{{"id", card.id}, {"name", card.name}, {"author", card.author}, {"version", card.version}, {"description", card.description},
                                                              {"license", card.license}, {"origin", card.origin}, {"orbeats", card.needs}, {"warning", card.warning}, {"file", card.file}, {"sha256", card.sha256},
                                                              {"bytes", int64_t(card.bytes)}}));
-    replaceFile(path, file);
+    replaceFile(path, files.plugin);
     changePluginList([&](const Bytes& ini) { return contains(listedMods(ini), path) ? ini : listMod(ini, path); });
 }
 

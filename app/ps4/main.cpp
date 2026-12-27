@@ -117,7 +117,7 @@ public:
         static const std::pair<uint32_t, uint32_t> MAP[] = {
             {ORBIS_PAD_BUTTON_UP, UP},         {ORBIS_PAD_BUTTON_DOWN, DOWN},     {ORBIS_PAD_BUTTON_LEFT, LEFT},         {ORBIS_PAD_BUTTON_RIGHT, RIGHT}, {ORBIS_PAD_BUTTON_CROSS, CROSS},
             {ORBIS_PAD_BUTTON_CIRCLE, CIRCLE}, {ORBIS_PAD_BUTTON_SQUARE, SQUARE}, {ORBIS_PAD_BUTTON_TRIANGLE, TRIANGLE}, {ORBIS_PAD_BUTTON_L1, L1},       {ORBIS_PAD_BUTTON_R1, R1},
-            {ORBIS_PAD_BUTTON_L2, L2},         {ORBIS_PAD_BUTTON_R2, R2}};
+            {ORBIS_PAD_BUTTON_L2, L2},         {ORBIS_PAD_BUTTON_R2, R2}, {ORBIS_PAD_BUTTON_OPTIONS, OPTIONS}};
         if (data.buttons & 0x80000000u) return 0;  // The system menu has the controller.
         uint32_t out = 0;
         for (auto [theirs, ours] : MAP)

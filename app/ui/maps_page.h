@@ -1,11 +1,11 @@
 // Maps: BeatSaver's maps, playlists that people made there, and the installed songs.
 #pragma once
-#include <set>
-
+#include "batch.h"
 #include "beatsaver.h"
 #include "kit.h"
 #include "library.h"
 #include "playlists.h"
+#include "selection.h"
 
 namespace orb {
 
@@ -50,12 +50,11 @@ private:
         std::optional<ListCard> openList;  // A playlist from BeatSaver. Its maps are the results; the lists wait behind it.
         std::atomic<int> number{0};        // Of the search. Replies to an older one are not wanted.
     };
-    struct Batch {  // All maps of a playlist.
-        std::string name, title;                  // Of the playlist, and of the song it is at.
-        size_t at = 0, total = 0, full = 0, changed = 0, beyond = 0;  // `beyond`: there was no room for these.
-        std::vector<std::string> maps, left;      // Everything in the playlist, and what was not installed: "title: reason".
-        std::string stopped;                      // Why it ended early.
-        bool cancelled = false;
+    struct Several {  // Maps that are installed together.
+        std::string list;               // The playlist that they become, or empty.
+        std::vector<std::string> maps;  // Everything in it, also what is installed already.
+        size_t beyond = 0;              // There was no room for these.
+        size_t changed = 0;             // Installed with changes.
     };
     struct Shown {
         std::string name;
@@ -82,6 +81,8 @@ private:
     unsigned mapMods = 0;  // Those that are installed: bits of map_mods.h.
     bool playable(const MapCard& card) const;
     Verdict verdictOf(const MapCard& card);
+    bool canChoose(const MapCard& card) { return !installedMap(card.id) && verdictOf(card).fit != Fit::No; }
+    Selection::Cards foundCards();
     std::vector<Action> mapActions();
     void drawFinder(Canvas& c);
     void drawMap(Canvas& c);
@@ -89,15 +90,16 @@ private:
     void drawPreview(Canvas& c, int x, int y, int width);
 
     // maps_install.cpp: installing and removing
-    std::shared_ptr<Pending> prepare(Http& http, const MapCard& card, unsigned mods);  // On the worker's thread.
+    Converted convert(const MapCard& card, const Files& files, unsigned mods);  // On any thread. Remembers how well the map works.
     void install(const MapCard& card);
-    void askInstallAll();
-    void installAll(bool onlyFull);
-    void finishBatch(const Batch& batch);
+    void askInstall(const std::vector<MapCard>& cards, const std::string& list);  // `list`: see Several.
+    void installAll(const std::vector<MapCard>& cards, const std::string& list, bool onlyFull);
+    void finishAll(const Several& several, const Batch& result);
     void save(std::shared_ptr<Pending> pending);
     void remove(const std::vector<Installed>& chosen);
 
     // maps_installed.cpp: the installed songs and the player's playlists
+    Selection::Cards installedCards();
     void pressInstalled(uint32_t button);
     void drawInstalled(Canvas& c);
     void showPack(int number);
@@ -111,6 +113,7 @@ private:
     const Installed* focusedSong() { return size_t(shelf.focus) < listed().size() ? &songs[listed()[size_t(shelf.focus)]] : nullptr; }
 
     View view = BROWSE;
+    Selection selection;  // Of maps while searching, of songs in Installed.
     Bar top;
     Checks checks;
     Player player;
@@ -120,8 +123,6 @@ private:
     std::map<std::string, size_t> songOfMap;
     std::string libraryError;
     Grid shelf;
-    bool selecting = false;
-    std::set<std::string> marked;  // Ids of the selected songs.
     std::vector<Playlist> playlists;
     std::vector<Shown> packs{{"All songs", {}, false}};  // As in the game. The first one has all songs.
     int packShown = 0;

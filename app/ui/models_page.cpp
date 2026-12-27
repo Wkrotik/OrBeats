@@ -38,7 +38,7 @@ void ModelsPage::opened() {
     reload();
     if (!finders[kind].number) startSearch(finders[kind]);
 }
-void ModelsPage::left() { detail.reset(), top.active = false; }
+void ModelsPage::left() { detail.reset(), selection.stop(), top.active = false; }
 void ModelsPage::openKind(int next) {
     kind = next;
     if (browsing && !finders[kind].number) startSearch(finders[kind]);
@@ -56,7 +56,7 @@ std::vector<const OwnModel*> ModelsPage::shelf() const {
 }
 
 std::vector<BarItem> ModelsPage::views() {
-    if (detail) return {};
+    if (detail || selection.on) return {};
     return bar();
 }
 std::vector<BarItem> ModelsPage::bar() {
@@ -85,7 +85,7 @@ void ModelsPage::update(double seconds) {
 
 void ModelsPage::press(uint32_t button) {
     if (step != Step::None) {
-        if (button == CIRCLE && step == Step::Downloading) kit.worker.cancel = true;
+        if (button == CIRCLE && (step == Step::Downloading || step == Step::Batch)) kit.worker.cancel = true;
         return;
     }
     if (detail) {
@@ -101,6 +101,8 @@ void ModelsPage::press(uint32_t button) {
     Grid& grid = browsing ? f.grid : shelves[kind];
     const int count = int(browsing ? f.found.size() : mine.size());
     grid.focus = std::clamp(grid.focus, 0, std::max(0, count - 1));
+    if (selection.press(button, cards(), [this] { useSelected(); })) return void(top.active &= !selection.on);
+    if (selection.on) return grid.move(button, count);
     if (top.press(button, bar(), grid.focus < COLUMNS, !count)) return;
     if (button == CROSS && browsing && !count && !f.error.empty()) return startSearch(f);
     if (button == CROSS && count) {
@@ -148,6 +150,21 @@ void ModelsPage::loadMore(Finder& f, int which) {
         [&f, number](const std::string& error) {
             if (number == f.number) f.loading = false, f.error = error.empty() ? "The search was stopped." : error;
         });
+}
+
+Selection::Cards ModelsPage::cards() const {
+    Selection::Cards out;
+    if (browsing) {
+        const Finder& f = finders[kind];
+        for (const ModelCard& card : f.found)
+            if (!installed(card.id)) out.ids.push_back(card.id);
+        if (size_t(f.grid.focus) < f.found.size()) out.focused = f.found[size_t(f.grid.focus)].id;
+        return out;
+    }
+    const auto mine = shelf();
+    for (const OwnModel* model : mine) out.ids.push_back(model->original.empty() ? model->file : model->original);  // A path never looks like a name.
+    if (size_t(shelves[kind].focus) < mine.size()) out.focused = out.ids[size_t(shelves[kind].focus)];
+    return out;
 }
 
 std::vector<Action> ModelsPage::actions() {
@@ -204,7 +221,7 @@ void ModelsPage::install(const ModelCard& card) {
             const std::string name = installModel(card, made, picture);
             kit.worker.post([this, name] { finish(name); });
         },
-        [this](const std::string& error) { failed("This model can't be installed", error); });
+        [this](const std::string& error) { failed("This model can't be installed", error); }, true);
 }
 void ModelsPage::convert(const OwnModel& model) {
     step = Step::Converting;
@@ -214,6 +231,97 @@ void ModelsPage::convert(const OwnModel& model) {
             kit.worker.post([this, name] { finish(name); });
         },
         [this](const std::string& error) { failed("This model can't be converted", error); });
+}
+
+void ModelsPage::useSelected() {
+    if (browsing) {
+        std::vector<ModelCard> selected;
+        for (const ModelCard& card : finders[kind].found)
+            if (selection.marked.count(card.id) && !installed(card.id)) selected.push_back(card);
+        if (!selected.empty()) installAll(selected);
+        return;
+    }
+    std::vector<OwnModel> selected, raw;
+    for (const OwnModel* model : shelf()) {
+        if (!selection.marked.count(model->original.empty() ? model->file : model->original)) continue;
+        selected.push_back(*model);
+        if (!model->original.empty()) raw.push_back(*model);
+    }
+    if (selected.empty()) return;
+    if (raw.empty()) return removeAll(selected);
+    kit.menu(plural(selected.size(), "model") + " selected", {{"Convert " + plural(raw.size(), "model") + " for the PS4", [this, raw] { convertAll(raw); }},
+                                                               {"Remove " + plural(selected.size(), "model"), [this, selected] { removeAll(selected); }}});
+}
+void ModelsPage::runAll(std::vector<std::string> titles, size_t makers, BatchSteps steps) {
+    selection.stop();
+    step = Step::Batch;
+    runBatch(kit, batch, std::move(titles), makers, std::move(steps), [this](const Batch& result) {
+        step = Step::None;
+        reload();
+        std::vector<std::string> text;
+        if (result.done) text.push_back("Choose which one you use here under Installed, or on the Mods page in Beat Saber.");
+        for (const std::string& remark : result.remarks("")) text.push_back(remark);
+        if (text.empty()) text.push_back("Nothing was changed.");
+        kit.dialog = Dialog{result.title("model"), text, result.left, {"OK"}, {}, !result.stopped.empty()};
+    });
+}
+void ModelsPage::installAll(const std::vector<ModelCard>& models) {
+    struct Work {
+        Bytes file, picture;
+        ModelFile made;
+    };
+    std::vector<std::string> titles;
+    for (const ModelCard& card : models) titles.push_back(card.name);
+    auto work = std::make_shared<std::vector<Work>>(models.size());
+    BatchSteps steps;
+    steps.fetch = [models, work](Http& http, size_t i, const Http::Progress& progress) {
+        Work mine;
+        mine.file = downloadModel(http, models[i], progress);
+        try {
+            if (!models[i].pictureUrl.empty()) mine.picture = fetchPicture(http, models[i].pictureUrl);
+        } catch (const Refuse&) {  // The model works without it.
+        }
+        (*work)[i] = std::move(mine);
+    };
+    steps.make = [models, work](size_t i) {
+        Work mine = std::exchange((*work)[i], {});  // A failed conversion must also release its picture.
+        mine.made = convertModel(models[i].fileUrl.substr(models[i].fileUrl.find_last_of('/') + 1), mine.file);
+        (*work)[i] = {{}, std::move(mine.picture), std::move(mine.made)};
+    };
+    steps.store = [models, work](Http&, size_t i, Pipeline&) {
+        const Work mine = std::exchange((*work)[i], {});
+        installModel(models[i], mine.made, mine.picture);
+    };
+    runAll(titles, 1, steps);  // One at a time: large models need a lot of memory.
+}
+void ModelsPage::convertAll(const std::vector<OwnModel>& models) {
+    std::vector<std::string> titles;
+    for (const OwnModel& model : models) titles.push_back(model.name);
+    BatchSteps steps;
+    steps.fetch = [](Http&, size_t, const Http::Progress&) {};
+    steps.store = [models](Http&, size_t i, Pipeline&) { convertOwnModel(models[i]); };
+    runAll(titles, 0, steps);
+}
+void ModelsPage::removeAll(const std::vector<OwnModel>& models) {
+    if (models.size() == 1) return remove(models[0]);
+    size_t bytes = 0;
+    bool byHand = false;
+    std::vector<std::string> names;
+    for (const OwnModel& model : models) names.push_back(model.name), bytes += model.bytes, byHand |= model.id.empty();
+    kit.dialog = Dialog{format("Remove %zu models?", models.size()), {"They will be deleted from this PS4, which frees " + megabytes(bytes) + "." + (byHand ? " You copied some of them here yourself, so OrBeats can't get those back." : " You can install them again later.")},
+                        names, {format("Remove %zu models", models.size()), "Cancel"}, [this, models](int choice) {
+                            if (choice) return;
+                            std::vector<std::string> kept;
+                            for (const OwnModel& model : models) {
+                                try {
+                                    removeModel(model);
+                                } catch (const Refuse& e) {
+                                    kept.push_back(model.name + ": " + sentence(e.what()));
+                                }
+                            }
+                            selection.stop(), reload();
+                            if (!kept.empty()) kit.dialog = Dialog{plural(kept.size(), "model") + " could not be removed", {}, kept, {"OK"}, {}, true};
+                        }, true};
 }
 
 void ModelsPage::remove(const OwnModel& model) {
@@ -226,7 +334,7 @@ void ModelsPage::remove(const OwnModel& model) {
                                 kit.message("Nothing was removed", sentence(e.what()));
                             }
                             const bool card = detail && detail->card;
-                            reload();
+                            selection.stop(), reload();
                             if (!card) detail.reset();
                             else detail->justInstalled = false;
                             focus = 0;
@@ -247,23 +355,32 @@ void ModelsPage::draw(Canvas& c) {
             list.emplace_back();
             if (!grid.onScreen(list.size() - 1)) continue;
             const OwnModel* have = installed(card.id);
-            list.back() = {card.name, card.author, card.pictureUrl, !have ? "" : inUse == have->file ? "In use" : "Installed", Fit::Unknown, {}};
+            list.back() = {card.name, card.author, card.pictureUrl, !have ? "" : inUse == have->file ? "In use" : "Installed", Fit::Unknown, selection.mark(card.id, !have)};
         }
     else
         for (const OwnModel* model : mine) {
             list.emplace_back();
             if (!grid.onScreen(list.size() - 1)) continue;
-            list.back() = {model->name, model->author.empty() ? megabytes(model->bytes) : model->author, model->picture, !model->original.empty() ? "Not converted" : inUse == model->file ? "In use" : "", Fit::Unknown, {}};
+            list.back() = {model->name, model->author.empty() ? megabytes(model->bytes) : model->author, model->picture, !model->original.empty() ? "Not converted" : inUse == model->file ? "In use" : "", Fit::Unknown, selection.mark(model->original.empty() ? model->file : model->original, true)};
         }
-    top.draw(kit, c, bar(), "");
+    if (selection.on) selection.draw(kit, c, ONE[kind], "");
+    else top.draw(kit, c, bar(), "");
     if (!list.empty()) grid.draw(kit, c, list, !top.active);
     else if (!browsing) kit.empty(c, format("No %ss yet", ONE[kind]), "Find some under Browse. What you install shows up here and on the Mods page in Beat Saber.");
     else if (!f.error.empty()) kit.empty(c, "BeatMods can't be reached", f.error);
     else if (f.loading || !f.ended) kit.spinner(c, Canvas::W / 2, 580, 30);
     else kit.empty(c, "Nothing found", "Try another word, or a part of the name.");
+    if (step == Step::Batch) return batch.draw(kit, c);
+    if (selection.on) {
+        const auto choice = cards();
+        const std::string count = plural(selection.marked.size(), ONE[kind]);
+        const bool raw = !browsing && std::any_of(mine.begin(), mine.end(), [&](const OwnModel* model) { return selection.marked.count(model->original); });
+        return selection.drawHints(kit, c, choice, browsing ? "Install " + count : raw ? "Convert or remove" : "Remove " + count, contains(choice.ids, choice.focused) ? "" : "Already installed");
+    }
     Hints hints{{CROSS, browsing && list.empty() && !f.error.empty() ? "Try again" : "Open"}, {SQUARE, "Model type"}};
     if (browsing) hints.push_back({TRIANGLE, "Search"});
     if (browsing && !f.text.empty()) hints.push_back({CIRCLE, "Clear search"});
+    if (!list.empty()) hints.push_back({OPTIONS, "Select several"});
     kit.hints(c, hints);
     if (browsing && f.loading && !list.empty()) kit.spinner(c, Canvas::W - MARGIN - 14, 1026, 13);
 }

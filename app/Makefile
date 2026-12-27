@@ -21,7 +21,9 @@ vpath %.c third_party $(MBEDTLS)/library
 
 include ps4/package.mk
 .DEFAULT_GOAL := host
-host: $(HOST)/orbtool assets
+host: $(HOST)/orbtool $(HOST)/parallel_test assets
+$(HOST)/parallel_test: $(filter-out %/orbtool.cpp.o,$(HOSTOBJ)) $(HOST)/parallel_test.cpp.o
+	clang++ $(CHECKS) -o $@ $^ -lpthread
 assets: $(ASSETS)  # In one folder, as in the package.
 	install -D -m 644 -t build/assets $^
 $(HOST)/orbtool: $(HOSTOBJ)

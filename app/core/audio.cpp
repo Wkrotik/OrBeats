@@ -5,6 +5,7 @@
 #include <memory>
 #include <numeric>
 
+#include "platform.h"
 #include "miniz.h"
 #include "minimp3.h"
 #define STB_VORBIS_HEADER_ONLY
@@ -23,18 +24,18 @@ constexpr Setup SETUPS[] = {
 #include "vorbis_setups.inc"
 };
 
+const std::vector<uint32_t> CRC_TABLE = [] {
+    std::vector<uint32_t> t(256);
+    for (uint32_t i = 0; i < 256; ++i) {
+        uint32_t v = i << 24;
+        for (int bit = 0; bit < 8; ++bit) v = v << 1 ^ (v & 0x80000000u ? 0x04C11DB7u : 0);
+        t[i] = v;
+    }
+    return t;
+}();
 uint32_t oggCrc(std::string_view page) {  // The checksum bytes themselves count as zero.
-    static const auto TABLE = [] {
-        std::vector<uint32_t> t(256);
-        for (uint32_t i = 0; i < 256; ++i) {
-            uint32_t v = i << 24;
-            for (int bit = 0; bit < 8; ++bit) v = v << 1 ^ (v & 0x80000000u ? 0x04C11DB7u : 0);
-            t[i] = v;
-        }
-        return t;
-    }();
     uint32_t crc = 0;
-    for (size_t i = 0; i < page.size(); ++i) crc = crc << 8 ^ TABLE[crc >> 24 ^ (i >= 22 && i < 26 ? 0 : uint8_t(page[i]))];
+    for (size_t i = 0; i < page.size(); ++i) crc = crc << 8 ^ CRC_TABLE[crc >> 24 ^ (i >= 22 && i < 26 ? 0 : uint8_t(page[i]))];
     return crc;
 }
 
@@ -187,11 +188,14 @@ Bytes withoutComments(const Bytes& ogg) {
     return out.append(ogg, at, Bytes::npos);
 }
 
+// stb_vorbis rewrites its shared CRC table on every open. Seeking uses it too; decoding samples does not.
+platform::Mutex vorbisCrc;
 struct Decoder {
     Bytes cleaned;
     stb_vorbis* handle;
     stb_vorbis_info info;
     explicit Decoder(const Bytes& ogg) {
+        platform::Locked lock(vorbisCrc);
         int error = 0;
         handle = stb_vorbis_open_memory(reinterpret_cast<const uint8_t*>(ogg.data()), int(ogg.size()), &error, nullptr);
         if (!handle) {
@@ -292,7 +296,10 @@ Bytes previewWav(const Bytes& ogg, double start, double seconds) {
     Decoder decoder(ogg);
     int rate = int(decoder.info.sample_rate);
     if (rate < 8000 || rate > 192000) throw Refuse("the song has an unsupported sample rate");
-    if (start > 0 && !stb_vorbis_seek(decoder.handle, unsigned(start * rate))) stb_vorbis_seek_start(decoder.handle);
+    if (start > 0) {
+        platform::Locked lock(vorbisCrc);
+        if (!stb_vorbis_seek(decoder.handle, unsigned(start * rate))) stb_vorbis_seek_start(decoder.handle);
+    }
     std::vector<int16_t> pcm = resample(decoder.read(int64_t(std::ceil(seconds * rate)) + 1), rate, 44100);
     size_t wanted = size_t(std::nearbyint(seconds * 44100)) * 2;
     pcm.resize(std::min(wanted, pcm.size()));

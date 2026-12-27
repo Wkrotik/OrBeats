@@ -79,7 +79,7 @@ std::string bringFormerParts(Http& http, const std::vector<std::string>& ids) {
         const auto card = std::find_if(all.begin(), all.end(), same);
         try {
             if (card == all.end()) throw Refuse(why.empty() ? "it is not in the mod repository" : why);
-            installMod(http, *card, {});
+            installMod(*card, downloadMod(http, *card, {}));
         } catch (const Cancelled&) {
             throw;
         } catch (const std::exception& e) {

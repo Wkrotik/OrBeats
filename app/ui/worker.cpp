@@ -21,9 +21,10 @@ void* Worker::start(void* self) {
     static_cast<Worker*>(self)->loop();
     return nullptr;
 }
-void Worker::run(std::function<void(Http&)> job, std::function<void(const std::string&)> failed) {
+void Worker::run(std::function<void(Http&)> job, std::function<void(const std::string&)> failed, bool stoppable) {
     Locked lock(mutex);
-    jobs.push_back({std::move(job), std::move(failed)});
+    if (stoppable) cancel = false;
+    jobs.push_back({std::move(job), std::move(failed), stoppable});
 }
 void Worker::post(std::function<void()> result) {
     Locked lock(mutex);
@@ -44,13 +45,13 @@ bool Worker::busy() {
 }
 void Worker::loop() {
     Http http;
-    http.cancel = &cancel;
     while (!stop) {
         Job job;
         {
             Locked lock(mutex);
+            if (stop) return;
             working = !jobs.empty();
-            if (working) job = std::move(jobs.front()), jobs.pop_front(), cancel = stop.load();
+            if (working) job = std::move(jobs.front()), jobs.pop_front();
         }
         if (!job.run) {
             platform::sleepMs(8);
@@ -59,7 +60,9 @@ void Worker::loop() {
         done = total = 0;
         std::string error;
         bool cancelled = false;
+        http.cancel = job.stoppable ? &cancel : &stop;
         try {
+            if (*http.cancel) throw Cancelled();
             job.run(http);
         } catch (const Cancelled&) {
             cancelled = true;
@@ -77,8 +80,18 @@ void Worker::loop() {
 
 // ---- Covers ------------------------------------------------------------------------------------
 
+// If the system refuses an extra thread, keep the others. Throwing out of a partially constructed
+// pool would leave its threads running against freed memory.
+static void startPool(std::vector<void*>& threads, std::initializer_list<const char*> names, void* (*start)(void*), void* self) {
+    threads.reserve(names.size());
+    try {
+        for (const char* name : names) threads.push_back(platform::startThread(name, start, self));
+    } catch (const std::exception&) {
+        if (threads.empty()) throw;
+    }
+}
 Covers::Covers() {
-    for (const char* name : {"orbeats-cover1", "orbeats-cover2", "orbeats-cover3", "orbeats-cover4"}) threads.push_back(platform::startThread(name, start, this));
+    startPool(threads, {"orbeats-cover1", "orbeats-cover2", "orbeats-cover3", "orbeats-cover4"}, start, this);
 }
 Covers::~Covers() {
     stop = true;
@@ -229,12 +242,14 @@ void Player::perform(Http& http, const std::string& address, unsigned number) {
 
 // ---- Checks ------------------------------------------------------------------------------------
 
+static constexpr int MOST_TRIES = 10;  // About 25 seconds.
+
 Checks::Checks() {
-    thread = platform::startThread("orbeats-checks", start, this);
+    startPool(threads, {"orbeats-check1", "orbeats-check2", "orbeats-check3"}, start, this);
 }
 Checks::~Checks() {
     stop = true;
-    platform::waitForThread(thread);
+    for (void* thread : threads) platform::waitForThread(thread);
 }
 void* Checks::start(void* self) {
     static_cast<Checks*>(self)->loop();
@@ -244,6 +259,7 @@ void Checks::useMods(unsigned installed) {
     Locked lock(mutex);
     verdicts = Verdicts{};
     verdicts.mods = installed, verdicts.load();
+    unsaved = 0;
     troubles.clear();
     arrived = true;
 }
@@ -261,6 +277,8 @@ std::optional<Verdict> Checks::find(const std::string& mapHash) {
 void Checks::add(const std::string& mapHash, Verdict verdict) {
     Locked lock(mutex);
     verdicts.add(mapHash, std::move(verdict));
+    troubles.erase(mapHash);
+    ++unsaved;
     arrived = true;
 }
 bool Checks::changed() { return arrived.exchange(false); }
@@ -268,44 +286,54 @@ bool Checks::working() {
     Locked lock(mutex);
     for (const Wanted& w : wanted) {
         auto trouble = troubles.find(w.hash);
-        if (!verdicts.find(w.hash) && (trouble == troubles.end() || (!trouble->second.offline && trouble->second.tries < 8))) return true;
+        if (!verdicts.find(w.hash) && (trouble == troubles.end() || (!trouble->second.offline && trouble->second.tries < MOST_TRIES))) return true;
     }
     return false;
 }
-const Checks::Wanted* Checks::next(int64_t now) {
-    const Wanted* best = nullptr;  // A map that was not tried yet comes before one that failed.
+std::optional<Checks::Wanted> Checks::next() {
+    if (pause) return std::nullopt;
+    const int64_t now = platform::milliseconds();
     for (const Wanted& w : wanted) {
-        if (verdicts.find(w.hash)) continue;
+        if (running.count(w.hash) || verdicts.find(w.hash)) continue;
         auto trouble = troubles.find(w.hash);
-        if (trouble == troubles.end()) return &w;
-        if (!best && trouble->second.tries < 8 && trouble->second.again <= now) best = &w;
+        if (trouble == troubles.end() || (trouble->second.tries < MOST_TRIES && trouble->second.again <= now)) return w;
     }
-    return best;
+    return std::nullopt;
+}
+bool Checks::save() {  // When there is nothing left to check, or after a number of results.
+    std::optional<Verdicts> copy;  // Writing takes a moment, and the screen must not wait for it.
+    {
+        Locked lock(mutex);
+        if (saving || !unsaved || (unsaved < 25 && (!running.empty() || next()))) return false;
+        copy = verdicts, saving = true, unsaved = 0;
+    }
+    try {
+        copy->save();
+    } catch (const std::exception& e) {  // A cache failure must not terminate a worker.
+        platform::log(e.what());
+    }
+    Locked lock(mutex);
+    saving = false;
+    return true;
 }
 void Checks::loop() {
     Http http;
     http.cancel = &stop;
-    int unsaved = 0;
     while (!stop) {
-        MapCard map;
-        bool found = false, mods;
+        if (save()) continue;
+        std::optional<Wanted> mine;
+        unsigned mods;
         {
             Locked lock(mutex);
             mods = verdicts.mods;
-            if (const Wanted* w = pause ? nullptr : next(platform::unixTime())) map.hash = w->hash, map.downloadUrl = w->url, map.seconds = w->seconds, found = true;
+            if ((mine = next())) running.insert(mine->hash);
         }
-        if ((!found && unsaved) || unsaved >= 25) {
-            std::optional<Verdicts> copy;  // Writing takes a moment, and the screen must not wait for it.
-            {
-                Locked lock(mutex);
-                copy = verdicts;
-            }
-            copy->save(), unsaved = 0;
-        }
-        if (!found) {
-            platform::sleepMs(40);
+        if (!mine) {
+            platform::sleepMs(20);
             continue;
         }
+        MapCard map;
+        map.hash = mine->hash, map.downloadUrl = mine->url, map.seconds = mine->seconds;
         std::optional<Verdict> verdict;
         bool offline = false;
         try {
@@ -317,16 +345,17 @@ void Checks::loop() {
             platform::log("could not check " + map.downloadUrl + ": " + e.what());
         }
         Locked lock(mutex);
-        if (mods != verdicts.mods) continue;  // One was installed or removed meanwhile.
+        running.erase(map.hash);
+        // A mod changed, or a full installation already gave a more reliable answer.
+        if (mods != verdicts.mods || verdicts.find(map.hash)) continue;
         if (verdict) {
             verdicts.add(map.hash, std::move(*verdict)), troubles.erase(map.hash), ++unsaved;
-            arrived = true;
         } else {  // BeatSaver's servers offer parts of a file only after someone asked for it, usually a moment later.
             Trouble& t = troubles[map.hash];
-            t.offline = offline, t.again = platform::unixTime() + (offline ? 20 : ++t.tries > 2 ? 5 : 1);
-            t.tries += offline;
-            arrived = true;
+            t.offline = offline, t.again = platform::milliseconds() + (offline ? 20'000 : std::min(5000, 150 << t.tries));
+            ++t.tries;
         }
+        arrived = true;
     }
 }
 

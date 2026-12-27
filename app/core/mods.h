@@ -18,7 +18,11 @@ std::vector<ModCard> parseMods(const Value& index);  // Leaves out what this ver
 bool canRun(const ModCard& card);                    // Not made for a newer OrBeats.
 
 std::vector<ModCard> loadMods();  // On this PS4, by name.
-void installMod(Http& http, const ModCard& card, const Http::Progress& progress);  // Also a newer version. Checked against its hash.
-void removeMod(const std::string& id);                                             // With its options.
+struct ModFiles {
+    Bytes plugin, picture;
+};
+ModFiles downloadMod(Http& http, const ModCard& card, const Http::Progress& progress);
+void installMod(const ModCard& card, const ModFiles& files);  // Checks the hash before writing. Also for updates.
+void removeMod(const std::string& id);                       // With its options.
 
 }  // namespace orb

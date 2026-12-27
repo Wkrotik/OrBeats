@@ -1,8 +1,9 @@
 // Models: sabers, stages, characters and notes from BeatMods, and the ones on this PS4.
 #pragma once
-#include "kit.h"
+#include "batch.h"
 #include "chosen_models.h"
 #include "models.h"
+#include "selection.h"
 
 namespace orb {
 
@@ -20,7 +21,7 @@ public:
     std::string status() const override { return plural(own.size(), "model"); }
 
 private:
-    enum class Step { None, Downloading, Converting };
+    enum class Step { None, Downloading, Converting, Batch };
     struct Finder {  // A search on BeatMods, one for each kind.
         std::string text;
         std::vector<ModelCard> found;
@@ -42,11 +43,17 @@ private:
     void loadMore(Finder& f, int which);
     const OwnModel* installed(const std::string& id) const;
     std::vector<const OwnModel*> shelf() const;  // Of the open kind.
+    Selection::Cards cards() const;
     std::vector<Action> actions();
     void use(const OwnModel& model, bool on);
     void install(const ModelCard& card);
     void convert(const OwnModel& model);
     void finish(const std::string& file);
+    void useSelected();  // Installs, converts or removes them.
+    void runAll(std::vector<std::string> titles, size_t makers, BatchSteps steps);
+    void installAll(const std::vector<ModelCard>& models);
+    void convertAll(const std::vector<OwnModel>& models);
+    void removeAll(const std::vector<OwnModel>& models);
     void failed(const std::string& title, const std::string& error);
     void remove(const OwnModel& model);
     void drawDetail(Canvas& c);
@@ -56,11 +63,13 @@ private:
     Bar top;
     Finder finders[MODEL_KINDS];
     Grid shelves[MODEL_KINDS];
+    Selection selection;
     std::vector<OwnModel> own;
     ChosenModels chosen;
     std::optional<Detail> detail;
     int focus = 0;
     Step step = Step::None;
+    Batch batch;
 };
 
 }  // namespace orb
