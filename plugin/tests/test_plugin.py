@@ -393,6 +393,19 @@ def test_choices_of_two_profiles(run, models, tmp_path, monkeypatch):
     assert play(0) == old and files(chosen) != before and play(0) == new
 
 
+def test_reset_defaults(run, models, tmp_path, monkeypatch):
+    chosen = with_models(tmp_path, models) / "data/orbeats/chosen"
+    chosen.mkdir()
+    before = {"models.txt": "test-fx\ntest\n", "stages.txt": "test\ntest\n", "character.txt": "test-body\nhidden\n", "mod-sample.txt": "enabled 0\nscale 2\n"}
+    for name, content in before.items():
+        (chosen / name).write_text(content)
+    monkeypatch.setitem(run.env, "ORBEATS_PLAYER", str(0x10000001))
+    assert b"pass" in run("addons_game", tmp_path, "defaults", leaks=False).stdout
+    assert {p.name: p.read_text() for p in chosen.iterdir() if p.is_file()} == before
+    expected = dict.fromkeys(before, "\n\n") | {"mod-sample.txt": "enabled 1\nscale 1\n"}
+    assert {p.name: p.read_text() for p in (chosen / "10000001").iterdir()} == expected
+
+
 def test_addons_with_damaged_files(run, models, tmp_path, monkeypatch):
     """Models, replays, camera files and choices that a crash or a bad copy left behind."""
     good = with_models(tmp_path / "good", models)

@@ -1,4 +1,4 @@
-// addons_game <root folder> [presses [seed [damaged]] | other-game | taken | choices]
+// addons_game <root folder> [presses [seed [damaged]] | other-game | taken | choices | defaults]
 // $ORBEATS_PLAYER is the number of the PS4 profile. Without it the user service gives an error.
 // choices: prints what is chosen, then chooses the next one of each.
 // The add-ons in a small stand-in for Unity and the game: the menu, the Mods page, a song and its replay. Like the real ones, the stand-ins refuse
@@ -415,6 +415,12 @@ static uint64_t now = 40000000;
 static unsigned char* engine;
 static int profile() { return getenv("ORBEATS_PLAYER") ? atoi(getenv("ORBEATS_PLAYER")) : 0; }
 static const size_t ENGINE = 0x700000;
+// A mod with nonzero defaults, including a switch. The page order differs from the load order.
+static bool testDefaults;
+static const orb_api* sampleApi;
+ORB_SWITCH(enabled, "Enabled", true)
+ORB_CHOICE(scale, "Scale", 1, "Small", "Medium", "Large")
+static orb_mod sample = {ORB_MOD_MARK, "sample", "Sample", "1", [] { return true; }, &sampleApi, {&enabled, &scale}};
 extern "C" {
 int sceKernelOpen(const char* path, int flags, int mode) {
     path = addons_option_path(path, flags);
@@ -453,6 +459,7 @@ int sceKernelMprotect(const void*, size_t, int) { return 0; }
 int sceKernelGetModuleList(OrbisKernelModule* out, size_t, size_t* count) { return out[0] = 1, out[1] = 100, *count = 2, 0; }
 int sceKernelGetModuleInfo(OrbisKernelModule module, OrbisKernelModuleInfo* info) { return strcpy(info->name, module == 100 ? "Il2CppUserAssemblies.prx" : "eboot.bin"), info->segmentInfo[0] = {engine, uint32_t(ENGINE), 5}, 0; }
 int sceKernelDlsym(OrbisKernelModule module, const char* name, void** out) {
+    if (testDefaults && module == 104 && !strcmp(name, ORB_MOD_SYMBOL)) return *out = &sample, 0;
     if (module >= 101 && module <= 103) {  // The mods, each a module of its own.
         if (!strcmp(name, "orbeats_mod_v1")) return *out = const_cast<orb_mod*>(module == 101 ? &mod_replays_orbeats_mod_v1 : module == 102 ? &mod_tv_camera_orbeats_mod_v1 : &mod_leaderboards_orbeats_mod_v1), 0;
         return module == 102 && !strcmp(name, "bsmod_settings_v3") ? *out = &bsmod_settings_v3, 0 : -1;
@@ -697,10 +704,36 @@ static void say(const char* line) { logText += line, logText += "\n"; }
 
 // The switches of settings.json, which count from the next start on.
 static std::map<string, bool> switches;
+static Object* reset_button() {
+    for (Object* t : n(tr(leftScreen)).children)
+        if (Object* go = n(t).go; n(go).active && part(go, BUTTON) && label(go) == "Reset to defaults") return part(go, BUTTON);
+    return nullptr;
+}
+static string displayed(const string& name) {
+    Object* picker = part(child(row(name), "Picker"), "StepValuePicker");
+    return n(at<Object*>(picker, field("StepValuePicker", "_valueText"))).text;
+}
+static void defaults() {
+    need(!reset_button());
+    open_mod("TV Camera"), need(!reset_button()), open_mod("Back");  // Custom rows have no declared defaults.
+    open_mod("Sample"), need(reset_button() && !enabled.now && displayed("Scale") == "Large");
+    press(reset_button());
+    need(enabled.now && scale.now == 1 && displayed("Scale") == "Medium" && n(part(child(row("Enabled"), "Switch"), "HMUI.ToggleWithCallbacks")).enabled);
+    need(!flip("Enabled") && step("Scale", -1) == "Small");
+    press(reset_button()), need(chosen("mod-sample.txt") == "enabled 1\nscale 1\n"), open_mod("Back");
+    open_mod("Custom models"), need(displayed("Sabers") == "test-fx" && displayed("Character") == "test-body");
+    press(reset_button());
+    need(displayed("Sabers") == "Default" && displayed("Character") == "None" && displayed("Stage in the menu") == "As in songs");
+    need(chosen("models.txt") == "\n\n" && chosen("stages.txt") == "\n\n" && chosen("character.txt") == "\n\n");
+    open_mod("Back"), open_mod("Custom songs"), press(reset_button()), need(switches["own_tab"]), open_mod("Back");
+    need(!reset_button());
+    destroy(menu.root), make_menu(), open_mod("Sample");  // Rebuilding the page must not recapture the defaults.
+    need(step("Scale") == "Large"), press(reset_button()), need(displayed("Scale") == "Medium");
+}
 static void choices() {
     for (const auto& [mod, row] : {std::pair{"Custom models", "Sabers"}, {"Custom models", "Stage in songs"}, {"Custom models", "Stage in the menu"}, {"TV Camera", "TV in the menu"},
                                    {"TV Camera", "TV in songs"}, {"Replays", "Watch replays in"}}) {
-        open_mod(mod), step(row), printf("%s: %s\n", row, step(row, -1).c_str()), step(row);
+        open_mod(mod), printf("%s: %s\n", row, displayed(row).c_str()), step(row);
         open_mod("Back");
     }
 }
@@ -828,6 +861,7 @@ static void one_evening(int level) {
 int main(int argc, char** argv) {
     need(argc >= 2);
     root = argv[1];
+    testDefaults = argc > 2 && !strcmp(argv[2], "defaults");
     text = static_cast<unsigned char*>(mmap(nullptr, TEXT + 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     symbol("");
     engine = static_cast<unsigned char*>(mmap(nullptr, ENGINE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
@@ -856,6 +890,8 @@ int main(int argc, char** argv) {
         const char* untouched = other ? "SmoothCamera" : "NoteCutCoreEffectsSpawner";
         need(!memcmp(method(untouched, other ? "LateUpdate" : "SpawnNoteCutEffect")->code, "\x55\x48", 2));
         make_menu(), open_mod(other ? "Custom models" : "Replays"), need(other ? step("Sabers") == "test-fx" : step("Watch replays in") == "Third person");
+    } else if (testDefaults) {
+        make_menu(), defaults();
     } else if (argc > 2 && !strcmp(argv[2], "choices")) {
         make_menu(), choices();
     } else {

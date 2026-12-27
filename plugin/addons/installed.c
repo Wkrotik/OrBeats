@@ -4,7 +4,9 @@
 #include "mods.h"
 #include "base.h"
 
-static const struct orb_mod *g_found[INSTALLED_MODS], *g_run[INSTALLED_MODS];
+enum { SHOWN = 11 };  // The page has buttons for this many.
+static const struct orb_mod *g_found[INSTALLED_MODS], *g_run[SHOWN];
+static int g_defaults[SHOWN][ORB_MOST_OPTIONS];
 static int g_count, g_runs, g_first;  // g_first: how many mods for maps there are
 
 // ---------------------------------------------------------------- finding them
@@ -99,6 +101,8 @@ static const struct orb_api g_api = { sizeof(struct orb_api), api_log, api_class
 bool mods_begin(int i) {
     const struct orb_mod *mod = g_found[i];
     bs_log_as(mod->id, "%s %s", mod->name, mod->version);
+    // `now` still holds the author's defaults. Only mods_running commits the slot, after a successful start.
+    if (g_runs < SHOWN) for (int o = 0; mod->option[o]; o++) g_defaults[g_runs][o] = mod->option[o]->now;
     if (mod->option[0]) load(mod);
     *mod->api = &g_api;
     return mod->start();
@@ -122,7 +126,6 @@ static void option_step(int m, int o, int direction) {
 #define PLACES(m) PLACE(m, 0) PLACE(m, 1) PLACE(m, 2) PLACE(m, 3) PLACE(m, 4) PLACE(m, 5) PLACE(m, 6)
 #define ROWS(m) { { v_##m##_0, s_##m##_0 }, { v_##m##_1, s_##m##_1 }, { v_##m##_2, s_##m##_2 }, { v_##m##_3, s_##m##_3 }, { v_##m##_4, s_##m##_4 }, { v_##m##_5, s_##m##_5 }, { v_##m##_6, s_##m##_6 } }
 PLACES(0) PLACES(1) PLACES(2) PLACES(3) PLACES(4) PLACES(5) PLACES(6) PLACES(7) PLACES(8) PLACES(9) PLACES(10)
-enum { SHOWN = 11 };  // The page has buttons for this many.
 static const struct { void (*value)(char *, size_t); void (*step)(int); } g_place[SHOWN][ORB_MOST_OPTIONS] = {
     ROWS(0), ROWS(1), ROWS(2), ROWS(3), ROWS(4), ROWS(5), ROWS(6), ROWS(7), ROWS(8), ROWS(9), ROWS(10) };
 
@@ -147,4 +150,17 @@ void mods_running(int i) {
 const struct bs_settings *mods_settings(int i) {
     _Static_assert(offsetof(struct shown_mod, list) == offsetof(struct bs_settings, list), "the same layout");
     return i >= 0 && i < g_runs ? (const struct bs_settings *)&g_shown[i] : NULL;
+}
+
+bool mods_defaults(const struct bs_settings *settings, bool apply) {
+    for (int i = 0; i < g_runs; i++) {
+        if (settings != mods_settings(i)) continue;
+        if (apply) {
+            const struct orb_mod *mod = g_run[i];
+            for (int o = 0; mod->option[o]; o++) mod->option[o]->now = g_defaults[i][o];
+            save(mod);  // An explicit choice, not a deletion: the shared file may have different values.
+        }
+        return true;
+    }
+    return false;  // A plugin with its own rows doesn't declare defaults.
 }

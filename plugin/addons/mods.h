@@ -10,3 +10,4 @@ const struct orb_mod *mods_at(int i);
 bool mods_begin(int i);                         // Calls its start(). Its hooks are only prepared then.
 void mods_running(int i);                       // It works: its options belong on the Mods page.
 const struct bs_settings *mods_settings(int i);  // The i-th one of those, or NULL.
+bool mods_defaults(const struct bs_settings *settings, bool apply);  // Has declared defaults; apply them if asked.

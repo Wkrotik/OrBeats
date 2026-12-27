@@ -185,6 +185,14 @@ static void seen_step(int direction) {
     strcpy(g_unseen.now, g_unseen.now[0] ? "" : "hidden");
     character_step(0);
 }
+void models_defaults(void) {
+    g_pick[SABER].now[0] = g_pick[STAGE].now[0] = g_stage_menu.now[0] = g_stage_turn.now[0] = 0;
+    g_pick[CHARACTER].now[0] = g_unseen.now[0] = 0;
+    bs_picks_save(CHOICE, &g_pick[SABER], &g_pick[STAGE]);
+    bs_picks_save(CHOICE_STAGES, &g_stage_menu, &g_stage_turn);
+    character_step(0);  // Save and remove the old character as for an ordinary change.
+    g_menu_wait = 2;
+}
 BS_SETTINGS(models_settings, ORB_MOD_MODELS, { ORB_SABERS_ROW, saber_value, saber_step, false }, { ORB_STAGE_ROW, stage_value, stage_step, false },
             { ORB_MENU_STAGE_ROW, menu_stage_value, menu_stage_step, false }, { ORB_TURN_STAGE_ROW, turn_stage_value, turn_stage_step, false },
             { ORB_CHARACTER_ROW, character_value, character_step, false }, { ORB_BODY_ROW, seen_value, seen_step, true });
