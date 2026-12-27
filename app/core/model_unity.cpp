@@ -6,6 +6,8 @@
 #include "bcdec.h"
 #include "model_parts.h"
 #include "unity.h"
+#include "unity_motion.h"
+#include "unity_particles.h"
 
 namespace orb {
 
@@ -360,6 +362,8 @@ struct Look {
     Material m{BSM_MATTE, -1, 0, 0, 0, {0.5, 0.5, 0.5, 1}};
     unsigned cull = 0;
     Uv scale{1, 1}, offset{0, 0};
+    double from = 1, into = 0;  // How it is mixed with what is behind it, in Unity's numbers.
+    bool twice = false, bends = false;  // `bends`: it only distorts what is behind it.
 };
 using Named = std::map<std::string, const Value*, std::less<>>;
 Named named(const Value& list) {
@@ -384,6 +388,18 @@ struct Prefab {
         Uv scale, offset;
     };
     std::map<std::pair<int64_t, int64_t>, Used> materials;
+    // What moves: the clips by their object, what plays on which part, and every part with something moving in it.
+    std::map<int64_t, std::unique_ptr<Clip>> clips;
+    struct Playing {
+        const Clip* clip;
+        uint32_t part;
+        double speed;
+        bool again;
+    };
+    std::map<int64_t, Playing> playing;
+    std::set<int64_t> movable, animated;  // `animated`: what has an Animator, whatever it plays.
+    std::map<int64_t, size_t> baked;      // Parts with the same movement share their keys.
+    std::vector<Movement> movements;      // `first` of a node is a place in here until the end.
     size_t steps = 0;
 
     Prefab(Model& m, std::string_view data) : model(m), file(data) {}
@@ -467,7 +483,7 @@ struct Prefab {
 
     static std::array<double, 4> rgba(const Value& c) { return {c.at("r").num(), c.at("g").num(), c.at("b").num(), c.at("a").num()}; }
 
-    void readMaterial(int64_t id, Look& look) {
+    void readMaterial(int64_t id, Look& look, bool clear = false) {  // `clear`: of particles, which are never solid.
         const Value& v = *read(id);
         const Value& saved = v.at("m_SavedProperties");
         Named floats = named(saved.at("m_Floats")), colors = named(saved.at("m_Colors")), tex = named(saved.at("m_TexEnvs"));
@@ -480,13 +496,14 @@ struct Prefab {
             if (const Value* s = get(v.find("m_Shader"))) {
                 const Value& form = s->at("m_ParsedForm");
                 shader = lower(form.at("m_Name").str());
+                look.bends = shader.find("distort") != shader.npos;
                 for (const Value& p : form.at("m_PropInfo").at("m_Props").items()) props.insert(p.at("m_Name").str());
                 hasShader = true;
                 const Array& subs = form.at("m_SubShaders").items();
                 if (!subs.empty() && !subs[0].at("m_Passes").items().empty()) {
                     const Value& state = subs[0].at("m_Passes").items()[0].at("m_State");
                     auto value = [&](const Value& f) { return number(f.at("name").str(), f.at("val").num()); };
-                    into = value(state.at("rtBlend0").at("destBlend"));
+                    into = value(state.at("rtBlend0").at("destBlend")), look.from = value(state.at("rtBlend0").at("srcBlend"));
                     look.cull = unsigned(std::clamp(value(state.at("culling")), 0.0, 3.0));  // 0: both sides, 1: only the back, 2: only the front.
                 }
             }
@@ -495,7 +512,8 @@ struct Prefab {
         auto has = [&](std::string_view key) { return !hasShader || props.count(key); };  // A file keeps values of shaders used before.
         auto on = [&](std::string_view key) { return has(key) ? number(key, 0) : 0; };
         const Value* color = has("_Color") ? pick(colors, "_Color") : nullptr;
-        if (!color) color = pick(colors, "_TintColor");
+        if (!color && (color = pick(colors, "_TintColor"))) look.twice = true;
+        look.into = has("_DstBlend") && pick(floats, "_DstBlend") ? number("_DstBlend", 0) : into;
         // The colouring rule of the PC mods: _CustomColors decides. Without it, anything that glows takes the saber's colour.
         Material& m = look.m;
         if (pick(floats, "_CustomColors") && has("_CustomColors")) m.custom = on("_CustomColors") > 0;
@@ -506,7 +524,7 @@ struct Prefab {
         if (into == 1) m.kind = BSM_ADD;
         else if (into != 0) m.kind = BSM_BLEND;
         else if (m.glow > 0 || shader.find("unlit") != shader.npos) m.kind = BSM_GLOW;
-        bool solid = m.kind == BSM_MATTE || m.kind == BSM_GLOW;
+        bool solid = !clear && (m.kind == BSM_MATTE || m.kind == BSM_GLOW);
         if (model.kind == CHARACTER) {  // The game's shader cannot cut holes, so what has some is mixed instead.
             m.custom = 0;
             if (solid && (shader.find("cutout") != shader.npos || on("_Mode") == 1)) m.kind = BSM_BLEND, solid = false;
@@ -561,7 +579,7 @@ struct Prefab {
         return at->second;
     }
 
-    void add(const Shape& s, const Mat& m, const Array& looks, int hand, const Value* light) {
+    void add(const Shape& s, const Mat& m, const Array& looks, int hand, int node, const Value* light) {
         NormalMatrix turn(m);
         if (looks.empty()) return;
         for (const Point& p : s.pos)
@@ -574,7 +592,7 @@ struct Prefab {
             if (tri.empty()) continue;
             const Used& look = material(looks[std::min(i, looks.size() - 1)], light);
             bool matte = model.materials[size_t(look.number)].kind == BSM_MATTE;
-            Part& part = model.parts[{hand, look.number}];
+            Part& part = model.parts[{hand, look.number, node}];
             std::vector<uint32_t> used(s.pos.size(), UINT32_MAX);
             for (uint32_t v : tri)
                 if (used[v] == UINT32_MAX) {
@@ -594,9 +612,9 @@ struct Prefab {
     }
 
     // A light without a mesh is a glowing bar along its own y axis.
-    void tube(const Mat& m, const Value& light, int hand) {
+    void tube(const Mat& m, const Value& light, int hand, int node) {
         double w = light.at("width").num() / 2, h = light.at("length").num(), low = -light.at("center").num() * h;
-        Part& part = model.parts[{hand, model.material({BSM_ADD, -1, 0, lightNumber(light), 1, bounded(rgba(light.at("color")))})}];
+        Part& part = model.parts[{hand, model.material({BSM_ADD, -1, 0, lightNumber(light), 1, bounded(rgba(light.at("color")))}), node}];
         uint32_t base = uint32_t(part.pos.size());
         for (double y : {low, low + h})
             for (auto [x, z] : {std::pair{-w, -w}, {w, -w}, {w, w}, {-w, w}}) {
@@ -615,13 +633,21 @@ struct Prefab {
     }
 
     // `placed`: sabers and rings are put in place by the game, so their own position and rotation do not count.
-    void walk(int64_t object, const Mat& parent, int hand, bool top, bool placed, int depth) {
+    // `node`: the nearest moving part above. `parent` is as seen from it.
+    void walk(int64_t object, const Mat& parent, int hand, int node, bool top, bool placed, int depth) {
         step(depth);
         const Value* o = read(object);
-        if (!o || (!top && !o->at("m_IsActive").truthy())) return;
+        if (!o) return;
         Components c = components(*o);
-        const Value& t = *read(transformOf(c));
+        const int64_t spot = transformOf(c);
+        const Value& t = *read(spot);
+        const Movement* movement = movementOf(spot, t, placed);
+        if (!top && !o->at("m_IsActive").truthy() && !(movement && movement->appears)) return;
         Mat m = mul(parent, local(t, placed));
+        if (movable.count(spot)) {
+            if (model.nodes.size() < BSM_NODES) node = addNode(spot, t, placed, hand, node, parent), m = IDENTITY;
+            else model.missing.insert("some animations");
+        }
         const Value* light = nullptr;
         int64_t ring = 0;
         for (int64_t id : c[SCRIPT]) {
@@ -632,23 +658,254 @@ struct Prefab {
             ring = target(rings.find("trackLaneRingPrefab"));
             // The rings are copied in place and stand still.
             for (int64_t i = 0; file.find(ring) && i < std::min<int64_t>(rings.at("ringCount").whole(), 100); ++i)
-                walk(ring, mul(m, trs({0, 0, double(i) * rings.at("ringPositionStep").num()}, {0, 0, 0, 1}, {1, 1, 1})), hand, true, true, depth + 1);
+                walk(ring, mul(m, trs({0, 0, double(i) * rings.at("ringPositionStep").num()}, {0, 0, 0, 1}, {1, 1, 1})), hand, node, true, true, depth + 1);
         }
         const Shape* s = drawn(c) ? shape(read(c[MESH_FILTER][0])->find("m_Mesh")) : nullptr;
-        if (s) add(*s, m, read(c[MESH_RENDERER][0])->at("m_Materials").items(), hand, light);
-        else if (light) tube(m, *light, hand);
+        if (s) add(*s, m, read(c[MESH_RENDERER][0])->at("m_Materials").items(), hand, node, light);
+        else if (light) tube(m, *light, hand, node);
+        for (int64_t id : c[SKINNED]) bent(*read(id), hand);
+        for (int64_t id : c[PARTICLES]) particles(id, c, m, t, hand, node);
         note(c);
         for (const Value& child : t.at("m_Children").items())
             if (const Value* k = get(&child)) {
                 int64_t next = target(k->find("m_GameObject"));
-                if (next && next != ring) walk(next, m, hand, false, false, depth + 1);
+                if (next && next != ring) walk(next, m, hand, node, false, false, depth + 1);
             }
     }
     void note(const Components& c) {
-        if (c.count(PARTICLES)) model.missing.insert("particles");
-        if (c.count(ANIMATION) || (model.kind != CHARACTER && c.count(ANIMATOR))) model.missing.insert("animations");
-        if (model.kind != CHARACTER && c.count(SKINNED)) model.missing.insert("bending parts");
+        if (model.kind == CHARACTER && c.count(PARTICLES)) model.missing.insert("particles");
+        if (model.kind == CHARACTER && c.count(ANIMATION)) model.missing.insert("animations");
         if (c.count(CLOTH)) model.missing.insert("moving cloth");
+    }
+
+    // ---- What moves by itself
+
+    static Key keyOf(const Value& t, bool placed) {
+        auto num = [&](const char* what, const char* axis) { return float(t.at(what).at(axis).num()); };
+        Key k{0, 0, 0, 0, 0, 0, 1, num("m_LocalScale", "x"), num("m_LocalScale", "y"), num("m_LocalScale", "z")};
+        if (placed) return k;
+        size_t i = 0;
+        for (const char* axis : {"x", "y", "z"}) k[i++] = num("m_LocalPosition", axis);
+        for (const char* axis : {"x", "y", "z", "w"}) k[i++] = num("m_LocalRotation", axis);
+        for (float& v : k)
+            if (!(std::fabs(v) < 9e5f)) v = 0;
+        return k;
+    }
+    const Clip* clip(int64_t id) {
+        auto [at, fresh] = clips.try_emplace(id);
+        const UnityObject* o = file.find(id);
+        if (fresh && o && o->classId == CLIP) try {
+                at->second = std::make_unique<Clip>(file.read(*o));
+                if (at->second->others) model.missing.insert("changing colours");
+            } catch (const Refuse&) {  // The model without this animation is better than none.
+                model.missing.insert("some animations");
+            }
+        return at->second.get();
+    }
+    // What a layer of an Animator plays without anything from outside: its first state, or the one that follows by itself.
+    std::optional<Playing> stateOf(const Value& controller, const Value& layer) {
+        const Array &machines = controller.at("m_Controller").at("m_StateMachineArray").items(), &list = controller.at("m_AnimationClips").items();
+        const Value& machine = machines.at(size_t(layer.at("m_StateMachineIndex").whole())).at("data");
+        const Array& states = machine.at("m_StateConstantArray").items();
+        size_t now = size_t(machine.at("m_DefaultState").whole());
+        std::optional<Playing> best;
+        for (std::set<size_t> seen; now < states.size() && seen.insert(now).second;) {
+            const Value& state = states[now].at("data");
+            const Clip* found = nullptr;
+            for (const Value& tree : state.at("m_BlendTreeConstantArray").items())
+                for (const Value& leaf : tree.at("data").at("m_NodeArray").items())
+                    if (size_t n = size_t(leaf.at("data").at("m_ClipID").whole()); !found && n < list.size()) found = clip(target(&list[n]));
+            bool loops = false;
+            if (found) best = Playing{found, 0, state.at("m_Speed").num(), false}, loops = found->loops();
+            if (loops) break;
+            now = SIZE_MAX;
+            for (const Value& way : state.at("m_TransitionConstantArray").items())
+                if (now == SIZE_MAX && way.at("data").at("m_ConditionConstantArray").items().empty()) now = size_t(way.at("data").at("m_DestinationState").whole());
+            if (best && seen.count(now)) best->again = true;  // It goes in circles.
+        }
+        return best;
+    }
+    void play(const std::map<uint32_t, int64_t>& below, const Playing& what) {
+        for (uint32_t part : what.clip->parts())
+            if (auto at = below.find(part); at != below.end()) playing[at->second] = {what.clip, part, what.speed, what.again};
+    }
+    void findAnimations() {
+        for (const UnityObject& o : file.objects()) {
+            if (o.classId != ANIMATOR && o.classId != ANIMATION) continue;
+            try {
+                const Value& v = *read(o.id);
+                const Value* object = get(v.find("m_GameObject"));
+                if (!object || !v.get("m_Enabled").truthy()) continue;
+                animated.insert(transformOf(components(*object)));
+                std::map<uint32_t, int64_t> below;
+                auto name = [&](auto& self, int64_t place, const std::string& path, int depth) -> void {
+                    step(depth);
+                    below.emplace(pathHash(path), place);
+                    for (const Value& child : read(place)->at("m_Children").items())
+                        if (const Value* t = get(&child)) self(self, target(&child), (path.empty() ? "" : path + "/") + objectName(*t), depth + 1);
+                };
+                name(name, transformOf(components(*object)), "", 0);
+                below[0] = below[pathHash("")];
+                if (o.classId == ANIMATION) {
+                    if (const Clip* c = clip(target(v.find("m_Animation"))); c && v.get("m_PlayAutomatically").truthy()) play(below, {c, 0, 1, v.get("m_WrapMode").whole() == 2});
+                    continue;
+                }
+                const UnityObject* controller = file.find(target(v.find("m_Controller")));
+                if (!controller) continue;
+                if (controller->classId != CONTROLLER) throw Refuse("an unknown kind of controller");
+                bool first = true;
+                for (const Value& one : read(controller->id)->at("m_Controller").at("m_LayerArray").items()) {
+                    const Value& layer = one.at("data");
+                    if (first || layer.at("(int&)m_LayerBlendingMode").whole() == 0)
+                        if (first || layer.at("m_DefaultWeight").num() > 0.5)
+                            if (auto state = stateOf(*read(controller->id), layer)) play(below, *state);
+                    first = false;
+                }
+            } catch (const std::exception&) { model.missing.insert("some animations"); }
+        }
+        for (const auto& [place, what] : playing) {
+            int depth = 0;
+            for (int64_t at = place; at && movable.insert(at).second;) {
+                step(depth++);
+                const Value* part = read(at);  // Of a damaged file: something else, or not there.
+                at = part && part->find("m_Father") ? target(part->find("m_Father")) : 0;
+            }
+        }
+    }
+    const Movement* movementOf(int64_t part, const Value& t, bool placed) {
+        auto done = baked.find(part);
+        if (done == baked.end()) {
+            auto what = playing.find(part);
+            if (what == playing.end()) return nullptr;
+            try {
+                movements.push_back(what->second.clip->of(what->second.part, keyOf(t, placed), what->second.speed));
+                if (what->second.again) movements.back().after = BSM_AGAIN;
+            } catch (const Refuse&) {
+                model.missing.insert("some animations");
+                playing.erase(what);
+                return nullptr;
+            }
+            done = baked.emplace(part, movements.size() - 1).first;
+        }
+        return &movements[done->second];
+    }
+    int addNode(int64_t place, const Value& t, bool placed, int hand, int up, const Mat& parent) {
+        if (parent != IDENTITY) {  // A ring stands somewhere without an object of its own.
+            Movement still;
+            const Quat q = quatOf(turnOf(parent));
+            still.keys.push_back({float(parent[3]), float(parent[7]), float(parent[11]), float(q[0]), float(q[1]), float(q[2]), float(q[3]), 1, 1, 1});
+            movements.push_back(still);
+            up = putNode(movements.size() - 1, hand, up);
+            if (model.nodes.size() >= BSM_NODES) return up;
+        }
+        if (!movementOf(place, t, placed)) {
+            Movement still;
+            still.keys.push_back(keyOf(t, placed));
+            movements.push_back(still), baked[place] = movements.size() - 1;
+        }
+        return putNode(baked[place], hand, up);
+    }
+    int putNode(size_t movement, int hand, int up) {
+        model.nodes.push_back({up, unsigned(hand), unsigned(movement), 0, 0, 1});
+        return int(model.nodes.size()) - 1;
+    }
+    void finishMotion() {
+        size_t total = 0;
+        for (const Movement& m : movements) total += m.keys.size();
+        while (total > BSM_KEYS) {  // Every second key of the longest one.
+            auto& keys = std::max_element(movements.begin(), movements.end(), [](auto& a, auto& b) { return a.keys.size() < b.keys.size(); })->keys;
+            if (keys.size() < 4) throw Refuse("the model has too many moving parts for the PS4");
+            std::vector<Key> fewer;
+            const size_t n = keys.size() / 2 + 1;
+            for (size_t i = 0; i < n; ++i) fewer.push_back(keys[i * (keys.size() - 1) / (n - 1)]);
+            total -= keys.size() - n, keys = std::move(fewer);
+        }
+        std::vector<unsigned> first;
+        for (const Movement& m : movements) first.push_back(unsigned(model.keys.size())), model.keys.insert(model.keys.end(), m.keys.begin(), m.keys.end());
+        for (bsm_node& n : model.nodes) {
+            const Movement& m = movements[n.first];
+            n.count = unsigned(m.keys.size()), n.length = float(m.length), n.after = m.after, n.first = first[&m - movements.data()];
+        }
+        if (model.nodes.empty()) model.keys.clear();
+        fitParticles(model.emitters, model.kind == STAGE ? BSM_POINTS : BSM_POINTS / 2);
+    }
+
+    // A mesh with bones, in the pose that it has in the file. One that an animation bends is left out: standing still it would only look wrong.
+    void bent(const Value& renderer, int hand) {
+        if (!renderer.get("m_Enabled").truthy()) return;
+        const Shape* mesh = shape(renderer.find("m_Mesh"));
+        const Array& joints = renderer.at("m_Bones").items();
+        if (!mesh) return;
+        std::vector<Mat> places;
+        bool moves = model.kind != STAGE;
+        for (size_t i = 0; i < std::min(joints.size(), mesh->bind.size()); ++i) {
+            Mat m = IDENTITY;
+            int depth = 0;
+            for (int64_t at = target(&joints[i]); file.find(at) && !moves; at = target(read(at)->find("m_Father"))) {
+                step(depth++), m = mul(local(*read(at)), m);
+                moves |= movable.count(at) || animated.count(at);
+            }
+            places.push_back(mul(m, mesh->bind[i]));
+        }
+        if (moves || places.empty() || mesh->joints.empty()) {
+            model.missing.insert("bending parts");
+            return;
+        }
+        Shape s = *mesh;
+        pose(s, places);
+        add(s, IDENTITY, renderer.at("m_Materials").items(), hand, -1, nullptr);
+    }
+
+    // The material of particles. They are never solid, and seen from both sides.
+    int particleMaterial(const Value& pointer) {
+        Look look;
+        const int64_t id = target(&pointer);
+        if (file.find(id)) readMaterial(id, look, true);
+        // 10: what is behind shines through by the alpha. Together with 1 the picture is light that is added, and its alpha says nothing.
+        if (look.bends) return -1;
+        const bool light = look.into == 1 || (look.into >= 3 && look.into <= 6) || (look.into == 10 && look.from == 1);
+        look.m.kind = !file.find(id) || light ? BSM_ADD : BSM_BLEND;
+        if (look.twice)  // The old particle shaders are twice as bright as their colour says.
+            for (double& c : look.m.color) c = std::min(1.0, c * 2);
+        if (look.m.tex < 0) {  // One of Unity's own, or the shader draws it itself.
+            if (dotPicture < 0) dotPicture = model.picture(softDot(), false);
+            look.m.tex = dotPicture;
+        }
+        return model.material(look.m);
+    }
+    int dotPicture = -1;
+    static Texture softDot() {
+        Texture t;
+        t.width = t.height = 64;
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x) {
+                double r = std::hypot(x - 31.5, y - 31.5) / 32, a = std::clamp(1 - r, 0.0, 1.0);
+                for (int k = 0; k < 3; ++k) t.rgba.push_back(255);
+                t.rgba.push_back(uint8_t(a * a * (3 - 2 * a) * 255));
+            }
+        return t;
+    }
+    void particles(int64_t id, Components& c, const Mat& m, const Value& t, int hand, int node) {
+        if (c[PARTICLE_RENDERER].empty()) return;
+        try {
+            const Value& renderer = *read(c[PARTICLE_RENDERER][0]);
+            auto made = readParticles(*read(id), renderer);
+            if (!made) return;
+            if (model.emitters.size() >= BSM_EMITTERS) throw Refuse("too many");
+            bsm_emitter& e = made->e;
+            const Array& looks = renderer.at("m_Materials").items();
+            e.mat = made->quads && !looks.empty() ? particleMaterial(looks[0]) : -1;
+            e.trail = made->trails && !looks.empty() ? particleMaterial(looks[std::min<size_t>(1, looks.size() - 1)]) : -1;
+            if (e.mat < 0 && e.trail < 0) throw Refuse("nothing to show");
+            for (size_t i = 0; i < 12; ++i) {
+                if (!(std::fabs(m[i]) < 9000)) throw Refuse("too far away");
+                e.at[i] = float(m[i]);
+            }
+            const Value& size = t.at("m_LocalScale");
+            e.own = float(std::clamp((std::fabs(size.at("x").num()) + std::fabs(size.at("y").num()) + std::fabs(size.at("z").num())) / 3, 0.0, 9000.0));
+            e.hand = unsigned(hand), e.node = node;
+            model.emitters.push_back(e);
+        } catch (const Refuse&) { model.missing.insert("some particles"); }
     }
 
     // The CustomTrail scripts of a saber: a sheet between two points that move with it.
@@ -708,7 +965,7 @@ struct Prefab {
         std::vector<Shown> shown;
         std::map<std::string, int64_t> targets, top;
         std::map<int64_t, std::string> names;
-        int64_t animated = 0, avatar = 0;
+        int64_t figure = 0, avatar = 0;
         auto visit = [&](auto& self, int64_t object, const Mat& parent, int64_t up, bool active, int depth) -> void {
             step(depth);
             const Value* o = read(object);
@@ -726,7 +983,7 @@ struct Prefab {
                 if (const std::string& kind = script(id); startsWith(kind, "IKManager") || kind == "VRIKManager")
                     for (const Member& f : read(id)->members())
                         if (f.key.find("arget") != f.key.npos && f.value.object() && target(&f.value)) targets[f.key] = target(&f.value);
-            if (auto a = c.find(ANIMATOR); a != c.end()) animated = key, avatar = target(read(a->second[0])->find("m_Avatar"));
+            if (auto a = c.find(ANIMATOR); a != c.end()) figure = key, avatar = target(read(a->second[0])->find("m_Avatar"));
             note(c);
             if (active) shown.push_back({key, c});
             for (const Value& child : t.at("m_Children").items())
@@ -737,13 +994,13 @@ struct Prefab {
                     }
         };
         visit(visit, root, IDENTITY, 0, true, 0);
-        if (const Value* a = animated ? read(avatar) : nullptr) {
+        if (const Value* a = figure ? read(avatar) : nullptr) {
             std::map<std::string, int64_t> byPath;
             auto path = [&](auto& self, int64_t node, const std::string& now) -> void {
                 byPath[now] = node;
                 for (int64_t k : body.nodes[node].kids) self(self, k, (now.empty() ? "" : now + "/") + names[k]);
             };
-            path(path, animated, "");
+            path(path, figure, "");
             std::map<int64_t, std::string> paths;
             for (const Value& pair : a->at("m_TOS").items()) paths[pair.items()[0].whole()] = pair.items()[1].str();
             const Value& human = a->at("m_Avatar").at("m_Human").at("data");
@@ -891,9 +1148,11 @@ struct Prefab {
         }
         if (model.kind == CHARACTER) character(root);
         else if (model.kind == SABER) {  // The PC mods put each hand's object right on the saber and keep only its size.
-            for (auto [hand, id] : sides) walk(id, IDENTITY, hand, true, true, 0);
+            findAnimations();
+            for (auto [hand, id] : sides) walk(id, IDENTITY, hand, -1, true, true, 0);
             trails(hands);
-        } else walk(root, IDENTITY, 0, true, false, 0);
+        } else findAnimations(), walk(root, IDENTITY, 0, -1, true, false, 0);
+        finishMotion();
     }
 };
 

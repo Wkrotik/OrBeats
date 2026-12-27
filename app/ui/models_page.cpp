@@ -14,7 +14,7 @@ static const char *const KINDS[] = {"Sabers", "Stages", "Characters"}, *const ON
 
 // Unity's effects that the plugin can't show, by the tags that people give their models.
 static std::string knownGaps(const ModelCard& card) {
-    static const std::pair<const char*, const char*> GAPS[] = {{"Particles", "particles"}, {"Animations", "animations"}, {"DynamicBones", "swinging parts"}, {"Cloth", "swinging cloth"},
+    static const std::pair<const char*, const char*> GAPS[] = {{"DynamicBones", "swinging parts"}, {"Cloth", "swinging cloth"},
                                                                {"Sounds", "sounds"}, {"Reactive", "effects that follow the music"}, {"AudioLink", "effects that follow the music"}};
     std::vector<std::string> out;
     for (auto [tag, words] : GAPS)
@@ -54,6 +54,10 @@ std::vector<const OwnModel*> ModelsPage::shelf() const {
     return out;
 }
 
+std::vector<BarItem> ModelsPage::views() {
+    if (detail) return {};
+    return bar();
+}
 std::vector<BarItem> ModelsPage::bar() {
     std::vector<BarItem> out{{"Browse", [this] { browsing = true, openKind(kind); }, browsing}, {"Installed", [this] { browsing = false; }, !browsing}};
     out.push_back({KINDS[kind], [this] {

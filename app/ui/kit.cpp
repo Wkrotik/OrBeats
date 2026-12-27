@@ -42,7 +42,6 @@ void Kit::message(const std::string& title, const std::string& text, bool warnin
     dirty = true;
 }
 void Kit::menu(const std::string& title, std::vector<Action> rows, int focus) {
-    rows.push_back({"Cancel", {}});
     Dialog out{title, {}, {}, {}, [rows](int choice) { if (auto run = rows[size_t(choice)].run) run(); }, false, true};
     out.focus = focus;
     for (const Action& row : rows) out.buttons.push_back(row.label);
@@ -56,18 +55,47 @@ void Kit::pressDialog(uint32_t pressed) {
     else if (pressed == UP) dialog->scroll = std::max(0, dialog->scroll - 1);
     else if (pressed == DOWN) ++dialog->scroll;
     else if (pressed == CROSS || pressed == CIRCLE) {
+        const bool closes = dialog->menu && pressed == CIRCLE;
         auto chosen = std::move(dialog->chosen);
         int choice = pressed == CROSS ? dialog->focus : last;
         dialog.reset();
-        if (chosen) chosen(choice);
+        if (chosen && !closes) chosen(choice);
     }
+}
+
+// ---- Pointing ----------------------------------------------------------------------------------
+
+const Spot* Kit::pointedAt() const {
+    if (!pointer.on) return nullptr;
+    const int x = int(pointer.x), y = int(pointer.y);
+    for (size_t i = spots.size(); i--;)  // The last one is on top.
+        if (const Rect& r = spots[i].area; x >= r.x && x < r.right() && y >= r.y && y < r.bottom()) return &spots[i];
+    return nullptr;
+}
+void Kit::aim() {
+    const Spot* spot = pointedAt();
+    if (!spot || !spot->focus) return;
+    if (*spot->focus != spot->value) *spot->focus = spot->value, dirty = true;
+    if (bar && bar->active != (spot->bar == bar)) bar->active = !bar->active, dirty = true;
+}
+double Kit::edge(int top, int bottom) const {
+    constexpr float DEEP = 80;
+    if (!pointer.on || pointer.y < float(top) || pointer.y > float(bottom)) return 0;
+    if (pointer.y > float(bottom) - DEEP) return (pointer.y - float(bottom) + DEEP) / DEEP;
+    if (pointer.y < float(top) + DEEP) return -(float(top) + DEEP - pointer.y) / DEEP;
+    return 0;
+}
+void Kit::scrollDialog(double seconds) {
+    if (!dialog || !dialogList.h) return;
+    dialogStep += edge(dialogList.y, dialogList.bottom()) * seconds * 9;
+    if (const int steps = int(dialogStep)) dialogStep -= steps, dialog->scroll = std::max(0, dialog->scroll + steps), dirty = true;
 }
 
 // ---- Parts -------------------------------------------------------------------------------------
 
 int Kit::key(Canvas& c, Button button, int x, int y) {
-    if (button == L1 || button == R1) {
-        const char* label = moveInUse ? (button == L1 ? "SELECT" : "START") : button == L1 ? "L1" : "R1";
+    if (button >= L1) {
+        const char* label = button == L1 ? (moveInUse ? "SELECT" : "L1") : button == R1 ? (moveInUse ? "START" : "R1") : button == L2 ? "L2" : "R2";
         int width = Canvas::measure(bold, 20, label) + 22;
         c.outline({x, y - 16, width, 32}, MUTED, 8, 2);
         c.text(bold, 20, x + 11, y + 7, label, INK);
@@ -85,10 +113,13 @@ int Kit::key(Canvas& c, Button button, int x, int y) {
 
 void Kit::hints(Canvas& c, const Hints& list) {
     int x = MARGIN;
-    if (moveInUse) x += c.text(medium, 26, x, 1035, "Hold the Move button and turn your wrist to browse", MUTED) + 44;
+    if (moveInUse) x += c.text(medium, 26, x, 1035, "Point and pull the trigger. The Move button centres the pointer.", MUTED) + 44;
     for (auto& [which, label] : list) {
+        if (moveInUse && which == CROSS) continue;  // That is the trigger.
+        const int start = x;
         x += key(c, which, x, 1026) + 12;
         x += c.text(medium, 26, x, 1035, label, MUTED) + 44;
+        spot({start - 10, 1000, x - start - 24, 56}, which);
     }
 }
 
@@ -100,9 +131,9 @@ void Kit::spinner(Canvas& c, float x, float y, float radius) {
 void Kit::note(Canvas& c, const std::string& text) {
     if (!moveInUse) c.text(medium, 24, Canvas::W - MARGIN - Canvas::measure(medium, 24, text), 1035, text, MUTED);
 }
-void Kit::progress(Canvas& c, Rect bar, double part) {
-    c.fill(bar, RAISED, bar.h / 2);
-    c.fill({bar.x, bar.y, std::max(bar.h, int(bar.w * std::clamp(part, 0.0, 1.0))), bar.h}, BLUE, bar.h / 2);
+void Kit::progress(Canvas& c, Rect box, double part) {
+    c.fill(box, RAISED, box.h / 2);
+    c.fill({box.x, box.y, std::max(box.h, int(box.w * std::clamp(part, 0.0, 1.0))), box.h}, BLUE, box.h / 2);
 }
 
 // Told apart by their shape as well as their colour: a check, an i and a bar.
@@ -138,12 +169,17 @@ int Kit::button(Canvas& c, int x, int y, const std::string& label, bool focused,
 
 void Kit::buttons(Canvas& c, int x, int y, const std::vector<Action>& actions, int& focus) {
     focus = std::clamp(focus, 0, std::max(0, int(actions.size()) - 1));
-    for (size_t i = 0; i < actions.size(); ++i) x += button(c, x, y, actions[i].label, int(i) == focus, actions[i].main) + 28;
+    for (size_t i = 0; i < actions.size(); ++i) {
+        const int width = button(c, x, y, actions[i].label, int(i) == focus, actions[i].main);
+        spot({x, y, width, 74}, CROSS, &focus, int(i));
+        x += width + 28;
+    }
 }
 
 void Kit::drawDialog(Canvas& c) {
     Dialog& d = *dialog;
     c.fill({0, 0, Canvas::W, Canvas::H}, 0xB0000000);
+    spots.clear(), bar = nullptr, dialogList = {};  // Nothing behind it can be pressed.
     if (d.menu) return drawMenu(c);
     constexpr int W = 1180, PAD = 60, SHOWN = 11;
     std::vector<std::pair<std::string, bool>> lines;  // Text, starts a point.
@@ -165,6 +201,7 @@ void Kit::drawDialog(Canvas& c) {
     for (const std::string& line : head) c.text(medium, 29, x, y, line, MUTED), y += 42;
     if (visible) {
         y += 20;
+        if (count > visible) dialogList = {box.x, y - 36, W, visible * 42 + 10};
         for (int i = d.scroll; i < d.scroll + visible; ++i, y += 42) {
             if (lines[size_t(i)].second) c.ring(float(x + 8), float(y - 10), 5, 0, AMBER);
             c.text(medium, 29, x + 34, y, lines[size_t(i)].first, INK);
@@ -176,21 +213,31 @@ void Kit::drawDialog(Canvas& c) {
         }
     }
     y = box.bottom() - PAD - 74;
-    for (int i = 0; i < int(d.buttons.size()); ++i) x += button(c, x, y, d.buttons[size_t(i)], i == d.focus, i == 0 && d.buttons.size() > 1) + 28;
+    for (int i = 0; i < int(d.buttons.size()); ++i) {
+        const int width = button(c, x, y, d.buttons[size_t(i)], i == d.focus, i == 0 && d.buttons.size() > 1);
+        spot({x, y, width, 74}, CROSS, &d.focus, i);
+        x += width + 28;
+    }
 }
 
 void Kit::drawMenu(Canvas& c) {
-    const Dialog& d = *dialog;
+    Dialog& d = *dialog;
     constexpr int W = 860, PAD = 50, HEIGHT = 74, SHOWN = 10;
-    const int count = int(d.buttons.size()), visible = std::min(count, SHOWN), first = std::clamp(d.focus - SHOWN / 2, 0, count - visible);
+    const int count = int(d.buttons.size()), visible = std::min(count, SHOWN);
+    d.scroll = std::clamp(pointer.on ? d.scroll : d.focus - SHOWN / 2, 0, count - visible);
+    const int first = d.scroll;
     const int height = PAD + 84 + visible * HEIGHT + PAD - 10;
     const Rect box{(Canvas::W - W) / 2, (Canvas::H - height) / 2, W, height};
     c.fill(box, PANEL, 24);
     c.outline(box, LINE, 24, 2);
     c.text(bold, 42, box.x + PAD, box.y + PAD + 36, d.title, INK, W - 2 * PAD);
     int y = box.y + PAD + 84;
+    if (count > visible) dialogList = {box.x, y, W, visible * HEIGHT};
+    if (box.bottom() < 980) key(c, CIRCLE, box.x + PAD, box.bottom() + 40), c.text(medium, 26, box.x + PAD + 48, box.bottom() + 49, "Close", MUTED);
+    spot({box.x + PAD - 10, box.bottom() + 12, 160, 56}, CIRCLE);
     for (int i = first; i < first + visible; ++i, y += HEIGHT) {
         const bool here = i == d.focus;
+        spot({box.x + PAD - 24, y, W - 2 * PAD + 48, HEIGHT}, CROSS, &d.focus, i);
         if (here) c.fill({box.x + PAD - 24, y, W - 2 * PAD + 48, HEIGHT - 8}, BLUE, 14);
         c.text(here ? bold : medium, 31, box.x + PAD, y + 44, d.buttons[size_t(i)], here ? ON_BLUE : INK, W - 2 * PAD);
     }
@@ -229,8 +276,14 @@ void Bar::draw(Kit& kit, Canvas& c, const std::vector<BarItem>& items, const std
     c.text(kit.medium, 28, Canvas::W - MARGIN - width, 206, right, MUTED);
     const int end = Canvas::W - MARGIN - (width ? width + 40 : 0);
     int x = MARGIN;
+    kit.bar = this;
+    size_t views = 0;  // They come first.
+    while (views < items.size() && !items[views].key) ++views;
+    const bool keys = views > 1 && !kit.moveInUse;
+    if (keys) x += kit.key(c, L2, x, 194) + 14;
     for (size_t i = 0; i < items.size(); ++i) {
         const BarItem& item = items[i];
+        if (keys && i == views) x += 6 + kit.key(c, R2, x + 6, 194) + 8;
         const bool separate = item.key || (i && items[i - 1].on != item.on && items[i - 1].key);
         if (separate && i) x += 24;
         const int mark = item.key ? 50 : 0, room = end - x - mark - 44;
@@ -240,8 +293,10 @@ void Bar::draw(Kit& kit, Canvas& c, const std::vector<BarItem>& items, const std
         if (item.key) kit.key(c, Button(item.key), box.x + 18, box.y + 34);
         c.text(item.on ? kit.bold : kit.medium, 29, box.x + mark + 22, box.y + 44, item.label, item.on || (item.key && !item.faint) ? INK : MUTED, text);
         if (active && int(i) == focus) c.outline(box.grown(5), BLUE, 19, 4);
+        kit.spots.push_back({box, CROSS, {}, &focus, int(i), this});
         x = box.right() + 8;
     }
+    if (keys && views == items.size()) kit.key(c, R2, x + 6, 194);
 }
 
 // ---- Grid --------------------------------------------------------------------------------------
@@ -258,7 +313,15 @@ static void follow(Kit& kit, double& at, double wanted, double low, double secon
     if (std::fabs(target - at) < 0.6) step = target - at;
     if (step != 0) at += step, kit.dirty = true;
 }
+static bool scrollByPointer(Kit& kit, double& at, int top, int height, double seconds) {  // The focus is under the pointer then, and never moves the page.
+    if (!kit.pointer.on) return false;
+    const double before = at;
+    at = std::clamp(at + (kit.dialog ? 0 : kit.edge(top, BOTTOM)) * seconds * 1300, 0.0, std::max(0.0, double(height - (BOTTOM - top))));
+    kit.dirty |= at != before;
+    return true;
+}
 void Grid::update(Kit& kit, double seconds) {
+    if (scrollByPointer(kit, scroll, TOP, height, seconds)) return;
     const int row = focus / COLUMNS;
     follow(kit, scroll, std::max(0, (row + 1) * ROW - 22 - (BOTTOM - TOP)), row * ROW, seconds);
 }
@@ -272,6 +335,7 @@ void Grid::draw(Kit& kit, Canvas& c, const std::vector<GridCard>& list, bool foc
     c.clip = area.grown(12);
     c.clip.y = area.y - 8, c.clip.h = area.h + 8;
     const int offset = int(std::lround(scroll));
+    height = (int(list.size()) + COLUMNS - 1) / COLUMNS * ROW - 22;
     for (int pass = 0; pass < 2; ++pass)  // Covers just below the screen are loaded early, but after the visible ones.
         for (int i = 0; i < int(list.size()); ++i) {
             const GridCard& card = list[size_t(i)];
@@ -282,6 +346,7 @@ void Grid::draw(Kit& kit, Canvas& c, const std::vector<GridCard>& list, bool foc
                 continue;
             }
             if (!visible) continue;
+            if (const int from = std::max(y, area.y), to = std::min(y + ROW - 22, area.bottom()); to > from) kit.spot({x, from, COVER, to - from}, CROSS, &focus, i);
             kit.cover(c, card.cover, x, y, COVER);
             const float bx = float(x + COVER - 30), by = float(y + 30);
             if (card.marked) {
@@ -332,6 +397,7 @@ void Options::press(uint32_t button, const std::vector<OptionRow>& rows) {
 void Options::update(Kit& kit, const std::vector<OptionRow>& rows, double seconds) {
     const auto boxes = boxesOf(rows);
     if (boxes.empty()) return;
+    if (scrollByPointer(kit, scroll, ROWS_TOP, boxes.back().bottom() + 14, seconds)) return;
     const size_t here = size_t(std::clamp(focus, 0, int(boxes.size()) - 1));
     follow(kit, scroll, std::max(0, boxes[here].bottom() + 14 - (BOTTOM - ROWS_TOP)), boxes[here].y - (rows[here].group.empty() ? 14 : 50), seconds);
 }
@@ -349,6 +415,7 @@ void Options::draw(Kit& kit, Canvas& c, const std::vector<OptionRow>& rows) {
         const int right = box.right() - 32, middle = box.y + box.h / 2;
         const bool here = int(i) == focus;
         if (!row.group.empty()) c.text(kit.bold, 27, MARGIN, box.y - 18, row.group, MUTED);
+        kit.spot(box, CROSS, &focus, int(i));
         c.fill(box, PANEL, 16);
         c.text(kit.bold, 30, box.x + 32, row.text.empty() ? middle + 11 : box.y + 35, row.title, INK, box.w - 720);
         c.text(kit.medium, 25, box.x + 32, box.y + 66, row.text, MUTED, box.w - 480);
@@ -363,6 +430,7 @@ void Options::draw(Kit& kit, Canvas& c, const std::vector<OptionRow>& rows) {
         } else if (row.step) {  // < value >
             const int width = 560, x = right - width;
             c.fill({x, middle - 25, width, 50}, RAISED, 13);
+            kit.spot({x, middle - 32, width / 2, 64}, LEFT, &focus, int(i)), kit.spot({x + width / 2, middle - 32, width / 2, 64}, RIGHT, &focus, int(i));
             const Color arrows = here ? BLUE : MUTED;
             for (int side : {0, 1}) {
                 const float ax = float(side ? right - 26 : x + 26), d = side ? -8.f : 8.f;

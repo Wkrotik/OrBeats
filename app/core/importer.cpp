@@ -400,11 +400,11 @@ const Bytes& songFile(const MapSource& source) {
     return source.file(song ? *song : NOTHING);
 }
 
-Converted convertMap(const Files& files, bool mods) {
+Converted convertMap(const Files& files, unsigned mods) {
     MapSource source(files);
     return convertMap(source, storeAudio(songFile(source)), mods);
 }
-Converted convertMap(const MapSource& source, SongAudio audio, bool mods) {
+Converted convertMap(const MapSource& source, SongAudio audio, unsigned mods) {
     if (audio.seconds() > 600) throw Refuse("the song is longer than 10 minutes");
     try {
         Song made = importExact(source, audio);

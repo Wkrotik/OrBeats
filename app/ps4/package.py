@@ -13,7 +13,7 @@ from pathlib import Path
 from elf_check import verify_oelf
 
 APP = Path(__file__).resolve().parents[1]
-TITLE, TITLE_ID, CONTENT_ID = "OrBeats", "ORBT00001", "IV0000-ORBT00001_00-ORBEATSPS4APP000"
+TITLE, TITLE_ID, CONTENT_ID = "OrBeats Manager", "ORBT00001", "IV0000-ORBT00001_00-ORBEATSPS4APP000"
 # The values of the toolkit's own samples.
 PAID = "0x3800000000000011"
 AUTHINFO = "000000000000000000000000001C004000FF000000000080000000000000000000000000000000000000008000400040000000000000008000000000000000080040FFFF000000F0".ljust(272, "0")
@@ -65,7 +65,7 @@ def main():
     for source, target in ((sample / "sce_sys/about/right.sprx", "sce_sys/about/right.sprx"), (sample / "sce_module/libc.prx", "sce_module/libc.prx"),
                            (sample / "sce_module/libSceFios2.prx", "sce_module/libSceFios2.prx"), (APP / "assets/icon.png", "sce_sys/icon0.png"),
                            (APP / "assets/splash.png", "sce_sys/pic0.png"), (APP / "assets/background.png", "sce_sys/pic1.png"),
-                           (APP.parent / "LICENSE", "assets/licenses/OrBeats.txt"), (APP.parent / "plugin/third_party/cjson/LICENSE", "assets/licenses/cjson.txt"), *((f, f"assets/licenses/{f.name}") for f in sorted((APP / "licenses").iterdir())),
+                           (APP.parent / "LICENSE", "assets/licenses/OrBeats.txt"), *((f, f"assets/licenses/{f.name}") for f in sorted((APP / "licenses").iterdir())),
                            *((f, f"assets/{f.name}") for f in a.assets)):
         shutil.copyfile(source, stage / target)
 

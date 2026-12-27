@@ -11,6 +11,7 @@
 #include "audio.h"
 #include "beatsaver.h"
 #include "check.h"
+#include "former_parts.h"
 #include "image.h"
 #include "library.h"
 #include "map_stages.h"
@@ -20,11 +21,12 @@
 #include "game_files.h"
 #include "pictures.h"
 #include "platform.h"
+#include "unity.h"
 #include "setup.h"
 
 using namespace orb;
 
-static const bool MODS = getenv("ORBEATS_MODS") != nullptr;  // As if they were turned on in the settings.
+static const unsigned MODS = getenv("ORBEATS_MODS") ? unsigned(atoi(getenv("ORBEATS_MODS"))) : 0;  // Those of map_mods.h that count as installed.
 
 static Bytes readLocal(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
@@ -120,13 +122,28 @@ static void damageModels(unsigned seed, int count, const std::vector<std::string
     srand(seed);
     int good = 0;
     std::vector<Bytes> files;
-    for (const std::string& path : paths) files.push_back(readLocal(path));
+    std::vector<std::vector<std::pair<size_t, size_t>>> objects;  // Where the objects of a Unity file are, if it is not compressed: small ones are hit as often as pictures.
+    for (const std::string& path : paths) {
+        const Bytes& file = files.emplace_back(readLocal(path));
+        auto& places = objects.emplace_back();
+        try {
+            const UnityFile unity(file);
+            for (const UnityObject& object : unity.objects())
+                if (const size_t at = file.find(object.data); at != Bytes::npos && !object.data.empty()) places.emplace_back(at, object.data.size());
+        } catch (const Refuse&) {
+        }
+    }
     for (int i = 0; i < count; ++i) {
         const size_t which = size_t(rand()) % files.size();
         Bytes data = files[which];
         for (int n = rand() % 6 + 1; n--;) {
-            const size_t at = size_t(rand()) % (rand() % 3 ? data.size() : std::min<size_t>(data.size(), 3000));
-            if (rand() % 12 == 0) data.resize(at + 1);
+            size_t at = size_t(rand()) % (rand() % 3 ? data.size() : std::min<size_t>(data.size(), 3000));
+            if (const auto& places = objects[which]; !places.empty() && rand() % 8) {
+                const auto [from, size] = places[size_t(rand()) % places.size()];
+                at = from + size_t(rand()) % size;
+            }
+            if (at >= data.size()) continue;
+            if (rand() % (objects[which].empty() ? 12 : 200) == 0) data.resize(at + 1);
             else if (rand() % 4 == 0 && at + 4 < data.size()) memset(&data[at], rand() % 2 ? 0xFF : 0, 4);
             else data[at] = char(rand());
         }
@@ -171,14 +188,17 @@ static bool appCommand(const std::vector<std::string>& a) {
         SetupState state = checkSetup();
         for (size_t i = 1; i < a.size(); ++i) {
             if (a[i] == "latest") fetchLatest(http, state);
-            else if (a[i] == "plugin") installPlugin(&http, state), state = checkSetup();
+            else if (a[i] == "plugin") {  // As in ui/upkeep.cpp.
+                const auto former = formerParts(state.plugin.installed);
+                installPlugin(&http, state), bringFormerParts(http, former), state = checkSetup();
+            }
             else if (a[i] == "remove") removeEverything(), state = checkSetup();
             else return false;
         }
         showSetup(state);
     } else if (verb == "search" && a.size() == 4) {
         for (const MapCard& m : search(http, {a[1], std::stoi(a[2])}, std::stoi(a[3])))
-            printf("%s | %s | %s | %s | %zu charts | %s\n", m.id.c_str(), m.title.c_str(), m.artist.c_str(), m.mapper.c_str(), m.charts.size(), m.playable ? "playable" : "needs mods");
+            printf("%s | %s | %s | %s | %zu charts | %s\n", m.id.c_str(), m.title.c_str(), m.artist.c_str(), m.mapper.c_str(), m.charts.size(), !missingMods(m, 0) ? "playable" : "needs mods");
     } else if (verb == "install" && a.size() >= 2) {  // A folder, or a BeatSaver key.
         for (size_t i = 1; i < a.size(); ++i) {
             struct stat s;
@@ -280,7 +300,7 @@ static bool appCommand(const std::vector<std::string>& a) {
 
 // Runs the app without a screen: button names, "wait", "done", "frames:N", "type:words", "fps" and "shot:file.png".
 static void playApp(const std::vector<std::string>& steps) {
-    static const std::map<std::string, uint32_t> BUTTONS{{"up", UP}, {"down", DOWN}, {"left", LEFT}, {"right", RIGHT}, {"cross", CROSS}, {"circle", CIRCLE}, {"square", SQUARE}, {"triangle", TRIANGLE}, {"l1", L1}, {"r1", R1}};
+    static const std::map<std::string, uint32_t> BUTTONS{{"up", UP}, {"down", DOWN}, {"left", LEFT}, {"right", RIGHT}, {"cross", CROSS}, {"circle", CIRCLE}, {"square", SQUARE}, {"triangle", TRIANGLE}, {"l1", L1}, {"r1", R1}, {"l2", L2}, {"r2", R2}};
     App app;
     Canvas canvas;
     auto frame = [&](uint32_t held) { app.update(held, 1.0 / 60), app.draw(canvas); };
@@ -300,17 +320,27 @@ static void playApp(const std::vector<std::string>& steps) {
             for (int i = 0; i < 40; ++i) frame(0);  // Lets scrolling finish.
         } else if (startsWith(step, "frames:")) {
             for (int i = 0; i < std::stoi(value); ++i) frame(0), platform::sleepMs(5);
+        } else if (startsWith(step, "point:") || startsWith(step, "click:")) {  // "click:960,540"; "point:off" is the controller again.
+            Pointer p;
+            p.on = value != "off";
+            if (p.on) p.x = std::stof(value), p.y = std::stof(value.substr(value.find(',') + 1));
+            app.useMove(p.on), app.point(p, step[0] == 'c'), frame(0);
         } else if (startsWith(step, "type:")) {
             if (!app.keyboard()) throw Refuse("the keyboard is not open");
             app.typed(value);
             frame(0);
         } else if (startsWith(step, "mash:")) {  // Random buttons for a number of seconds: "mash:7,30".
             srand(unsigned(std::stoi(value)));
-            static const uint32_t LIKELY[] = {UP, DOWN, DOWN, LEFT, RIGHT, RIGHT, CROSS, CROSS, CROSS, CIRCLE, SQUARE, TRIANGLE, L1, R1};
+            static const uint32_t LIKELY[] = {UP, DOWN, DOWN, LEFT, RIGHT, RIGHT, CROSS, CROSS, CROSS, CIRCLE, SQUARE, TRIANGLE, L1, R1, L2, R2};
             int presses = 0;
             for (int64_t end = platform::unixTime() + std::stoi(value.substr(value.find(',') + 1)); platform::unixTime() < end; ++presses) {
                 uint32_t pressed = LIKELY[size_t(rand()) % std::size(LIKELY)];
                 for (int n = rand() % 12; n-- >= 0;) frame(pressed), platform::sleepMs(2);
+                if (rand() % 3 == 0) {
+                    Pointer p;
+                    p.on = rand() % 4, p.x = float(rand() % Canvas::W), p.y = float(rand() % Canvas::H);
+                    app.useMove(p.on), app.point(p, rand() % 2);
+                }
                 for (int n = rand() % 40; n-- >= 0;) frame(0), platform::sleepMs(4);
                 static const char* const WORDS[] = {"queen", "夜", "", "zzzzqqq", "imagine dragons"};
                 if (app.keyboard()) app.typed(rand() % 5 ? std::optional<std::string>(WORDS[rand() % 5]) : std::nullopt);

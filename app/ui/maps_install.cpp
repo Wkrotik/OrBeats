@@ -11,7 +11,7 @@ namespace orb {
 using namespace look;
 
 
-std::shared_ptr<MapsPage::Pending> MapsPage::prepare(Http& http, const MapCard& card, bool mods) {
+std::shared_ptr<MapsPage::Pending> MapsPage::prepare(Http& http, const MapCard& card, unsigned mods) {
     auto pending = std::make_shared<Pending>();
     pending->card = card;
     pending->files = download(http, card, [this](size_t done, size_t total) { kit.worker.done = done, kit.worker.total = total; });
@@ -32,7 +32,7 @@ void MapsPage::install(const MapCard& card) {
     step = Step::Downloading;
     checks.pause = true;
     kit.worker.run(
-        [this, card, mods = kit.settings.mods, replaces = old ? old->entry.id : ""](Http& http) {
+        [this, card, mods = mapMods, replaces = old ? old->entry.id : ""](Http& http) {
             auto pending = prepare(http, card, mods);
             pending->replaces = replaces;
             kit.worker.post([this, pending] {
@@ -97,7 +97,7 @@ void MapsPage::installAll(bool onlyFull) {
     step = Step::Batch;
     checks.pause = true;
     kit.worker.run(
-        [this, cards, onlyFull, mods = kit.settings.mods, result = std::make_shared<Batch>(batch)](Http& http) {
+        [this, cards, onlyFull, mods = mapMods, result = std::make_shared<Batch>(batch)](Http& http) {
             try {
                 for (const MapCard& card : *cards) {
                     if (kit.worker.cancel) throw Cancelled();

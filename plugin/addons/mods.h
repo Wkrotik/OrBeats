@@ -4,6 +4,7 @@
 #include "../include/orbeats_mod.h"
 
 enum { INSTALLED_MODS = 32 };
+unsigned mods_for_maps(void);                   // MAP_NOODLE and so on: which of them run.
 int mods_find(void);                            // How many are loaded.
 const struct orb_mod *mods_at(int i);
 bool mods_begin(int i);                         // Calls its start(). Its hooks are only prepared then.

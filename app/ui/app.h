@@ -11,6 +11,7 @@ class App {
 public:
     App();
     void update(uint32_t held, double seconds);  // Every frame, with the buttons that are down.
+    void point(const Pointer& pointer, bool click);  // Before update(). A pointer that is off is hidden.
     bool draw(Canvas& canvas);                   // False when the picture on screen is still right.
     bool working(bool pictures = true);          // Something is loading or being installed.
 
@@ -23,6 +24,7 @@ public:
 private:
     void press(uint32_t button);
     void openSection(int next);
+    void openView(int step);
     void drawHeader(Canvas& c);
     Page& page() { return ready() ? *sections[section].page : first; }
     bool ready() const { return upkeep.setup.ready(); }

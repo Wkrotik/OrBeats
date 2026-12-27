@@ -240,10 +240,10 @@ void* Checks::start(void* self) {
     static_cast<Checks*>(self)->loop();
     return nullptr;
 }
-void Checks::useMods(bool on) {
+void Checks::useMods(unsigned installed) {
     Locked lock(mutex);
     verdicts = Verdicts{};
-    verdicts.mods = on, verdicts.load();
+    verdicts.mods = installed, verdicts.load();
     troubles.clear();
     arrived = true;
 }
@@ -317,7 +317,7 @@ void Checks::loop() {
             platform::log("could not check " + map.downloadUrl + ": " + e.what());
         }
         Locked lock(mutex);
-        if (mods != verdicts.mods) continue;  // The switch was used meanwhile.
+        if (mods != verdicts.mods) continue;  // One was installed or removed meanwhile.
         if (verdict) {
             verdicts.add(map.hash, std::move(*verdict)), troubles.erase(map.hash), ++unsaved;
             arrived = true;

@@ -5,6 +5,8 @@
 #define ADDON "MODELS"
 #include "base.h"
 #include "body.h"
+#include "motion.h"
+#include "particles.h"
 
 #define CHOICE ORB_CHOSEN "/models.txt"
 #define CHOICE_STAGES ORB_CHOSEN "/stages.txt"
@@ -74,6 +76,7 @@ struct color { float r, g, b, a; };
     X(skin_always, "UnityEngine.SkinnedMeshRenderer", "set_updateWhenOffscreen", 1) \
     X(tr_rot, "UnityEngine.Transform", "get_rotation_Injected", 1) \
     X(tr_place, "UnityEngine.Transform", "SetPositionAndRotation_Injected", 2) \
+    X(tr_place_in, "UnityEngine.Transform", "SetLocalPositionAndRotation_Injected", 2) \
     X(tr_scale, "UnityEngine.Transform", "set_localScale_Injected", 1) \
     X(hand_node, "VRController", "get_node", 0) \
     X(saber_type, "Saber", "get_saberType", 0) \
@@ -188,6 +191,20 @@ BS_SETTINGS(models_settings, ORB_MOD_MODELS, { ORB_SABERS_ROW, saber_value, sabe
 
 // ---------------------------------------------------------------- models
 
+// Memory outside of the game's own heap, which is nearly full.
+struct room { void *at; size_t size; };
+static bool room_get(struct room *r, size_t size) {
+    r->size = (size + 0x3FFF) & ~(size_t)0x3FFF;
+    r->at = NULL;
+    if (sceKernelMmap(0, r->size, 3, 0x1000 | 0x2, -1, 0, &r->at) >= 0 && r->at) return true;
+    r->at = NULL;
+    return false;
+}
+static void room_free(struct room *r) {
+    if (r->at) sceKernelMunmap(r->at, r->size);
+    r->at = NULL;
+}
+
 struct model {
     char name[BS_NAME];
     struct bsm b;                 // its pointers into the file are only valid while loading
@@ -196,6 +213,7 @@ struct model {
     void *kept[BSM_TEX + 2 * BSM_MAT + BSM_MESH];
     uint32_t handle[BSM_TEX + 2 * BSM_MAT + BSM_MESH];
     int nkept;
+    struct room keys;             // of the moving parts
 };
 static struct model g_model[3];
 static unsigned g_stage_loads;  // The menu keeps its stage during a song. When another one was loaded, its parts are gone.
@@ -208,7 +226,10 @@ static void *keep(struct model *m, void *obj) {
     return obj;
 }
 
+static void moving_forget(const struct model *m);
 static void model_free(struct model *m) {
+    moving_forget(m);
+    room_free(&m->keys);
     for (int i = 0; i < m->nkept; i++) {
         if (bs_alive(m->kept[i])) CALL(obj_destroy, void, (void *), m->kept[i]);
         il2cpp_gchandle_free(m->handle[i]);
@@ -321,6 +342,11 @@ static const char *model_build(struct model *m, int what, const uint8_t *data, s
     }
     for (uint32_t i = 0; i < m->b.nfx; i++)
         for (int hand = 0; hand < (what == SABER ? 2 : 1); hand++) CALL(mat_queue, void, (void *, int), m->mat[hand][m->b.fx[i].mat], (int)m->b.fx[i].queue);
+    if (m->b.nkey) {
+        size_t size = m->b.nkey * BSM_KEY * sizeof(float);
+        if (!room_get(&m->keys, size)) return "not enough memory";
+        m->b.key = memcpy(m->keys.at, m->b.key, size);
+    }
     return NULL;
 }
 
@@ -353,7 +379,7 @@ static struct model *chosen(int what) {
     if (fd >= 0) sceKernelClose(fd);
     if (wrong) { bs_log("NOT USED %s: %s", path, wrong); model_free(m); return NULL; }
     strcpy(m->name, now);
-    bs_log("loaded %s: %u textures, %u materials, %u meshes, %u effects", path, m->b.ntex, m->b.nmat, m->b.nmesh, m->b.nfx);
+    bs_log("loaded %s: %u textures, %u materials, %u meshes, %u effects, %u moving parts, %u kinds of particles", path, m->b.ntex, m->b.nmat, m->b.nmesh, m->b.nfx, m->b.nnode, m->b.nemitter);
     return m;
 }
 
@@ -365,12 +391,25 @@ static void *new_object(const char *name, void *parent, int layer) {
     return go;
 }
 
+// An object that is remembered between frames. The handle keeps its address from being used again.
+struct held { void *obj; uint32_t handle; };
+static void hold(struct held *h, void *obj) {
+    if (h->handle) il2cpp_gchandle_free(h->handle);
+    h->obj = obj;
+    h->handle = obj ? il2cpp_gchandle_new(obj, false) : 0;
+}
+static bool shown(void *component) { return bs_alive(component) && CALL(go_shown, bool, (void *), CALL(comp_go, void *, (void *), component)); }
+
+#include "moving.h"
+
 static void *show_model(struct model *m, void *parent, int hand, int layer) {
     void *root = CALL(go_tr, void *, (void *), new_object("CustomModel", parent, layer));
+    static void *nodes[BSM_NODES];
+    moving_start(m, root, hand, layer, nodes);
     for (uint32_t i = 0; i < m->b.nmesh; i++) {
         const struct bsm_mesh *s = &m->b.mesh[i];
         if (s->hand && (int)s->hand != hand + 1) continue;
-        void *go = new_object("Mesh", root, layer);
+        void *go = new_object("Mesh", m->b.mesh_node[i] < 0 ? root : nodes[m->b.mesh_node[i]], layer);
         CALL(filter_mesh, void, (void *, void *), CALL(go_add, void *, (void *, void *), go, type_of(k_filter)), m->mesh[i]);
         CALL(rend_mat, void, (void *, void *), CALL(go_add, void *, (void *, void *), go, type_of(k_renderer)), m->mat[hand][s->mat]);
     }
@@ -379,14 +418,6 @@ static void *show_model(struct model *m, void *parent, int hand, int layer) {
 
 static void hide_component(void *component) {
     if (bs_alive(component)) CALL(go_active, void, (void *, bool), CALL(comp_go, void *, (void *), component), false);
-}
-
-// An object that is remembered between frames. The handle keeps its address from being used again.
-struct held { void *obj; uint32_t handle; };
-static void hold(struct held *h, void *obj) {
-    if (h->handle) il2cpp_gchandle_free(h->handle);
-    h->obj = obj;
-    h->handle = obj ? il2cpp_gchandle_new(obj, false) : 0;
 }
 
 static struct held g_lights, g_menu_lights;  // the light managers of the level being played and of the menu
@@ -404,8 +435,6 @@ static void character_remove(void) {
     hold(&g_body, NULL);
     g_body_failed = false;
 }
-
-static bool shown(void *component) { return bs_alive(component) && CALL(go_shown, bool, (void *), CALL(comp_go, void *, (void *), component)); }
 
 static void character_make(const struct model *m) {
     hold(&g_body, CALL(go_tr, void *, (void *), new_object("CustomCharacter", NULL, LAYER_OUTSIDE)));
@@ -590,6 +619,7 @@ static void sabers_draw(void) {
         if (!bs_alive(l->root.obj)) live_free(l);
         else if (shown(l->root.obj)) live_draw(l, now, eye);
     }
+    all_moving_draw(now, eye);
     character_draw(camera, g_last_lights == g_lights.obj, now);
     g_cut[0] = g_cut[1] = false;
 }

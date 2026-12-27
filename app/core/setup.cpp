@@ -83,7 +83,7 @@ static bool fitsThisApp(const Bytes& file) {
     Bytes elf = plainElf(file);
     return elf.find("ORB_MODES_V1") != elf.npos && elf.find("ORB_NATIVE_MAPS_V1") != elf.npos && elf.find("ORB_SETTINGS_V1") != elf.npos &&
            elf.find("ORB_SONGS_500") != elf.npos && elf.find("ORB_ADDONS_V1") != elf.npos && elf.find("ORB_HOME_V1") != elf.npos &&
-           elf.find("ORB_MODS_V1") != elf.npos;
+           elf.find("ORB_MODS_V2") != elf.npos;
 }
 
 // ---- State -------------------------------------------------------------------------------------
@@ -144,14 +144,8 @@ void installPlugin(Http* http, SetupState& state) {
     }
     if (!exists(BASE + "/library.bin")) replaceFile(BASE + "/library.bin", encodeLibrary(songs));
     if (ini != oldIni) replaceFile(PLUGIN_LIST, ini);
-    // Up to 0.8080 the extras were a plugin of their own, with their own setting for the health warning.
-    const std::string PLUGINS = "/data/GoldHEN/plugins/", health = PLUGINS + "orbeats-extras-health.txt";
-    if (auto old = readFile(health, 4096); old && *old != "ORBEATS_EXTRAS_HEALTH_V1\n") {
-        Settings settings = loadSettings();
-        settings.skipHealthWarning = false;
-        saveSettings(settings);
-    }
-    for (const std::string& path : {FORMER_PLUGINS[0], FORMER_PLUGINS[1], FORMER_PLUGINS[2], health, PLUGINS + "orbeats-extras.log", PLUGINS + "orbeats-logo.png"}) removeFile(path);
+    for (const std::string& path : {FORMER_PLUGINS[0], FORMER_PLUGINS[1], FORMER_PLUGINS[2], std::string("/data/GoldHEN/plugins/orbeats-extras-health.txt"), std::string("/data/GoldHEN/plugins/orbeats-extras.log"),
+                                    std::string("/data/GoldHEN/plugins/orbeats-logo.png")}) removeFile(path);
     removeFormerFiles();
 }
 

@@ -23,7 +23,7 @@ struct bsm_body {  // as in the file
     struct bsm_pose at[3];               // where the headset and the left and right saber are in the rest pose
 };
 
-// Effects come last in the file and older files have none. See fx.h for what the numbers do.
+// Effects come after the meshes and older files have none. See fx.h for what the numbers do.
 enum { BSM_FX = 12, BSM_FX_ROWS = 16, BSM_FX_COLS = 8, BSM_DRIVERS = 4 };
 enum { BSM_TIP, BSM_BLADE, BSM_SPARKS };       // kind: line behind a point, sheet behind the blade, sparks
 enum { BSM_ALWAYS, BSM_CUT, BSM_MISS };        // trigger of sparks
@@ -37,6 +37,37 @@ struct bsm_fx {  // as in the file
     float count, share, period, spread, life[2], mass[2], random, inertia, damping, gravity[3];
 };
 
+// What moves comes after the effects, in sabers and stages. Older files have none of it. See motion.h and particles.h.
+// A node is a place that moves by itself, and `up` the one it hangs on (-1: the model). Points of a mesh with a node are as seen from it.
+enum { BSM_NODES = 256, BSM_KEYS = 24000, BSM_KEY = 10, BSM_EMITTERS = 48, BSM_ALIVE = 256, BSM_BURSTS = 4, BSM_PAST = 20 };
+enum { BSM_POINTS = 16000 };                   // all particles of one hand together, in vertices
+enum { BSM_ONCE, BSM_AGAIN, BSM_BACK };        // what follows the last key: nothing, the first one, or the way back
+struct bsm_node { int32_t up; uint32_t hand, first, count, after; float length; };  // keys: place, rotation, size
+enum { BSM_POINT, BSM_CONE, BSM_BALL, BSM_HALF_BALL, BSM_BOX, BSM_CIRCLE, BSM_LINE, BSM_DONUT };       // where particles start
+enum { BSM_FACING, BSM_STRETCHED, BSM_LYING, BSM_STANDING, BSM_TURNED, BSM_UNSEEN };                  // how they are drawn
+enum { BSM_IN_WORLD = 1, BSM_LOOPS = 2, BSM_WARM = 4, BSM_VOLUME = 8 };                               // flags. VOLUME: a cone filled to its top
+enum { BSM_ALL_SIZES, BSM_OWN_SIZE, BSM_SHAPE_SIZE };                                                 // what the size of the place changes
+struct bsm_burst { float time, count, cycles, every; };
+struct bsm_emitter {  // as in the file
+    int32_t node, mat, trail;                  // materials; -1: none
+    uint32_t hand, flags, shape, look, sizes, alive, nburst;
+    float at[12], spot[12];                    // of the emitter in its node, and of the shape in the emitter: three rows of four
+    float own;                                 // its size without that of what it hangs on
+    float radius, shell, arc, angle, height, ring;  // `shell`: 0 only the surface, 1 filled. Angles in radians.
+    float duration, delay, rate, by_way;       // seconds, particles per second and per metre
+    struct bsm_burst burst[BSM_BURSTS];
+    float life[2], speed[2], size[2], turn[2], spin[2], fall[2];  // each particle takes something in between
+    float tint[2][4], color[BSM_FX_ROWS][4], grow[BSM_FX_ROWS], push[BSM_FX_ROWS][3];  // the last three over its life
+    float orbit[3], outward, force[3], limit, brake;  // `limit` below 0: none
+    float noise, noise_size, noise_speed;
+    float tiles[2], frames[2], rounds;         // pictures in the texture, the first and last shown, how often
+    float stretch, stretch_speed;
+    float lasts, wide[BSM_PAST], shine[BSM_PAST][4];  // the trail: its share of the life, width and colour from the particle on
+    uint32_t wide_as_size;
+};
+// How many vertices it needs at most.
+static uint32_t bsm_points(const struct bsm_emitter *e) { return e->alive * ((e->mat >= 0 ? 4 : 0) + (e->trail >= 0 ? BSM_PAST * 2 : 0)); }
+
 struct bsm {
     uint32_t kind, hide, ntex, nmat, nmesh;
     float trail;  // seconds, below 0: the game's own
@@ -46,6 +77,11 @@ struct bsm {
     uint32_t nfx;
     struct bsm_fx fx[BSM_FX];
     struct bsm_body body;
+    uint32_t nnode, nemitter, nkey;
+    struct bsm_node node[BSM_NODES];
+    struct bsm_emitter emitter[BSM_EMITTERS];
+    int32_t mesh_node[BSM_MESH];
+    const float *key;                          // points into the file, BSM_KEY numbers each
 };
 
 // The next `count` items of `size` bytes, or NULL when the file is too short for them.
@@ -54,6 +90,42 @@ static const void *bsm_take(const uint8_t *data, size_t len, size_t *at, size_t 
     const void *p = data + *at;
     *at += count * size;
     return p;
+}
+
+static bool bsm_numbers(const float *from, const float *end, float most) {
+    while (from < end) if (!(fabsf(*from++) < most)) return false;
+    return true;
+}
+
+static const char *bsm_read_motion(struct bsm *b, const uint8_t *data, size_t len, size_t at) {
+    const uint32_t *n = (const uint32_t *)bsm_take(data, len, &at, 3, 4);
+    if (!n || n[0] > BSM_NODES || n[1] > BSM_EMITTERS || n[2] > BSM_KEYS) return "wrong movements";
+    const void *node = bsm_take(data, len, &at, n[0], sizeof(struct bsm_node)), *place = node ? bsm_take(data, len, &at, b->nmesh, 4) : NULL;
+    const void *emitter = place ? bsm_take(data, len, &at, n[1], sizeof(struct bsm_emitter)) : NULL;
+    b->key = emitter ? (const float *)bsm_take(data, len, &at, n[2] * BSM_KEY, 4) : NULL;
+    if (!b->key || at != len || !bsm_numbers(b->key, b->key + n[2] * BSM_KEY, 1e6f)) return "wrong movements";
+    memcpy(b->node, node, n[0] * sizeof(struct bsm_node));
+    memcpy(b->mesh_node, place, b->nmesh * 4);
+    memcpy(b->emitter, emitter, n[1] * sizeof(struct bsm_emitter));
+    for (uint32_t i = 0; i < n[0]; i++) {
+        const struct bsm_node *o = &b->node[i];
+        if (o->up < -1 || o->up >= (int32_t)i || o->hand > 2 || (o->up >= 0 && b->node[o->up].hand != o->hand)) return "a wrong movement";
+        if (!o->count || o->count > n[2] || o->first > n[2] - o->count || o->after > BSM_BACK || !(o->length > 0 && o->length < 1e4f)) return "a wrong movement";
+    }
+    for (uint32_t i = 0; i < b->nmesh; i++)
+        if (b->mesh_node[i] < -1 || b->mesh_node[i] >= (int32_t)n[0] || (b->mesh_node[i] >= 0 && b->node[b->mesh_node[i]].hand != b->mesh[i].hand)) return "a wrong movement";
+    uint32_t points[3] = { 0, 0, 0 };
+    for (uint32_t i = 0; i < n[1]; i++) {
+        const struct bsm_emitter *e = &b->emitter[i];
+        if (e->node < -1 || e->node >= (int32_t)n[0] || e->hand > 2 || (e->node >= 0 && b->node[e->node].hand != e->hand)) return "wrong particles";
+        if (e->mat < -1 || e->mat >= (int32_t)b->nmat || e->trail < -1 || e->trail >= (int32_t)b->nmat || (e->mat < 0 && e->trail < 0)) return "wrong particles";
+        if (e->shape > BSM_DONUT || e->look > BSM_UNSEEN || e->sizes > BSM_SHAPE_SIZE || !e->alive || e->alive > BSM_ALIVE || e->nburst > BSM_BURSTS) return "wrong particles";
+        if (!bsm_numbers(e->at, (const float *)&e->wide_as_size, 1e4f)) return "wrong particles";
+        if (!(e->duration >= 0.01f) || !(e->life[0] > 0 && e->life[1] >= e->life[0]) || !(e->tiles[0] >= 1 && e->tiles[1] >= 1)) return "wrong particles";
+        if ((points[e->hand] += bsm_points(e)) > BSM_POINTS) return "too many particles";
+    }
+    b->nnode = n[0]; b->nemitter = n[1]; b->nkey = n[2];
+    return NULL;
 }
 
 // Fills `b` with pointers into `data` (4-byte aligned). Returns what is wrong with the file, or NULL.
@@ -96,7 +168,9 @@ static const char *bsm_read(struct bsm *b, const uint8_t *data, size_t len) {
         for (uint32_t j = 0; j < m->nidx; j++) if ((uint32_t)m->idx[j] >= m->nvert) return "a wrong triangle";
         for (uint32_t j = 0; j < m->nvert * 3; j++) if (!(fabsf(m->pos[j]) < 1e6f)) return "a wrong point";
     }
-    b->nfx = 0;
+    b->nfx = b->nnode = b->nemitter = b->nkey = 0;
+    b->key = NULL;
+    for (uint32_t i = 0; i < b->nmesh; i++) b->mesh_node[i] = -1;
     if (b->kind == 2) {
         const void *body = bsm_take(data, len, &at, 1, sizeof(struct bsm_body));
         if (!body || at != len) return "a wrong body";
@@ -112,7 +186,7 @@ static const char *bsm_read(struct bsm *b, const uint8_t *data, size_t len) {
     const uint32_t *nfx = (const uint32_t *)bsm_take(data, len, &at, 1, 4);
     if (!nfx || *nfx > BSM_FX) return "wrong effects";
     const void *fx = bsm_take(data, len, &at, *nfx, sizeof(struct bsm_fx));
-    if (!fx || at != len) return "wrong effects";
+    if (!fx) return "wrong effects";
     memcpy(b->fx, fx, *nfx * sizeof(struct bsm_fx));
     for (uint32_t i = 0; i < *nfx; i++) {
         const struct bsm_fx *f = &b->fx[i];
@@ -123,7 +197,7 @@ static const char *bsm_read(struct bsm *b, const uint8_t *data, size_t len) {
             for (const float *v = &f->driver[j].from; v < (const float *)(&f->driver[j] + 1); v++) if (!(fabsf(*v) < 1e4f)) return "a wrong effect";
     }
     b->nfx = *nfx;
-    return NULL;
+    return at == len ? NULL : bsm_read_motion(b, data, len, at);
 }
 
 // Which part of a stage an object belongs to, by its name. The number is its bit in `hide`.

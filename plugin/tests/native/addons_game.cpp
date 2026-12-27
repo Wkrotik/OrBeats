@@ -15,13 +15,23 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <orbis/libkernel.h>
 
 #include "../../addons/addons.h"
+#include "../../include/orbeats_mod.h"
+
+// The mods from the mod repository, under other names than in their own modules.
+extern "C" {
+extern const orb_mod mod_replays_orbeats_mod_v1, mod_tv_camera_orbeats_mod_v1, mod_leaderboards_orbeats_mod_v1;
+extern char bsmod_settings_v3[];
+int mod_replays_module_start(size_t, const void*), mod_tv_camera_module_start(size_t, const void*), mod_leaderboards_module_start(size_t, const void*);
+}
 
 using std::string;
 #define need(x) ((x) ? (void)0 : (dumpLog(), fprintf(stderr, "line %d: %s\n", __LINE__, #x), abort()))
@@ -288,7 +298,7 @@ static void make_unity() {
     def(T, "SetPositionAndRotation_Injected", 2, [](Object* t, V3* p, Q* q) { place(t, *p, *q); });
     def(T, "SetPositionAndRotation", 2, [](Object* t, V3 p, Q q) { place(t, p, q); });
     def(T, "SetLocalPositionAndRotation_Injected", 2, [](Object* t, V3* p, Q* q) { n(t).pos = *p, n(t).rot = *q; });
-    def(T, "set_localScale_Injected", 1, [](Object* t, V3* s) { need(s->x > 0 && s->x < 100), n(t).scale = *s; });
+    def(T, "set_localScale_Injected", 1, [](Object* t, V3* s) { need(std::fabs(s->x) <= 1e5f && std::fabs(s->y) <= 1e5f && std::fabs(s->z) <= 1e5f), n(t).scale = *s; });
     for (const char* name : {"set_anchorMin", "set_anchorMax", "set_pivot", "set_anchoredPosition", "set_sizeDelta"}) def(R, name, 1, [](Object* t, V2 v) { alive(t), need(fabsf(v.x) < 500 && fabsf(v.y) < 500); });
     def(A, "get_main", 0, []() { return mainCamera && mainCamera->native ? mainCamera : nullptr; });
     def(A, "get_cullingMask", 0, [](Object* o) { return n(o).mask; });
@@ -365,6 +375,7 @@ static void* symbol(const char* name) {
         set("method_get_param_count", [](Method* m) { return unsigned(m->argc); });
         set("method_is_generic", [](Method*) { return false; });
         set("class_get_field_from_name", [](Class* c, const char* name) { return reinterpret_cast<void*>(size_t(field(c, name))); });
+        set("class_get_method_from_name", [](Class* c, const char* name, int argc) -> Method* { for (auto& m : c->methods) if (m->name == name && m->argc == argc) return m.get(); return nullptr; });
         set("field_get_offset", [](void* f) { return reinterpret_cast<size_t>(f); });
         set("class_instance_size", [](Class*) { return int(SIZE); });
         set("string_new", [](const char* s) { return new_text(s); });
@@ -435,14 +446,24 @@ int sceKernelUnlink(const char* path) { return sce(unlink(where(path).c_str()));
 int sceKernelMmap(void*, size_t n, int protection, int, int, int64_t, void** out) { return *out = mmap(nullptr, n, protection, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *out == MAP_FAILED ? -1 : 0; }
 int sceKernelMunmap(void* at, size_t n) { return munmap(at, n); }
 int sceKernelMprotect(const void*, size_t, int) { return 0; }
-int sceKernelGetModuleList(OrbisKernelModule* out, size_t, size_t* count) { return out[0] = 1, *count = 1, 0; }
-int sceKernelGetModuleInfo(OrbisKernelModule, OrbisKernelModuleInfo* info) { return info->segmentInfo[0] = {engine, uint32_t(ENGINE), 5}, 0; }
+int sceKernelGetModuleList(OrbisKernelModule* out, size_t, size_t* count) { return out[0] = 1, out[1] = 100, *count = 2, 0; }
+int sceKernelGetModuleInfo(OrbisKernelModule module, OrbisKernelModuleInfo* info) { return strcpy(info->name, module == 100 ? "Il2CppUserAssemblies.prx" : "eboot.bin"), info->segmentInfo[0] = {engine, uint32_t(ENGINE), 5}, 0; }
 int sceKernelDlsym(OrbisKernelModule module, const char* name, void** out) {
+    if (module >= 101 && module <= 103) {  // The mods, each a module of its own.
+        if (!strcmp(name, "orbeats_mod_v1")) return *out = const_cast<orb_mod*>(module == 101 ? &mod_replays_orbeats_mod_v1 : module == 102 ? &mod_tv_camera_orbeats_mod_v1 : &mod_leaderboards_orbeats_mod_v1), 0;
+        return module == 102 && !strcmp(name, "bsmod_settings_v3") ? *out = &bsmod_settings_v3, 0 : -1;
+    }
     if (module != 100) return -1;
     if (!strcmp(name, "g_SocialScreenEnabled")) return *out = &socialScreen, 0;
     return *out = symbol(name), *out ? 0 : -1;
 }
 uint64_t sceKernelGetProcessTime() { return now; }
+int scePthreadCreate(OrbisPthread* thread, const void*, void* (*run)(void*), void* arg, const char*) { std::thread(run, arg).detach(); return *thread = {}, 0; }
+int scePthreadDetach(OrbisPthread) { return 0; }
+int scePthreadMutexInit(OrbisPthreadMutex* m, const void*, const char*) { return *m = new std::mutex, 0; }
+int scePthreadMutexLock(OrbisPthreadMutex* m) { return static_cast<std::mutex*>(*m)->lock(), 0; }
+int scePthreadMutexUnlock(OrbisPthreadMutex* m) { return static_cast<std::mutex*>(*m)->unlock(), 0; }
+int sceKernelUsleep(uint32_t us) { return usleep(us), 0; }
 }
 
 // ---- The game: its menu ----
@@ -521,6 +542,8 @@ static void make_menu() {
     call("MainFlowCoordinator", "DidActivate", menu.flow, true, true, false);
     leftScreen = at<Object*>(menu.flow, field("HMUI.FlowCoordinator", "_providedLeftScreenViewController"));
 }
+
+#include "leaderboard_game.h"
 
 // ---- A song ----
 struct Song { Object *root, *lights, *clock, *manager, *saber[2], *model[2], *player, *camera, *setup, *results; } song;
@@ -664,14 +687,11 @@ static void say(const char* line) { logText += line, logText += "\n"; }
 
 // The switches of settings.json, which count from the next start on.
 static std::map<string, bool> switches;
-static void check_switches() {
-    static const std::pair<const char*, std::vector<std::pair<const char*, const char*>>> MODS[] = {
-        {"Custom songs", {{"Turned on", "songs"}, {"Tab for your songs", "own_tab"}}}, {"ScoreSaber", {{"Turned on", "scoresaber"}}}, {"Custom models", {{"Turned on", "custom_models"}}},
-        {"Replays", {{"Turned on", "replays"}}}, {"TV camera", {{"Turned on", "camera"}}}, {"Maps with mods", {{"Turned on", "mods"}}},
-        {"Menus", {{"Skip the health warning", "skip_health_warning"}, {"Hide the shop banner", "hide_promotion"}}}};
-    for (const auto& [title, rows] : MODS) {
+static void check_switches() {  // What the game reads only when it starts. A note is there while the choice differs from what is running.
+    const string note = " <size=75%><color=#FFD42A>from the next start</color></size>";
+    for (const auto& [title, name, key] : {std::tuple{"Custom songs", string("Tab for your songs"), "own_tab"}}) {
         open_mod(title);
-        for (auto [name, key] : rows) need(flip(name + string(" (after a restart)")) && switches[key] && !flip(name + string(" (after a restart)")) && !switches[key]);
+        need(flip(name) && switches[key] && !flip(name + note) && !switches[key] && flip(name) && !flip(name + note));
         open_mod("Back");
     }
 }
@@ -732,7 +752,7 @@ static void one_evening(int level) {
     need(below(menu.root, "CustomModel") && below(child(child(menu.root, "MenuEnvironmentManager"), "DefaultMenuEnvironment"), "CustomModel"));
     auto character = [] { return std::any_of(objects.begin(), objects.end(), [](Object* o) { return o->native && n(o).name == "CustomCharacter"; }); };
     need(character());
-    open_mod("Back"), open_mod("TV camera");
+    open_mod("Back"), open_mod("TV Camera");
     need(step("TV in the menu") == "Third person" && !mirrored && screenMode == 1 && screenOpen);
     need(step("TV in the menu") == "Headset view" && mirrored && step("TV in the menu") == "First person" && step("TV in songs") == "Third person");
     for (int i = 0; i < 300; ++i) menu_frame();
@@ -741,7 +761,13 @@ static void one_evening(int level) {
     // A song, with a break. It is recorded, and the models are in it.
     open_level(level), need(!replay_button());
     start_song(level), need(hookedSetup);
-    for (int i = 0; i < 400; ++i) song_frame(i > 200 && i < 220);
+    std::set<float> heights;
+    for (int i = 0; i < 400; ++i) {
+        song_frame(i > 200 && i < 220);
+        for (Object* m : song.model) if (Object* part = below(n(m).go, "Moving")) heights.insert(n(tr(part)).pos.y);
+    }
+    need(heights.size() > 20 && *heights.begin() >= 0 && *heights.rbegin() <= 0.2f);  // The model's own animation runs.
+    need(below(child(song.root, "Environment"), "Moving") && below(child(song.root, "Environment"), "Particles"));
     for (Object* m : song.model) need(child(n(m).go, "CustomModel") && !n(child(n(m).go, "BasicSaber")).active);
     Object* env = child(song.root, "Environment");
     need(child(env, "CustomModel") && n(child(env, "BasicGameHUD")).active && character());
@@ -774,7 +800,7 @@ static void one_evening(int level) {
 
     // Everything back to how the game has it.
     open_mod("Custom models"), need(step("Sabers") == "Default" && step("Stage in songs") == "Default" && step("Character") == "None"), open_mod("Back");
-    open_mod("TV camera"), need(step("TV in songs") == "Headset view" && step("TV in songs") == "First person"), open_mod("Back");
+    open_mod("TV Camera"), need(step("TV in songs") == "Headset view" && step("TV in songs") == "First person"), open_mod("Back");
     open_mod("Replays"), need(step("Watch replays in") == "First person"), open_mod("Back");
     for (int i = 0; i < 10; ++i) menu_frame();
     for (Object* hand : menu.hand) need(n(child(n(hand).go, "MenuHandle")).active && !child(n(hand).go, "CustomModel"));
@@ -793,28 +819,32 @@ int main(int argc, char** argv) {
     if (!other) memcpy(engine + 0x5F89A7, CODE, sizeof CODE);
     unsigned char& openAtStart = engine[0x5F89A7 + sizeof CODE + 0x1000];
     openAtStart = 1;
-    make_unity(), make_game();
+    make_unity(), make_game(), make_leaderboard_code();
     std::vector<unsigned char> code(text, text + TEXT);
 
-    addons_early(100, say);
-    need(socialScreen == !other && addons_early_done() == other);
+    at<void*>(text, TEXT) = nullptr;
+    mod_replays_module_start(0, nullptr), mod_tv_camera_module_start(0, nullptr);
+    usleep(100000);
+    need(socialScreen == !other && openAtStart == 1);  // The engine reads both now.
     at<void*>(text, TEXT) = text;
-    need(addons_early_done() && openAtStart == other);
+    usleep(100000);
+    need(openAtStart == other);
 
     born(new_object(cls("UnityEngine.Material")), "UINoGlow"), born(new_object(cls("UnityEngine.Shader")), "Custom/CustomParticles");
-    if (taken) memcpy(method("SaberManager", "Update")->code, "\xff\x25\0\0\0\0", 6), memcpy(code.data(), text, TEXT);
-    const addons_wanted wanted = {true, true, true, true, [](const char* key) { return switches[key]; }, [](const char* key, bool on) { switches[key] = on; }};
+    if (taken) memcpy(method("SaberModelController", "Init")->code, "\xff\x25\0\0\0\0", 6), memcpy(code.data(), text, TEXT);
+    const addons_wanted wanted = {true, true, [](const char* key) { return switches[key]; }, [](const char* key, bool on) { switches[key] = on; }};
     addons_start(&wanted, uint64_t(text), TEXT, symbol, say, [](const char* message) { told += message; });
     if (other || taken) {  // One of them stays off, and nothing of it is hooked. The others work.
-        need(told == (other ? "Turned off: TV camera.\nThis version of the game is different." : "Turned off: Replays.\nAnother plugin already does the same."));
-        const char* untouched = other ? "SmoothCamera" : "MenuTransitionsHelper";
-        need(!memcmp(method(untouched, other ? "LateUpdate" : "HandleMainGameSceneDidFinish")->code, "\x55\x48", 2));
-        make_menu(), open_mod("Custom models"), need(step("Sabers") == "test-fx");
+        need(told == (other ? "Turned off: TV Camera.\nThis version of the game is different." : "Turned off: Custom models.\nAnother plugin already does the same."));
+        const char* untouched = other ? "SmoothCamera" : "NoteCutCoreEffectsSpawner";
+        need(!memcmp(method(untouched, other ? "LateUpdate" : "SpawnNoteCutEffect")->code, "\x55\x48", 2));
+        make_menu(), open_mod(other ? "Custom models" : "Replays"), need(other ? step("Sabers") == "test-fx" : step("Watch replays in") == "Third person");
     } else {
         need(told.empty());
         make_menu();
         if (argc <= 4) {  // With a fourth word, the files are damaged: then only the random part.
             need(exists("/data/orbeats/camera/First person.json") && exists("/data/orbeats/replays"));
+            leaderboard_evening();
             size_t kept[6];
             for (int i = 0; i < 6; ++i) one_evening(10 * i), kept[i] = handles.size();
             stages();

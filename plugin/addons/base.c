@@ -142,12 +142,12 @@ static void write_hooks(bool wanted) {
 
 // ---------------------------------------------------------------- start
 
-extern const struct bs_settings models_settings, camera_settings, replay_settings;
-bool page_start(void), models_start(void), camera_start(void), replay_start(void);
+extern const struct bs_settings models_settings;
+bool page_start(void), models_start(void);
 
-enum { MODELS, CAMERA, REPLAY, PAGE, ADDONS };
+enum { MODELS, PAGE, ADDONS };
 static const struct { const char *log, *title; bool (*start)(void); } g_addon[ADDONS] = {
-    { "MODELS", ORB_MOD_MODELS, models_start }, { "CAMERA", ORB_MOD_CAMERA, camera_start }, { "REPLAY", ORB_MOD_REPLAYS, replay_start }, { "PAGE", "The Mods page", page_start },
+    { "MODELS", ORB_MOD_MODELS, models_start }, { "PAGE", "The Mods page", page_start },
 };
 static bool g_running[ADDONS];
 
@@ -158,41 +158,36 @@ static void (*g_turn)(const char *key, bool on);
 #define SWITCH(key) \
     static void key##_value(char *out, size_t size) { snprintf(out, size, g_is_on(#key) ? "On" : "Off"); } \
     static void key##_step(int direction) { (void)direction; g_turn(#key, !g_is_on(#key)); }
-SWITCH(songs) SWITCH(own_tab) SWITCH(scoresaber) SWITCH(custom_models) SWITCH(replays) SWITCH(camera) SWITCH(mods) SWITCH(skip_health_warning) SWITCH(hide_promotion)
+SWITCH(own_tab)
 #define ROW(title, key) { .name = title, .value = key##_value, .step = key##_step, .is_switch = true, .at_start = true }
 
-enum { MOST_ROWS = 8, MODS = 7 };
+enum { MOST_ROWS = 8, MODS = 2 };
 static struct own_mod {  // a struct bs_settings with room for rows
     char mark[16];
     const char *title;
     struct bs_setting list[MOST_ROWS];
 } g_mod[MODS] = {
-    { BS_SETTINGS_MARK, ORB_MOD_SONGS, { ROW(ORB_TURNED_ON, songs), ROW(ORB_OWN_TAB, own_tab) } },
-    { BS_SETTINGS_MARK, ORB_MOD_SCORES, { ROW(ORB_TURNED_ON, scoresaber) } },
-    { BS_SETTINGS_MARK, ORB_MOD_MODELS, { ROW(ORB_TURNED_ON, custom_models) } },
-    { BS_SETTINGS_MARK, ORB_MOD_REPLAYS, { ROW(ORB_TURNED_ON, replays) } },
-    { BS_SETTINGS_MARK, ORB_MOD_CAMERA, { ROW(ORB_TURNED_ON, camera) } },
-    { BS_SETTINGS_MARK, ORB_MOD_MAPS, { ROW(ORB_TURNED_ON, mods) } },
-    { BS_SETTINGS_MARK, ORB_MOD_MENUS, { ROW(ORB_HEALTH_ROW, skip_health_warning), ROW(ORB_BANNER_ROW, hide_promotion) } },
+    { BS_SETTINGS_MARK, ORB_MOD_SONGS, { ROW(ORB_OWN_TAB, own_tab) } },
+    { BS_SETTINGS_MARK, ORB_MOD_MODELS, { { 0 } } },
 };
 
-// An add-on that runs adds its own rows below its switch. They work at once, but only while it runs.
+// The rows of an add-on that runs. They work at once.
 static void own_rows(int mod, int addon, const struct bs_settings *more) {
     struct bs_setting *list = g_mod[mod].list;
-    memset(list + 1, 0, (MOST_ROWS - 1) * sizeof(*list));
-    for (int i = 0; g_running[addon] && more->list[i].name && i < MOST_ROWS - 2; i++) list[1 + i] = more->list[i];
+    memset(list, 0, MOST_ROWS * sizeof(*list));
+    for (int i = 0; g_running[addon] && more->list[i].name && i < MOST_ROWS - 1; i++) list[i] = more->list[i];
 }
 
 const struct bs_settings *bs_own_settings(int n) {
     if (!g_is_on || !g_turn || n < 0 || n >= MODS) return NULL;
-    if (!n) own_rows(2, MODELS, &models_settings), own_rows(3, REPLAY, &replay_settings), own_rows(4, CAMERA, &camera_settings);
+    if (!n) own_rows(1, MODELS, &models_settings);
     _Static_assert(offsetof(struct own_mod, list) == offsetof(struct bs_settings, list), "the same layout");
     return (const struct bs_settings *)&g_mod[n];
 }
 
 void addons_start(const struct addons_wanted *wanted, uint64_t text, uint64_t size, void *(*symbol)(const char *name), void (*log)(const char *line),
                   void (*tell)(const char *message)) {
-    const bool want[ADDONS] = { wanted->models, wanted->camera, wanted->replays, wanted->page };
+    const bool want[ADDONS] = { wanted->models, wanted->page };
     g_log = log, g_text = text, g_text_size = size, g_symbol = symbol;
     g_is_on = wanted->is_on, g_turn = wanted->turn;
     bool runtime = true;
@@ -234,31 +229,4 @@ void addons_start(const struct addons_wanted *wanted, uint64_t text, uint64_t si
 void addons_remove(void) {
     while (g_hooks) { g_hooks--; memcpy(g_hook[g_hooks].fn, g_hook[g_hooks].old, (size_t)g_hook[g_hooks].size); }
     memset(g_running, 0, sizeof(g_running));
-}
-
-// ---------------------------------------------------------------- before the engine starts
-
-bool camera_early(int module);  // Whether the TV setting was changed.
-void camera_early_end(void);
-static void *volatile *g_domain;
-
-void addons_early(int module, void (*log)(const char *line)) {
-    g_log = log;
-    // il2cpp_domain_get() itself would create the domain too early, so this watches the variable that it reads (mov rax, [rip+d]).
-    const uint8_t *code = NULL;
-    int32_t distance;
-    if (sceKernelDlsym(module, "il2cpp_domain_get", (void **)&code) != 0 || !code || memcmp(code, "\x48\x8b\x05", 3)) {
-        bs_log("il2cpp_domain_get looks different, the TV stays as it is");
-        return;
-    }
-    memcpy(&distance, code + 3, 4);
-    if (camera_early(module)) g_domain = (void *volatile *)(code + 7 + distance);
-}
-
-bool addons_early_done(void) {
-    if (!g_domain) return true;
-    if (!*g_domain) return false;
-    camera_early_end();
-    g_domain = NULL;
-    return true;
 }

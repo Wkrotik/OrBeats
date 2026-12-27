@@ -1,6 +1,6 @@
 // OrBeats for Beat Saber on PS4 (CUSA12878, version 2.04), a GoldHEN plugin.
 //
-// It adds the songs that the OrBeats app installed, in a tab of their own, and starts the extras (extras.cpp).
+// It adds the songs that the OrBeats Manager installed, in a tab of their own, and starts the add-ons and the separate mods.
 // Everything is read once, when the game starts, and nothing in the game's own files is changed.
 //
 // Based on Beat Saber Deluxe by Chris Primeish and contributors (GPL-3.0).
@@ -19,10 +19,9 @@
 #include "additive_menu_profile.h"
 #include "additive_runtime_library.h"
 #include "additive_menu_files.h"
-#include "extras.h"
 #include "orbeats_branding.h"
 #include "../addons/addons.h"
-#include "../mods/mods.h"
+#include "orbeats_mod.h"
 #include "folders.h"
 #include "playlists.h"
 #include "settings.h"
@@ -32,7 +31,7 @@
 #define LOG_PATH ORB_LOGS "/game.txt"
 
 // The app looks for these marks to see what a plugin file can do.
-extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1 ORB_SONGS_500 ORB_ADDONS_V1 ORB_HOME_V1 ORB_MODS_V1";
+extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1 ORB_SONGS_500 ORB_ADDONS_V1 ORB_HOME_V1 ORB_MODS_V2";
 
 static OrBeatsSettings g_settings;
 
@@ -65,8 +64,7 @@ static void read_settings() {
 }
 static bool setting_is_on(const char* key) {
     const OrBeatsSettings now = parse_settings(g_settings_text);
-    const struct { const char* key; bool on; } all[] = {{"songs", now.songs}, {"own_tab", now.own_tab}, {"scoresaber", now.scoresaber}, {"custom_models", now.custom_models},
-        {"replays", now.replays}, {"camera", now.camera}, {"mods", now.mods}, {"skip_health_warning", now.skip_health_warning}, {"hide_promotion", now.hide_promotion}};
+    const struct { const char* key; bool on; } all[] = {{"songs", now.songs}, {"own_tab", now.own_tab}, {"custom_models", now.custom_models}};
     for (const auto& one : all) if (!strcmp(one.key, key)) return one.on;
     return false;
 }
@@ -484,19 +482,17 @@ static BsdAdditive::Result add_songs(void* model,void* const* contexts,bool tab,
     *ready=local.ready&&(result==BsdAdditive::Added||result==BsdAdditive::AlreadyPresent);
     return result;
 }
-static bool g_mods_new = false;  // Hooked, but not yet compared with the game's own names.
-static bool uses_mods() {
-    for (size_t i = 0; i < g_library.count; ++i)
-        if (g_library.mods[i]) return true;
-    return false;
-}
-// Without the mods such a chart can't be played, and one for Mapping Extensions would crash the game.
-static void leave_out_mod_songs(const char* why) {
+// A chart for Noodle or Mapping Extensions can't be played without them, and the second kind would crash the game. Chroma is only for the eyes.
+static void leave_out_mod_songs(unsigned works) {
+    static unsigned missing;
+    missing = (MAP_NOODLE | MAP_MAPPING) & ~works;
     const size_t all = g_library.count;
-    keep_songs([](size_t i) { return !g_library.mods[i]; });
+    keep_songs([](size_t i) { return !(g_library.mods[i] & missing); });
     const size_t kept = g_library.count;
+    if (kept == all) return;
     char message[256];
-    snprintf(message, sizeof message, "%lu song%s left out.\n%s", (unsigned long)(all - kept), all - kept == 1 ? " needs mods and was" : "s need mods and were", why);
+    snprintf(message, sizeof message, "%lu song%s left out.\nInstall %s in OrBeats Manager to play %s.", (unsigned long)(all - kept), all - kept == 1 ? " needs a mod and was" : "s need mods and were",
+             missing == (MAP_NOODLE | MAP_MAPPING) ? "Noodle Extensions and Mapping Extensions" : missing == MAP_NOODLE ? "Noodle Extensions" : "Mapping Extensions", all - kept == 1 ? "it" : "them");
     log_write(message);
     notify(message, false);
 }
@@ -554,14 +550,14 @@ static bool prepare_media(BsdAdditive::Diagnostic* diagnostic) {
 static bool g_songs_ready = false;
 static bool wants_addons() {
     static const bool mods = addons_mods();
-    return mods || g_settings.mods_page || g_settings.custom_models || g_settings.replays || g_settings.camera;
+    return mods || g_settings.mods_page || g_settings.custom_models;
 }
 // On the game's thread, once, when its classes exist and none of the code that gets hooks has run.
 static void start_addons() {
     static bool started = false;
     if (started || !wants_addons()) return;
     started = true;
-    const addons_wanted wanted = {g_settings.mods_page, g_settings.custom_models, g_settings.camera, g_settings.replays, setting_is_on, turn_setting};
+    const addons_wanted wanted = {g_settings.mods_page, g_settings.custom_models, setting_is_on, turn_setting};
     const OrbisKernelModuleSegmentInfo& code = g_additive_module_info.segmentInfo[0];
     addons_start(&wanted, (uint64_t)code.address, code.size, additive_resolve, log_write, [](const char* message) { notify(message, false); });
 }
@@ -574,10 +570,9 @@ static void additive_load_all_hook(void* model, const void* method) {
     start_addons();
     if (!g_songs_ready || g_menu_failed) return;
     if (__sync_lock_test_and_set(&g_additive_busy, 1)) return;
-    if (g_mods_new && (g_mods_new = false, !mods_verify())) {
-        leave_out_mod_songs("Mods don't work with this game version.");
-        load_playlists();
-    }
+    const size_t before = g_library.count;
+    leave_out_mod_songs(mods_for_maps());
+    if (g_library.count != before) load_playlists();
     if (!g_library.count) { __sync_lock_release(&g_additive_busy); return; }
     BsdAdditive::Diagnostic diagnostic;
     if(g_probe_enabled && g_menu_enabled && !prepare_media(&diagnostic)){
@@ -627,11 +622,6 @@ static int additive_code_matches(uint64_t address, const unsigned char* expected
 static bool prepare_songs(uint64_t base) {
     int library_state=additive_load_library();
     if(library_state<0){log_write("[ADDITIVE LIBRARY] invalid/unreadable manifest; no hooks or registration");return false;}
-    if (uses_mods()) {
-        if (!g_settings.mods) leave_out_mod_songs("Turn on \"Maps with mods\" in the OrBeats settings to play them.");
-        else if (!mods_install(base, g_additive_module_info.segmentInfo[0].size, additive_resolve, log_write)) leave_out_mod_songs("Mods don't work together with this game version or another plugin.");
-        else g_mods_new = true;
-    }
     if(!g_library.count){log_write("[ADDITIVE LIBRARY] no songs installed");return false;}
     load_verified();
     leave_out_damaged_songs();
@@ -777,20 +767,16 @@ extern "C" int module_start(size_t, const void*) {
     log_write("=== OrBeats " PLUGIN_VERSION " started ===");
     read_settings();
     char line[256];
-    snprintf(line, sizeof line, "settings: songs=%d own_tab=%d scoresaber=%d skip_health_warning=%d hide_promotion=%d mods=%d mods_page=%d custom_models=%d replays=%d camera=%d",
-             g_settings.songs, g_settings.own_tab, g_settings.scoresaber, g_settings.skip_health_warning, g_settings.hide_promotion, g_settings.mods, g_settings.mods_page,
-             g_settings.custom_models, g_settings.replays, g_settings.camera);
+    snprintf(line, sizeof line, "settings: songs=%d own_tab=%d mods_page=%d custom_models=%d", g_settings.songs, g_settings.own_tab, g_settings.mods_page, g_settings.custom_models);
     log_write(line);
     notify(g_settings.songs ? "OrBeats " PLUGIN_VERSION "\nBy Wkrotik" : "OrBeats " PLUGIN_VERSION "\nCustom songs are turned off", true);
-    // Not earlier, so that nothing above goes through the hook, and not later: the extras have a thread, which must not open a file meanwhile.
+    // Not earlier, so that nothing above goes through the hook.
     Detour_Construct(&Detour_hook_open, DetourMode_x64);
     if (!Detour_DetourFunction(&Detour_hook_open, (uint64_t)(void*)&open, (void*)open_hook)) log_write("the system's open() could not be hooked: no songs");
-    start_extras(g_settings, log_write, &g_library);
     return 0;
 }
 
 extern "C" int module_stop(size_t, const void*) {
-    if (!stop_extras()) return -1;  // The game may be inside one of our functions.
     if (g_additive_installed) {
         Detour_RestoreFunction(&g_additive_detour);
         g_additive_installed = 0;
@@ -799,7 +785,6 @@ extern "C" int module_stop(size_t, const void*) {
     if (g_tab_hooked) Detour_RestoreFunction(&g_tab_detour);
     g_tab_hooked = false;
     additive_restore_probe_routes();
-    mods_remove();
     addons_remove();
     return 0;
 }

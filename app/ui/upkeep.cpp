@@ -1,5 +1,6 @@
 #include "upkeep.h"
 
+#include "former_parts.h"
 #include "home.h"
 #include "platform.h"
 
@@ -45,12 +46,14 @@ void Upkeep::setUp() {
     working = true;
     kit.worker.run(
         [this, state = setup](Http& http) mutable {
+            const std::vector<std::string> former = formerParts(state.plugin.installed);
             installPlugin(&http, state);
-            kit.worker.post([this, first = setup.plugin.installed.empty()] {
+            kit.worker.post([this, first = state.plugin.installed.empty(), missing = bringFormerParts(http, former)] {
                 working = false;
                 reload();
                 kit.settings = loadSettings();
                 if (done) done(first);
+                if (!missing.empty()) kit.message("Some parts of OrBeats are mods of their own now", "These could not be downloaded: " + missing + ". You can install them under Mods.");
             });
         },
         [this](const std::string& why) {
@@ -107,7 +110,7 @@ void Upkeep::tellNews() {
         saveNews(news);
     } catch (const Refuse&) {
     }
-    kit.message("OrBeats " + setup.latestApp + " is available", "You have " APP_VERSION ". Get the new package from github.com/Wkrotik/Orbeats and install it over this one. Your songs stay.", false);
+    kit.message("OrBeats Manager " + setup.latestApp + " is available", "You have " APP_VERSION ". Get the new package from github.com/Wkrotik/Orbeats and install it over this one. Your songs stay.", false);
 }
 
 // ---- The first page ----------------------------------------------------------------------------
@@ -134,7 +137,7 @@ void SetupPage::draw(Canvas& c) {
     y += 128;
     for (const std::string& line : Canvas::wrap(kit.medium, 28, upkeep.setup.problem, WIDTH)) c.text(kit.medium, 28, MARGIN, y, line, RED), y += 40;
     kit.hints(c, {{CROSS, "Select"}});
-    kit.note(c, "OrBeats " APP_VERSION);
+    kit.note(c, "OrBeats Manager " APP_VERSION);
 }
 
 }  // namespace orb

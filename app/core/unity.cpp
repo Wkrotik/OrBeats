@@ -227,7 +227,7 @@ constexpr char NAMES[] =
 // Large and never needed.
 const char* const SKIP[] = {"m_Shapes", "m_NameIndices", "progVertex", "progFragment", "progGeometry", "progHull", "progDomain", "progRayTracing", "compressedBlob",
                             "m_BoneNameHashes", "m_BonesAABB", "m_VariableBoneCountWeights", "m_PreloadTable", "m_BakedConvexCollisionMesh", "m_BakedTriangleCollisionMesh",
-                            "m_CollisionMeshData", "m_MuscleClip", "m_CommonShaderParameters", "references"};
+                            "m_CollisionMeshData", "m_ValueArrayDelta", "m_ValueArrayReferencePose", "m_DeltaPose", "m_StateMachineBehaviours", "m_CommonShaderParameters", "references"};
 
 struct Fields {
     const std::vector<TypeNode>& nodes;

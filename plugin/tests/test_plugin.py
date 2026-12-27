@@ -1,6 +1,5 @@
 """The plugin's code on this computer, against stand-ins for the console and for the game's objects. No console, no network."""
 import collections
-import copy
 import hashlib
 import json
 import os
@@ -10,11 +9,12 @@ import shutil
 import struct
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
-from conftest import NATIVE, PLUGIN
+from conftest import MODS, NATIVE, PLUGIN
 
 DATA = Path(__file__).parent / "data"
 
@@ -163,31 +163,48 @@ def modded_map(folder):
     return folder
 
 
+@pytest.fixture(scope="session")
+def repository_mods(tmp_path_factory):
+    """The mods for maps from the mod repository, built from their source: name -> .elf file."""
+    if not (MODS / "map-mods").exists() or not (PLUGIN.parent / ".tools/openorbis").exists():
+        pytest.skip("needs the mod repository and the toolkit")
+    sys.path[:0] = [str(MODS), str(MODS / "map-mods")]
+    import build
+    work, names = tmp_path_factory.mktemp("built"), ("noodle-extensions", "chroma", "mapping-extensions")
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(lambda name: build.build(MODS / "mods" / name, json.loads((MODS / f"mods/{name}/mod.json").read_text()), work / f"{name}.prx", work), names))
+    return {name: work / f"{name}.elf" for name in names}
+
+
+MAP_MODS = {"all": ["noodle-extensions", "chroma", "mapping-extensions"], "without chroma": ["mapping-extensions", "noodle-extensions"], "only noodle": ["noodle-extensions"], "none": [],
+            "other game": ["noodle-extensions", "chroma", "mapping-extensions"], "no songs that need them": ["chroma"]}
+
+
 @pytest.mark.parametrize("stack", ["shifted", "straight"])
-@pytest.mark.parametrize("case", ["on", "off", "other game", "no songs that need them"])
-def test_finished_plugin_with_mods(tmp_path, tmp_path_factory, case, stack):
+@pytest.mark.parametrize("case", MAP_MODS)
+def test_finished_plugin_with_mods_for_maps(tmp_path, tmp_path_factory, repository_mods, case, stack):
     plugin, tool = PLUGIN / "build/orbeats.elf", PLUGIN.parent / "app/build/host/orbtool"
     if not plugin.exists() or not tool.exists():
         pytest.skip("not built")
     game = tmp_path / "data/orbeats"
-    (game / "songs").mkdir(parents=True)
-    (game / "settings.json").write_text(json.dumps({"mods": case != "off"}))
+    (game / "songs").mkdir(parents=True), (game / "mods").mkdir()
+    (game / "settings.json").write_text('{"mods_page": false, "custom_models": false}')
+    if MAP_MODS[case]:
+        (game / "mods/any.prx").write_text("")
     maps = [PLUGIN.parent / "app/tests/sample-map"] + ([modded_map(tmp_path / "modded")] if case != "no songs that need them" else [])
-    subprocess.run([tool, "install", *maps], check=True, capture_output=True, env={**os.environ, "ORBEATS_ROOT": str(tmp_path), "ORBEATS_MODS": "1"})
-    source = (PLUGIN / "mods/mods.c").read_text() + (PLUGIN / "mods/customdata_targets.h").read_text()
-    known = re.findall(r'\[T_\w+\] = \{ "[^"]*", 0x([0-9A-F]+),[\s\\]*"((?:\\x[0-9a-f]{2})+)"', source)
-    assert len(known) == 43
-    if case == "other game":
-        known[-1] = (known[-1][0], known[-1][1].replace("\\x55", "\\x54", 1))
-    (tmp_path / "functions").write_text("".join(f"{rva} {code.replace(chr(92) + 'x', '')}\n" for rva, code in known))
-    done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, stack, tmp_path / "functions"], capture_output=True, text=True, timeout=30)
+    subprocess.run([tool, "install", *maps], check=True, capture_output=True, env={**os.environ, "ORBEATS_ROOT": str(tmp_path), "ORBEATS_MODS": "7"})
+    from known import stand_in  # Of the mod repository; repository_mods has made it importable.
+    names, functions = stand_in(change_last=case == "other game")
+    (tmp_path / "functions").write_text(functions), (tmp_path / "names").write_text(names)
+    done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, stack, tmp_path / "functions", tmp_path / "names", *(repository_mods[name] for name in MAP_MODS[case])],
+                          capture_output=True, text=True, timeout=30)
     log = (game / "logs/game.txt").read_text()
-    assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr
-    hooks = 41 if case == "on" else 0
-    assert f"mods: {hooks} functions, {hooks} of them reached" in done.stderr, done.stderr
-    assert "post-LoadAll hook armed" in log and done.stderr.count(" hooked") == 4, log
-    assert (game / "logs/mods.txt").exists() == (case in ("on", "other game"))
-    assert ("41 functions hooked" in log) == (case == "on") and ("1 song needs mods and was left out" in done.stderr) == (case in ("off", "other game")), done.stderr
+    assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr + log
+    on = case not in ("none", "other game")
+    assert f"mods: {41 * on} functions, {41 * on} of them reached" in done.stderr, done.stderr + log
+    assert log.count("41 functions hooked") == on and ("post-LoadAll hook armed" in log), log
+    left_out = {"only noodle": "Install Mapping Extensions", "none": "Install Noodle Extensions and Mapping Extensions", "other game": "Install Noodle Extensions and Mapping Extensions"}.get(case)
+    assert ("1 song needs a mod and was left out" in log) == bool(left_out) and (not left_out or left_out in log), log
 
 
 def test_mods(run, tmp_path):
@@ -212,27 +229,27 @@ def addon_names(path):
 
 
 @pytest.mark.parametrize("stack", ["shifted", "straight"])
-@pytest.mark.parametrize("case", ["no songs", "songs", "songs off", "camera", "all off", "other game"])
+@pytest.mark.parametrize("case", ["no songs", "songs", "songs off", "all off", "other game"])
 def test_finished_plugin_with_addons(tmp_path, tmp_path_factory, case, stack):
     plugin, tool = PLUGIN / "build/orbeats.elf", PLUGIN.parent / "app/build/host/orbtool"
     if not plugin.exists() or not tool.exists():
         pytest.skip("not built")
     game = tmp_path / "data/orbeats"
     (game / "songs").mkdir(parents=True)
-    switches = {"songs off": {"songs": False}, "camera": {"camera": True, "songs": False, "mods_page": False}, "all off": {"mods_page": False, "custom_models": False, "replays": False}}
+    switches = {"songs off": {"songs": False}, "all off": {"mods_page": False, "custom_models": False}}
     (game / "settings.json").write_text(json.dumps(switches.get(case, {})))
     if case.startswith("songs"):
         subprocess.run([tool, "install", PLUGIN.parent / "app/tests/sample-map"], check=True, capture_output=True, env={**os.environ, "ORBEATS_ROOT": str(tmp_path)})
     (tmp_path / "functions").write_text("")
     names = addon_names(tmp_path / "names")
-    if case == "other game":  # Only what the add-on for replays needs is missing.
-        names.write_text(names.read_text().replace("SaberManager Update 0\n", ""))
+    if case == "other game":  # Only what custom models need is missing.
+        names.write_text(names.read_text().replace("SaberModelController Init 3\n", ""))
     done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, stack, tmp_path / "functions", names], capture_output=True, text=True, timeout=30)
     log = (game / "logs/game.txt").read_text()
     assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr + log
-    hooks, screen = {"camera": (13, 1), "all off": (0, 0), "other game": (8, 0)}.get(case, (14, 0))
+    hooks, screen = {"all off": (0, 0), "other game": (4, 0)}.get(case, (8, 0))
     assert f"add-ons: {hooks} functions, TV screen {screen}\n" in done.stderr, done.stderr + log
-    assert ("Turned off: Replays." in done.stderr) == (case == "other game") and (tmp_path / "data/orbeats/replays").exists() == (case != "all off")
+    assert ("Turned off: Custom models." in done.stderr) == (case == "other game")
 
 
 def build_mod(folder, number):
@@ -256,7 +273,7 @@ def test_finished_plugin_with_separate_mods(tmp_path, tmp_path_factory, addons):
     game = tmp_path / "data/orbeats"
     (game / "mods").mkdir(parents=True), (game / "chosen").mkdir()
     (game / "mods/sample-1.prx").write_text("")  # GoldHEN has loaded it. OrBeats only looks whether there are any.
-    (game / "settings.json").write_text(json.dumps({} if addons else {"mods_page": False, "custom_models": False, "replays": False, "songs": False}))
+    (game / "settings.json").write_text(json.dumps({} if addons else {"mods_page": False, "custom_models": False, "songs": False}))
     (game / "chosen/mod-sample-1.txt").write_text("loud 1\nsize 2\n")
     (game / "chosen/mod-sample-2.txt").write_text("size 7\nloud -1\nnothing 1\n\n1\nloud")  # Damaged: the defaults stay.
     (tmp_path / "functions").write_text("")
@@ -273,14 +290,37 @@ def test_finished_plugin_with_separate_mods(tmp_path, tmp_path_factory, addons):
 
 
 # ---- Add-ons inside the game ------------------------------------------------------------------------------
+def with_motion(data, effects, hand):
+    """Adds a part that goes up and down with another one on it that turns, and particles with trails on both (plugin/addons/bsm.h)."""
+    meshes, = struct.unpack_from("<I", data, 20)
+    mesh_hands, at = [], 156
+    for _ in range(struct.unpack_from("<I", data, 12)[0]):
+        at += 4 + (struct.unpack_from("<I", data, at)[0] + 3) // 4 * 4
+    at += 36 * struct.unpack_from("<I", data, 16)[0]
+    for _ in range(meshes):
+        mesh_hand, _, points, corners = struct.unpack_from("<4I", data, at)
+        mesh_hands.append(mesh_hand)
+        at += 16 + points * 24 + corners * 4
+    nodes = struct.pack("<iIIIIf", -1, hand, 0, 3, 1, 0.5) + struct.pack("<iIIIIf", 0, hand, 3, 2, 2, 0.3)
+    keys = [(0, y, 0, 0, 0, 0, 1, 1, 1, 1) for y in (0, 0.2, 0)] + [(0, 0, 0.1, 0, 0, 0, 1, 1, 1, 1), (0, 0, 0.1, 0, 0.6, 0, 0.8, 1, 0, 1)]
+    one = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    emitters = b"".join(struct.pack("<3i7I", node, mat, trail, hand, 6 + node, node % 8, look, look % 3, 20, 1) + struct.pack(
+        "<319f", *one, *one, 1, 0.1, 1, 6, 0.3, 0.2, 0.05, 1, 0, 30, 5, 0.5, 5, 2, 0.1, *[0] * 12, 0.3, 0.6, 0.5, 1, 0.02, 0.05, 0, 3, -1, 1, 0, 0.1, *[1] * 8, *[1] * 64, *[1] * 16, *[0.1] * 48,
+        0, 0, 1, 0.1, 0, 1, 0, 2, 0.5, 0.2, 1, 0.1, 2, 2, 0, 3, 1, 2, 0.1, 0.5, *[0.01] * 20, *[1] * 80) + struct.pack("<I", 1) for node, mat, trail, look in ((1, 0, 0, 0), (0, 0, -1, 1), (0, -1, 0, 5)))
+    return data + (b"" if effects else bytes(4)) + struct.pack("<3I", 2, 3, len(keys)) + nodes + b"".join(struct.pack("<i", 1 if h == hand else -1) for h in mesh_hands) + emitters + b"".join(struct.pack("<10f", *k) for k in keys)
+
+
 @pytest.fixture(scope="session")
 def models(tmp_path_factory):
-    """A small stage, a saber with effects and a character."""
+    """A small stage and a saber with effects, both with moving parts and particles, and a character."""
     folder = tmp_path_factory.mktemp("models")
-    return [Path(shutil.copy(DATA / f"models/{kind}.bsm", folder / f"{name}.bsm")) for kind, name in (("stage", "test"), ("saber", "test-fx"), ("character", "test-body"))]
+    for kind, name in (("stage", "test"), ("saber", "test-fx"), ("character", "test-body")):
+        data = (DATA / f"models/{kind}.bsm").read_bytes()
+        (folder / f"{name}.bsm").write_bytes(data if kind == "character" else with_motion(data, kind == "saber", 0))
+    return [folder / "test.bsm", folder / "test-fx.bsm", folder / "test-body.bsm"]
 
 
-@pytest.mark.parametrize("name", ["camera", "replay", "fx"])
+@pytest.mark.parametrize("name", ["fx", "motion"])
 def test_addon_parts(run, name):
     assert b"all good" in run("addon_" + name).stdout
 
@@ -350,7 +390,7 @@ def test_the_game_has_every_name():
         count += len(methods) + len(wanted)
         assert [x for x in methods if have[x[0], x[1], int(x[2])] != 1] == [] and [x for x in wanted if x not in fields] == []
         assert [x for x in re.findall(r'(?:X\(\w+, |bs_class\()"([^"]+)"\)', text) if x not in fields and not x.startswith("System.")] == []
-    assert count > 180
+    assert count > 110
 
 
 def test_logo(run):
@@ -364,82 +404,3 @@ def test_version_is_in_the_changelog():
     version = (PLUGIN.parent / "VERSION").read_text().strip()
     changelogs = [(folder / "CHANGELOG.md").read_text() for folder in (PLUGIN, PLUGIN.parent / "app")]
     assert any(re.search(rf"^## {re.escape(version)}\b", text, re.M) for text in changelogs)
-
-
-# ---- Extras ---------------------------------------------------------------------------------------------
-SCENARIOS = {
-    "extras_startup": "late immediate timeout duplicate list-error count-bound info-error name-invalid segments-zero segments-bound rx sleep-error "
-    "create-error cancel join-error health-guard health-callback health-callback-disabled health-callback-class health-callback-coroutine "
-    "promo-only promo-refused all-off only-promo only-scores camera camera-cancel",
-    "extras_promo": "normal repeat shared wrong-view wrong-banner derived-button cyclic-button wrong-button null-banner null-button field-missing "
-    "field-offset menu-alias bad-gameobject getter-missing getter-throws setter-missing setter-throws null-class null-name root-1 root-2 root-3 "
-    "root-4 root-5 root-6 profile-range profile-overflow",
-    "extras_worker": "latest cancel stop ttl rate missing bound",
-    "extras_transport": "normal modules-present send-error ssl-error diagnostic-error no-logger unsupported-retry tls-policy-error "
-    "resolve-timeout-error ten fifty empty chunks faults identity cancel-before cancel-read cancel-second send-deadline read-deadline "
-    "time-backwards 404 429 redirect 500 oversize json changed invalid-count",
-}
-
-
-@pytest.mark.parametrize("name,scenario", [(name, s) for name, all in SCENARIOS.items() for s in all.split()])
-def test_extras(run, name, scenario):
-    run(name, scenario)
-
-
-@pytest.mark.parametrize("name", ["extras_health_activation", "extras_ui", "extras_lifecycle", "health_guard"])
-def test_extras_with_the_games_objects(run, name):
-    run(name)
-
-
-def test_score_identity(run):
-    run("score_source", DATA / "score-source.bin")
-
-
-# ---- ScoreSaber's answers are untrusted input --------------------------------------------------------------
-def page():
-    row = {"modifiedScore": 99999, "fullCombo": True, "leaderboardPlayerInfo": {"name": "<b>Player</b>\u202e\n\t"}}
-    return {"metadata": {"total": 108, "page": 1, "itemsPerPage": 12}, "scores": [{"rank": n + 1, **copy.deepcopy(row)} for n in range(12)]}
-
-
-def decode(run, value, *mode):
-    return run("extras_scores", *mode, input=value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode()).stdout
-
-
-def test_scores(run):
-    decode(run, page())
-    for name, expected in (("日本語 🎵", "日本語 🎵"), ("🙂" * 100, "🙂" * 64), ("\u2066\u202e\n", "Unknown player")):
-        value = page()
-        value["scores"][0]["leaderboardPlayerInfo"]["name"] = name
-        assert decode(run, value, "name").decode().rstrip("\n") == expected
-
-
-@pytest.mark.parametrize("where,key,value", [
-    ("metadata", "page", 2), ("metadata", "itemsPerPage", 100), ("metadata", "total", -1), ("metadata", "total", True), ("metadata", "total", 11),
-    ("row", "rank", 2), ("row", "modifiedScore", -1), ("row", "modifiedScore", 2**31), ("row", "modifiedScore", 1.5), ("row", "modifiedScore", True),
-    ("row", "modifiedScore", "99999"), ("row", "fullCombo", 1), ("player", "name", None), ("player", "name", {}), ("player", "name", "x" * 4097),
-    ("rows", "add", None), ("rows", "remove", None),
-])
-def test_unexpected_scores_are_refused(run, where, key, value):
-    data = page()
-    rows = data["scores"]
-    if where == "rows":
-        rows.append(copy.deepcopy(rows[0])) if key == "add" else rows.pop()
-    else:
-        {"metadata": data["metadata"], "row": rows[0], "player": rows[0]["leaderboardPlayerInfo"]}[where][key] = value
-    decode(run, data, "bad")
-
-
-@pytest.mark.parametrize("change", [
-    lambda raw: raw[:-4], lambda raw: raw + b"evil", lambda raw: raw.replace(b'"rank": 1,', b'"rank": 1,"rank": 1,', 1),
-    lambda raw: raw.replace(b"Player", b"\xff", 1), lambda raw: raw.replace(b"Player", b"\x00", 1), lambda raw: raw + b" " * (512 * 1024),
-    lambda raw: b"[" * 32 + b"0" + b"]" * 32, lambda raw: b"", lambda raw: raw.replace(b"Player", b"\\ud800", 1),
-    lambda raw: raw.replace(b'"rank"', b'"rank\\u0000extra"', 1), lambda raw: raw.replace(b"Player", b"Pla\\u0000yer", 1),
-], ids=["truncated", "trailing", "duplicate-key", "invalid-utf8", "nul", "oversized", "deep", "empty", "surrogate", "nul-key", "nul-name"])
-def test_damaged_answers_are_refused(run, change):
-    decode(run, change(json.dumps(page()).encode()), "bad")
-
-
-def test_third_party_json_parser_is_unmodified():
-    vendor = PLUGIN / "third_party/cjson"
-    for name, checksum in json.loads((vendor / "source.json").read_text())["files"].items():
-        assert hashlib.sha256((vendor / name).read_bytes()).hexdigest() == checksum

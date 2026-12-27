@@ -4,6 +4,8 @@
 
 #include <algorithm>
 
+#include "library.h"
+#include "map_mods.h"
 #include "platform.h"
 #include "setup.h"
 
@@ -13,18 +15,12 @@ using namespace look;
 
 struct ModsPage::Included {
     const char *id, *name, *text, *picture;
-    std::vector<bool Settings::*> switches;
+    bool Settings::*field;
 };
 const std::vector<ModsPage::Included> ModsPage::INCLUDED{
-    {":songs", ORB_MOD_SONGS, "Adds the songs you install to Beat Saber, in a tab of their own.", "songs.png", {&Settings::songs}},
-    {":scores", ORB_MOD_SCORES, "Shows the world's best scores for your songs.", "scoresaber.png", {&Settings::scoresaber}},
-    {":models", ORB_MOD_MODELS, "Your own sabers, stages and character. Get them in Models.", "models.png", {&Settings::customModels}},
-    {":replays", ORB_MOD_REPLAYS, "Records the songs you finish. A Replay button next to Play shows them again.", "replays.png", {&Settings::replays}},
-    {":camera", ORB_MOD_CAMERA, "Gives the TV a smooth or third-person view of its own. This can lower the frame rate in the headset.", "camera.png", {&Settings::camera}},
-    {":maps", ORB_MOD_MAPS, "Experimental. Plays maps for Noodle Extensions, Mapping Extensions and Chroma. Heavy ones can crash the game. It also decides which maps OrBeats lets you install.", "maps.png",
-     {&Settings::mods}},
-    {":menus", ORB_MOD_MENUS, "Skips the health warning when the game starts, and hides the advertisement for music packs.", "menus.png", {&Settings::skipHealthWarning, &Settings::hidePromotion}},
-    {":page", "Mods page", "The page next to the main menu in Beat Saber, where you change the options of all your mods in the headset.", "page.png", {&Settings::modsPage}},
+    {":songs", ORB_MOD_SONGS, "Adds the songs you install to Beat Saber, in a tab of their own.", "songs.png", &Settings::songs},
+    {":models", ORB_MOD_MODELS, "Your own sabers, stages and character. Get them in Models.", "models.png", &Settings::customModels},
+    {":page", "Mods page", "The page next to the main menu in Beat Saber, where you change the options of all your mods in the headset.", "page.png", &Settings::modsPage},
 };
 
 // ---- What there is -----------------------------------------------------------------------------
@@ -64,7 +60,7 @@ int ModsPage::updates() const {
     return count;
 }
 bool ModsPage::isOn(const Included& part) const {
-    return std::any_of(part.switches.begin(), part.switches.end(), [&](bool Settings::*field) { return kit.settings.*field; });
+    return kit.settings.*part.field;
 }
 std::string ModsPage::status() const {
     const int waiting = updates();
@@ -86,6 +82,10 @@ void ModsPage::loadList() {
             kit.worker.post([this, list = std::move(list)] { found = list, loading_ = false, loaded = true; });
         },
         [this](const std::string& why) { loading_ = false, error = why.empty() ? "Loading was stopped." : why; });
+}
+std::vector<BarItem> ModsPage::views() {
+    if (open) return {};
+    return bar();
 }
 std::vector<BarItem> ModsPage::bar() {
     return {{"Browse", [this] { browsing = true; if (!loaded && !loading_) loadList(); }, browsing}, {"Installed", [this] { browsing = false; }, !browsing}};
@@ -116,21 +116,25 @@ void ModsPage::press(uint32_t button) {
     else grid.move(button, int(all.size()));
 }
 
+static long songsWith(unsigned mod) {
+    try {
+        const std::vector<Entry> songs = loadLibrary();
+        return std::count_if(songs.begin(), songs.end(), [&](const Entry& song) { return (song.mods & mod) != 0; });
+    } catch (const Refuse&) {
+        return 0;
+    }
+}
+
 // ---- Work --------------------------------------------------------------------------------------
 
 std::vector<Action> ModsPage::actions(const Item& item) {
     std::vector<Action> out;
-    if (item.included) out.push_back(isOn(*item.included) ? Action{"Turn off", [this, part = item.included] { turn(*part); }} : Action{"Turn on", [this, part = item.included] { turn(*part); }, true});
+    if (item.included) out.push_back(isOn(*item.included) ? Action{"Turn off", [this, part = item.included] { kit.flip(part->field); }} : Action{"Turn on", [this, part = item.included] { kit.flip(part->field); }, true});
     else if (!item.mine && canRun(item.mod)) out.push_back({"Install", [this, mod = item.mod] { install(mod); }, true});
     else if (item.newer()) out.push_back({"Update", [this, mod = item.mod] { install(mod); }, true});
     if (item.mine) out.push_back({"Remove", [this, mod = *item.mine] { remove(mod); }});
     out.push_back({"Back", [this] { open.reset(); }});
     return out;
-}
-void ModsPage::turn(const Included& part) {
-    const bool on = !isOn(part);
-    for (bool Settings::*field : part.switches)
-        if (kit.settings.*field != on) kit.flip(field);
 }
 void ModsPage::install(const ModCard& card) {
     working = true;
@@ -145,7 +149,11 @@ void ModsPage::install(const ModCard& card) {
         });
 }
 void ModsPage::remove(const ModCard& mod) {
-    kit.dialog = Dialog{"Remove this mod?", {"“" + mod.name + "” and its options will be deleted from this PS4."}, {}, {"Remove", "Cancel"}, [this, mod](int choice) {
+    std::vector<std::string> text{"“" + mod.name + "” and its options will be deleted from this PS4."};
+    for (const MapMod& one : MAP_MODS)
+        if (one.id == mod.id && one.bit & NEEDED_MODS)
+            if (const long need = songsWith(one.bit)) text.push_back(format("%ld of your songs need%s it. Beat Saber leaves %s out until you install it again.", need, need == 1 ? "s" : "", need == 1 ? "it" : "them"));
+    kit.dialog = Dialog{"Remove this mod?", text, {}, {"Remove", "Cancel"}, [this, mod](int choice) {
                             if (choice) return;
                             try {
                                 removeMod(mod.id);
@@ -202,11 +210,11 @@ void ModsPage::drawDetail(Canvas& c, const Item& item) {
         for (const std::string& line : Canvas::wrap(kit.medium, 28, text, width)) c.text(kit.medium, 28, x, y, line, color), y += 40;
         y += 10;
     };
+    if (!mod.warning.empty()) note(mod.warning, AMBER);
     if (item.included) note(isOn(*item.included) ? "On." : "Off.", isOn(*item.included) ? GREEN : MUTED);
     else if (item.mine) note(item.newer() ? "Version " + item.mine->version + " is installed." : "Installed.", GREEN);
     else if (!canRun(mod)) note("It needs OrBeats " + mod.needs + " or newer. Update OrBeats first.", AMBER);
     if (item.mine || (item.included && isOn(*item.included) && std::string(mod.id) != ":page")) note("Its options are on the Mods page in Beat Saber, left of the main menu.", MUTED);
-    if (item.mine || item.included) note("Changes count from the next start of Beat Saber.", MUTED);
     if (!mod.origin.empty()) note("Based on " + mod.origin.substr(startsWith(mod.origin, "https://") ? 8 : 0), MUTED);
     kit.hints(c, {{CROSS, "Select"}, {CIRCLE, "Back"}});
 }

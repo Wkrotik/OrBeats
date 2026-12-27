@@ -30,8 +30,8 @@ int main(int argc, char **argv) {
         uint8_t *data = load(argv[a], &len);
         const char *wrong = bsm_read(&b, data, len);
         if (wrong) { printf("%s: %s\n", argv[a], wrong); return 1; }
-        printf("%s: ok, %u textures, %u materials, %u meshes, %u effects\n", argv[a], b.ntex, b.nmat, b.nmesh, b.nfx);
-        uint32_t nfx = b.nfx;
+        printf("%s: ok, %u textures, %u materials, %u meshes, %u effects, %u moving parts, %u emitters\n", argv[a], b.ntex, b.nmat, b.nmesh, b.nfx, b.nnode, b.nemitter);
+        uint32_t nfx = b.nfx, moves = b.nnode;
         if (b.kind == 2) {  // The last four numbers are how the right hand is turned. Nothing is turned by "0 0 0 0".
             uint8_t *bad = malloc(len);
             memcpy(bad, data, len);
@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
                 uint8_t *cut = malloc(n ? n : 1);
                 memcpy(cut, data, n);
                 const char *bad = bsm_read(&b, cut, n);
-                assert(bad || (nfx && !b.nfx));  // cut off exactly where the effects begin: a file without effects
+                assert(bad || (nfx && !b.nfx) || (moves && !b.nnode));  // cut off exactly where the effects or movements begin: a file without them
                 free(cut);
             }
             srand(1);

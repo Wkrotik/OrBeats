@@ -1,5 +1,7 @@
 #include "maps_page.h"
 
+#include "map_mods.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -22,9 +24,12 @@ MapsPage::MapsPage(Kit& shared) : Page(shared) {
     kit.onSetting.push_back([this](bool Settings::*field) { changed(field); });
 }
 void MapsPage::start() {
-    checks.useMods(kit.settings.mods);
+    checks.useMods(mapMods = installedMapMods());
     reload();
     startSearch(finders[0]);
+}
+void MapsPage::opened() {
+    if (const unsigned now = installedMapMods(); now != mapMods) checks.useMods(mapMods = now), showAgain();  // One was installed or removed in Mods.
 }
 bool MapsPage::loading() { return checks.working(); }
 
@@ -40,6 +45,10 @@ void MapsPage::openView(View next) {
     if (view == LISTS && !finder().number) startSearch(finder());
 }
 
+std::vector<BarItem> MapsPage::views() {
+    if (map || selecting || (view != INSTALLED && finder().openList)) return {};
+    return bar();
+}
 std::vector<BarItem> MapsPage::bar() {
     std::vector<BarItem> out;
     const std::pair<View, const char*> VIEWS[] = {{BROWSE, "Browse"}, {LISTS, "Playlists"}, {INSTALLED, "Installed"}};
@@ -204,10 +213,12 @@ void MapsPage::loadMore(Finder& f) {
 
 // ---- Compatibility -----------------------------------------------------------------------------
 
-bool MapsPage::playable(const MapCard& card) const { return kit.settings.mods ? card.playableWithMods : card.playable; }
+bool MapsPage::playable(const MapCard& card) const { return !missingMods(card, mapMods); }
 Verdict MapsPage::verdictOf(const MapCard& card) {
     // BeatSaver knows which difficulties rely on mods that change what is played.
-    if (!playable(card)) return {Fit::No, {"every difficulty needs " + (card.mods.empty() ? "mods" : join(card.mods, ", ")) + (card.playableWithMods ? ". You can turn on “Maps with mods” in Mods" : ", which the PS4 can't run")}};
+    const unsigned missing = missingMods(card, mapMods);
+    if (missing == NO_MOD) return {Fit::No, {"every difficulty needs " + (card.mods.empty() ? "a mod" : join(card.mods, ", ")) + ", which the PS4 can't run"}};
+    if (missing) return {Fit::No, {"it needs " + mapModNames(missing) + ". You can install that in Mods"}};
     return checks.find(card.hash).value_or(Verdict{});
 }
 
@@ -222,12 +233,9 @@ void MapsPage::refreshShown(Finder& f) {
 
 void MapsPage::changed(bool Settings::*field) {
     if (field == &Settings::automaticPacks) reload(), kit.worker.run([](Http&) { updateGame(); }, {});
-    if (field == &Settings::mods) {
-        checks.useMods(kit.settings.mods);
-        long need = std::count_if(songs.begin(), songs.end(), [](const Installed& s) { return s.entry.mods != 0; });
-        if (need && !kit.settings.mods) kit.message("Songs that need mods", format("%ld of your songs use%s mods. Beat Saber leaves %s out until you turn “Maps with mods” on again.", need, need == 1 ? "s" : "", need == 1 ? "it" : "them"));
-    }
-    if (field != &Settings::hideUnsupported && field != &Settings::mods) return;
+    if (field == &Settings::hideUnsupported) showAgain();
+}
+void MapsPage::showAgain() {
     for (Finder& f : finders) f.results.shown.clear(), f.results.grid = {}, refreshShown(f);
 }
 

@@ -14,6 +14,7 @@ public:
     void opened() override;
     void left() override { open.reset(), top.active = false; }
     void reload() override;
+    std::vector<BarItem> views() override;
     bool holds() const override { return working; }
     bool attention() const override { return updates() > 0; }
     std::string status() const override;
@@ -38,7 +39,6 @@ private:
     std::vector<Action> actions(const Item& item);
     void install(const ModCard& card);
     void remove(const ModCard& mod);
-    void turn(const Included& part);
     void drawDetail(Canvas& c, const Item& item);
 
     bool browsing = true;

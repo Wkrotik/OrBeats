@@ -33,5 +33,5 @@ int main(int argc,char** argv){
     printf("pack=%s|%s|",lists.packs[i].id,lists.packs[i].name);for(size_t j=0;j<lists.packs[i].count;++j)printf(" %s",r.songs[lists.packs[i].songs[j]].title);puts("");}}}
  if(argc==4){char path[600],text[1024]={};snprintf(path,sizeof(path),"%s/../settings.json",argv[3]);
   if((f=fopen(path,"rb"))){n=fread(text,1,sizeof(text)-1,f);fclose(f);OrBeatsSettings s=parse_settings(text);
-   printf("settings=%d%d%d%d%d%d%d%d%d%d\n",s.songs,s.own_tab,s.scoresaber,s.skip_health_warning,s.hide_promotion,s.mods,s.mods_page,s.custom_models,s.replays,s.camera);}}
+   printf("settings=%d%d%d%d\n",s.songs,s.own_tab,s.mods_page,s.custom_models);}}
 }

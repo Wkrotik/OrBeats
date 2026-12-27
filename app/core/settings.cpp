@@ -12,9 +12,7 @@ struct Switch {
 };
 constexpr Switch SWITCHES[] = {
     {"hide_unsupported", &Settings::hideUnsupported}, {"automatic_packs", &Settings::automaticPacks},
-    {"songs", &Settings::songs}, {"own_tab", &Settings::ownTab}, {"scoresaber", &Settings::scoresaber},
-    {"skip_health_warning", &Settings::skipHealthWarning}, {"hide_promotion", &Settings::hidePromotion}, {"mods", &Settings::mods},
-    {"mods_page", &Settings::modsPage}, {"custom_models", &Settings::customModels}, {"replays", &Settings::replays}, {"camera", &Settings::camera}};
+    {"songs", &Settings::songs}, {"own_tab", &Settings::ownTab}, {"mods_page", &Settings::modsPage}, {"custom_models", &Settings::customModels}};
 
 bool load(const std::string& path, Settings& out) {
     try {

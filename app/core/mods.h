@@ -5,7 +5,7 @@
 namespace orb {
 
 struct ModCard {
-    std::string id, name, author, version, description, license, origin;
+    std::string id, name, author, version, description, license, origin, warning;
     std::string needs;               // The oldest OrBeats that can run it.
     std::string file, sha256;        // The address below MOD_SOURCE.
     std::string picture;             // The full address, or a path on this PS4.

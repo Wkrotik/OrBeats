@@ -27,7 +27,7 @@ static bool validPath(const std::string& path) { return !path.empty() && path[0]
 static std::optional<ModCard> parseMod(const Value& row) {
     ModCard m;
     m.id = row.textOr("id", ""), m.name = row.textOr("name", ""), m.author = row.textOr("author", ""), m.version = row.textOr("version", "");
-    m.description = row.textOr("description", ""), m.license = row.textOr("license", ""), m.origin = row.textOr("origin", ""), m.needs = row.textOr("orbeats", "");
+    m.description = row.textOr("description", ""), m.license = row.textOr("license", ""), m.origin = row.textOr("origin", ""), m.needs = row.textOr("orbeats", ""), m.warning = row.textOr("warning", "");
     m.file = row.textOr("file", ""), m.sha256 = row.textOr("sha256", ""), m.picture = row.textOr("picture", "");
     if (const Value* bytes = row.find("bytes"); bytes && bytes->integer() && bytes->whole() > 0) m.bytes = size_t(bytes->whole());
     if (!validId(m.id) || m.name.empty() || m.version.empty() || !validPath(m.file) || m.sha256.size() != 64 || !m.bytes || m.bytes > MOST_BYTES) return std::nullopt;
@@ -83,7 +83,7 @@ void installMod(Http& http, const ModCard& card, const Http::Progress& progress)
     listMod(readFile(PLUGIN_LIST, 1 << 20).value_or(""), path);  // Refuses a damaged list before anything is written.
     if (!picture.empty()) replaceFile(FOLDER + card.id + ".png", picture);
     replaceFile(FOLDER + card.id + ".json", writeJson(Object{{"id", card.id}, {"name", card.name}, {"author", card.author}, {"version", card.version}, {"description", card.description},
-                                                             {"license", card.license}, {"origin", card.origin}, {"orbeats", card.needs}, {"file", card.file}, {"sha256", card.sha256},
+                                                             {"license", card.license}, {"origin", card.origin}, {"orbeats", card.needs}, {"warning", card.warning}, {"file", card.file}, {"sha256", card.sha256},
                                                              {"bytes", int64_t(card.bytes)}}));
     replaceFile(path, file);
     changePluginList([&](const Bytes& ini) { return contains(listedMods(ini), path) ? ini : listMod(ini, path); });

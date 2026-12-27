@@ -5,7 +5,7 @@
 #include "base.h"
 
 static const struct orb_mod *g_found[INSTALLED_MODS], *g_run[INSTALLED_MODS];
-static int g_count, g_runs;
+static int g_count, g_runs, g_first;  // g_first: how many mods for maps there are
 
 // ---------------------------------------------------------------- finding them
 
@@ -25,7 +25,7 @@ static bool usable(const struct orb_mod *mod) {
 
 // The system's list of modules does not have the plugins, but their handles answer.
 int mods_find(void) {
-    g_count = g_runs = 0;
+    g_count = g_runs = g_first = 0;
     for (int h = 0; h < 1024; h++) {
         const struct orb_mod *mod = NULL;
         if (sceKernelDlsym(h, ORB_MOD_SYMBOL, (void **)&mod) != 0 || !mod) continue;
@@ -34,9 +34,23 @@ int mods_find(void) {
         for (int i = 0; i < g_count; i++) known |= !strcmp(g_found[i]->id, mod->id);
         if (known) continue;
         if (g_count == INSTALLED_MODS) { bs_log("too many mods, %s is left out", mod->id); continue; }
-        g_found[g_count++] = mod;
+        // The mods for maps come first: they compare the game's code with what they know, which another mod may change.
+        const struct map_mods *maps = NULL;
+        int at = g_count++;
+        if (sceKernelDlsym(h, MAP_MODS_SYMBOL, (void **)&maps) == 0 && maps)
+            for (; at > g_first; at--) g_found[at] = g_found[at - 1];
+        if (maps) g_first++;
+        g_found[at] = mod;
     }
     return g_count;
+}
+unsigned mods_for_maps(void) {
+    unsigned works = 0;
+    for (int h = 0; h < 1024; h++) {
+        const struct map_mods *maps = NULL;
+        if (sceKernelDlsym(h, MAP_MODS_SYMBOL, (void **)&maps) == 0 && maps && !memcmp(maps->mark, MAP_MODS_MARK, sizeof(MAP_MODS_MARK))) works |= maps->works;
+    }
+    return works;
 }
 const struct orb_mod *mods_at(int i) { return g_found[i]; }
 

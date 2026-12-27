@@ -2,6 +2,15 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.11.0 — only what OrBeats needs, and models that move
+
+- The leaderboards, replays, TV camera, menu switches and the support for maps with mods are separate mods now, in the mod repository. The plugin keeps your songs, custom
+  models, the Mods page and what starts the mods. Two mods that change the same function no longer depend on which was there first.
+- Maps for Noodle Extensions, Mapping Extensions and Chroma each need that mod. A song is left out only while a mod is missing that it can't be played without.
+- Custom models have moving parts and particles with trails (`addons/motion.h`, `addons/particles.h`). They run without Unity's own systems, which the
+  game may not contain in full. Files made before still work.
+- Not tested on a PS4 yet.
+
 ## 0.10.0 — separate mods, and stages as on PC
 
 - Mods can be plugins of their own now. OrBeats finds them, starts them on the game's thread, lets several of them share a function of the game, and shows

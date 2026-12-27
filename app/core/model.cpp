@@ -238,7 +238,7 @@ struct CellHash {
         return h;
     }
 };
-size_t countOf(const std::map<std::pair<int, int>, Part>& parts) {
+size_t countOf(const std::map<PartKey, Part>& parts) {
     size_t n = 0;
     for (auto& [key, p] : parts) n += p.pos.size();
     return n;
@@ -271,7 +271,7 @@ void shrink(Model& model, size_t limit) {
     struct Merged {
         std::vector<uint32_t> keep, into;
     };
-    std::map<std::pair<int, int>, Merged> merged;
+    std::map<PartKey, Merged> merged;
     for (int tries = 0;; ++tries) {
         if (tries > 200) throw Refuse("the model is too large for the PS4");
         size_t n = 0;
@@ -349,20 +349,23 @@ void write(Model& model, ModelFile& out) {
     out.before = int(countOf(model.parts));
     shrink(model, LIMIT[model.kind]);
     struct Mesh {
-        int hand, material;
+        int hand, material, node;
         Part part;
     };
     std::vector<Mesh> meshes;
     for (auto& [key, p] : model.parts)
-        for (Part& one : split(p)) meshes.push_back({key.first, key.second, std::move(one)});
+        for (Part& one : split(p)) meshes.push_back({key.hand, key.material, key.node, std::move(one)});
     model.parts.clear();
-    if (meshes.empty() && model.effects.empty()) throw Refuse("there is nothing in this model that the PS4 can show");
+    if (meshes.empty() && model.effects.empty() && model.emitters.empty()) throw Refuse("there is nothing in this model that the PS4 can show");
     // Only pictures that something uses.
     std::vector<int> number(model.pictures.size(), -1);
     std::vector<Bytes> pictures;
     std::vector<bool> used(model.materials.size());
     for (const Mesh& m : meshes) used[size_t(m.material)] = true;
     for (const bsm_fx& f : model.effects) used[f.mat] = true;
+    for (const bsm_emitter& e : model.emitters)
+        for (int m : {e.mat, e.trail})
+            if (m >= 0) used[size_t(m)] = true;
     for (size_t i = 0; i < used.size(); ++i) {
         int& tex = model.materials[i].tex;
         if (tex < 0) continue;
@@ -393,7 +396,14 @@ void write(Model& model, ModelFile& out) {
         out.vertices += int(m.part.pos.size()), out.triangles += int(m.part.triangles.size() / 3);
     }
     if (model.kind == CHARACTER) data.append(reinterpret_cast<const char*>(&model.body), sizeof model.body);
-    else if (!model.effects.empty()) putLe(data, uint32_t(model.effects.size())), putAll(data, model.effects);
+    else if (const bool moves = !model.nodes.empty() || !model.emitters.empty(); moves || !model.effects.empty()) {
+        putLe(data, uint32_t(model.effects.size())), putAll(data, model.effects);
+        if (!moves) return;
+        for (size_t n : {model.nodes.size(), model.emitters.size(), model.keys.size()}) putLe(data, uint32_t(n));
+        putAll(data, model.nodes);
+        for (const Mesh& m : meshes) putLe(data, int32_t(m.node));
+        putAll(data, model.emitters), putAll(data, model.keys);
+    }
 }
 }  // namespace
 

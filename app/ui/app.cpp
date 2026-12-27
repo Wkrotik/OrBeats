@@ -14,7 +14,7 @@ App::App()
         worker.run([](Http&) { updateGame(); }, {});
         if (!ready()) return;
         openSection(0);
-        if (fresh) kit.message("OrBeats is ready", "Pick a map and install it, then start Beat Saber. Your songs have a tab of their own in the song selection. If they are missing there, turn on plugins in GoldHEN's settings.", false);
+        if (fresh) kit.message("OrBeats is ready", "Pick a map and install it, then start Beat Saber. Mods has more, such as leaderboards and replays. Your songs have a tab of their own in the song selection. If they are missing there, turn on plugins in GoldHEN's settings.", false);
     };
     upkeep.removed = [this] {
         for (Section& s : sections) s.page->left(), s.page->reload();
@@ -32,11 +32,12 @@ void App::update(uint32_t held, double seconds) {
     before = held;
     if (fresh & ARROWS) repeatAt = kit.now + 0.38;
     else if (held & ARROWS && kit.now >= repeatAt) fresh |= held & ARROWS, repeatAt = kit.now + 0.085;
-    for (uint32_t bit = 1; bit <= R1; bit <<= 1)
+    for (uint32_t bit = 1; bit <= R2; bit <<= 1)
         if (fresh & bit) press(bit), kit.dirty = true;
     kit.dirty |= worker.collect();
     kit.dirty |= quiet.collect();
     if (upkeep.hasNews() && ready() && kit.now > 1 && !kit.dialog && !kit.keyboard && !page().holds()) upkeep.tellNews();
+    kit.scrollDialog(seconds);
     page().update(seconds);
     kit.dirty |= kit.covers.changed();
 }
@@ -47,6 +48,7 @@ void App::press(uint32_t button) {
     if (!ready() || page().holds()) return page().press(button);
     if (button == L1) return openSection(section - 1);
     if (button == R1) return openSection(section + 1);
+    if (button == L2 || button == R2) return openView(button == L2 ? -1 : 1);
     page().press(button);
 }
 void App::openSection(int next) {
@@ -54,6 +56,30 @@ void App::openSection(int next) {
     if (next != section) page().left();
     section = next;
     page().opened();
+}
+
+void App::openView(int step) {
+    const auto views = page().views();
+    for (int i = 0; i < int(views.size()) && !views[size_t(i)].key; ++i) {
+        if (!views[size_t(i)].on) continue;
+        const int to = i + step;
+        if (to >= 0 && to < int(views.size()) && !views[size_t(to)].key) views[size_t(to)].run();
+        return;
+    }
+}
+
+void App::point(const Pointer& pointer, bool click) {
+    kit.dirty |= pointer.on != kit.pointer.on;
+    kit.pointer = pointer;
+    if (!pointer.on || kit.keyboard) return;
+    kit.aim();
+    const Spot* there = click ? kit.pointedAt() : nullptr;
+    if (!there) return;
+    const Spot spot = *there;
+    kit.spots.clear();  // What they point to may be gone after this.
+    kit.dirty = true;
+    if (spot.run) spot.run();
+    else press(spot.press);
 }
 
 void App::typed(const std::optional<std::string>& text) {
@@ -69,6 +95,7 @@ bool App::draw(Canvas& c) {
     kit.dirty = false;
     c.clip = {0, 0, Canvas::W, Canvas::H};
     c.fill(c.clip, BACKGROUND);
+    kit.spots.clear(), kit.bar = nullptr;
     drawHeader(c);
     page().draw(c);
     if (kit.dialog) kit.drawDialog(c);
@@ -86,6 +113,7 @@ void App::drawHeader(Canvas& c) {
         const int width = c.text(here ? kit.bold : kit.medium, 34, x, 100, sections[i].name, here ? INK : MUTED);
         if (here) c.fill({x, 118, width, 5}, BLUE, 2);
         if (sections[i].page->attention()) c.ring(float(x + width + 14), 78, 6, 0, AMBER);
+        kit.spots.push_back({{x - 20, 60, width + 40, 70}, 0, [this, i] { if (!page().holds()) openSection(i); }});
         x += width + 52;
     }
     kit.key(c, R1, x - 14, 88);

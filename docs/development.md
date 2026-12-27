@@ -3,7 +3,7 @@
 | Folder | Content |
 |---|---|
 | `app/` | The PS4 app: `core/` (what it does, without screens), `ui/` (screens), `ps4/` (system and packaging), `host/` (the same app as a command-line tool), `tests/` |
-| `plugin/` | The GoldHEN plugin that Beat Saber loads: adds the songs and their tab, shows ScoreSaber scores, skips the health warning, hides the shop banner. `mods/` plays maps that need mods, and `addons/` has the Mods page, custom models, the TV camera and replays. |
+| `plugin/` | The GoldHEN plugin that Beat Saber loads: adds the songs and their tab. `addons/` has the Mods page, custom models and what starts separate mods. |
 | `docs/` | [Map support](maps.md) and [notes about porting mods](mod-research.md) |
 
 ## Build
@@ -56,9 +56,11 @@ descriptions with its own, so they are written out in the code exactly as Beat S
 | `beatsaver`, `beatmods`, on top of `http` | What the websites offer |
 | `check`, `rules` | Whether a map plays fully, with changes or not at all |
 | `importer`, `charts`, `adapt`, `audio`, `clock`, `bundle` | Maps to song files |
-| `model`, `model_unity`, `model_vrm`, `model_preset`, `unity`, `image` | PC models to `.bsm` files |
+| `model`, `model_unity`, `model_vrm`, `model_preset`, `image` | PC models to `.bsm` files |
+| `unity`, `unity_motion`, `unity_particles` | Unity's files, and the animations and particles in them |
 | `library`, `playlists`, `models` | What is installed |
 | `setup`, `home` | The plugin and its updates, and the one folder with everything in it |
+| `former_parts`, `map_mods` | Mods that were part of the plugin before 0.11.0, and the ones that maps can need |
 | `mods`, `plugin_list` | Mods from the mod repository, and GoldHEN's list of plugins |
 | `map_stages`, `chosen_models` | The stages that maps ask for, and the models that are in use |
 | `pictures` | Loads as little of a picture as is needed and keeps a small copy |
@@ -67,7 +69,7 @@ descriptions with its own, so they are written out in the code exactly as Beat S
 In `ui/`, `app` is only the shell with the four sections. Each section is a `Page` of its own, and `kit` has what they share: background work, pictures,
 messages, menus, grids and lists of options. A new section is a new `Page`. A new switch needs a line in `settings.h`, one in `plugin/include/settings.h`,
 and its texts in `plugin/include/mod_list.h`, which the app and the page in the game both use. The app only turns the parts of OrBeats on and off
-(`INCLUDED` in `ui/mods_page.cpp`); their options belong on the page in the game.
+(`INCLUDED` in `ui/mods_page.cpp`); their options belong on the page in the game. A feature that can be left out belongs in the mod repository.
 
 ## Separate mods
 

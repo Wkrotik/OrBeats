@@ -46,8 +46,6 @@ int sceKernelQueryMemoryProtection(void* at, void** start, void** end, int32_t* 
 int sceKernelMprotect(const void*, size_t, int) { return locked ? -1 : 0; }
 int sceKernelDlsym(OrbisKernelModule, const char*, void**);
 }
-void start_extras(const OrBeatsSettings&, void (*)(const char*), const BsdAdditive::RuntimeLibrary*) {}
-bool stop_extras() { return true; }
 
 // ---- The game's objects: the first 8 bytes say what they are ----
 struct Class { const char *space, *name; };

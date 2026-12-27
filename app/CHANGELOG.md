@@ -1,5 +1,16 @@
 # App changes
 
+## 0.11.0
+
+- The app is called **OrBeats Manager**.
+- **Mods are separate:** leaderboards, replays, the TV camera, the menu switches, Noodle Extensions, Mapping Extensions and Chroma are installed and removed like any other
+  mod. An installed mod is on. The update installs the ones that you had turned on. The TV camera says that it may lower the frame rate.
+- **Models move:** animations and particles of PC sabers and stages are converted. Models that you already have need to be installed again for that.
+- **L2 and R2** change the view of a section, for example from Browse to Installed.
+- **PS Move:** point at something and pull the trigger, as in Beat Saber.
+- Menus have no Cancel line any more: Circle closes them. The notes about restarting the game are gone, because the game is never open at the same time.
+- Needs plugin 0.11.0: choose **Update the plugin** when the app asks. Your songs, models and settings stay.
+
 ## 0.10.0
 
 - **Mods** works like Maps and Models: **Browse** has mods from the mod repository to install, update and remove, and **Installed** what you have. The parts of OrBeats

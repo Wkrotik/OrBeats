@@ -52,13 +52,13 @@ Song importExact(MapSource source, const SongAudio& audio);
 // A map that can only be installed with changes comes back with those changes listed.
 // The caller must show them and get the player's agreement before installing it.
 // With `mods`, difficulties for the mods that the plugin has keep everything they were made with.
-Converted convertMap(const Files& files, bool mods);
-Converted convertMap(const MapSource& source, SongAudio audio, bool mods);
+Converted convertMap(const Files& files, unsigned mods);
+Converted convertMap(const MapSource& source, SongAudio audio, unsigned mods);
 const Bytes& songFile(const MapSource& source);
 
 std::string joinCharts(const std::vector<std::string>& names);  // "Expert, Lawless (Easy, Hard)"
 
 // adapt.cpp
-Converted adaptMap(const MapSource& source, SongAudio audio, const Refuse& problem, bool mods);
+Converted adaptMap(const MapSource& source, SongAudio audio, const Refuse& problem, unsigned mods);
 
 }  // namespace orb

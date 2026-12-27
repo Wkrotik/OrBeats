@@ -41,7 +41,20 @@ struct orb_option {
     static const char *const id##_values[] = { __VA_ARGS__ }; \
     static struct orb_option id = { #id, label, id##_values, sizeof(id##_values) / sizeof(*id##_values), normal };
 
+// ---- Map mods: what maps can ask for. The three share their code (map-mods/ in the mod repository), and only one of them runs it. OrBeats starts these
+// before all others, and leaves out the songs that ask for one that is not there.
+#define MAP_MODS_SYMBOL "orbeats_map_mods_v1"
+#define MAP_MODS_MARK "map-mods-1"
+enum { MAP_NOODLE = 1, MAP_MAPPING = 2, MAP_CHROMA = 4 };  // As in the song list.
+struct map_mods { char mark[16]; volatile unsigned works; void (*allow)(unsigned which); };  // works: which ones, in the mod that runs the code; otherwise 0
+
 // ---- The mod
+#ifndef ORB_LOADED  // For the rare mod that must act before the game starts: what to do as soon as GoldHEN has loaded it. `orb` is not there yet.
+#define ORB_LOADED() ((void)0)
+#endif
+#ifndef ORB_UNLOADED  // For the rare mod with hooks of its own: how to undo them.
+#define ORB_UNLOADED() ((void)0)
+#endif
 #define ORB_MOD_MARK "orbeats-mod-1"
 #define ORB_MOD_SYMBOL "orbeats_mod_v1"
 enum { ORB_MOST_OPTIONS = 7 };
@@ -53,8 +66,8 @@ struct orb_mod {
     struct orb_option *option[ORB_MOST_OPTIONS + 1];  // NULL after the last one.
 };
 #define ORB_MOD(name_, start_, ...) \
-    __attribute__((visibility("default"))) int module_start(size_t size, const void *args) { (void)size, (void)args; return 0; }  /* The system wants to call these. */ \
-    __attribute__((visibility("default"))) int module_stop(size_t size, const void *args) { (void)size, (void)args; return 0; } \
+    __attribute__((visibility("default"))) int module_start(size_t size, const void *args) { (void)size, (void)args; ORB_LOADED(); return 0; }  /* The system wants to call these. */ \
+    __attribute__((visibility("default"))) int module_stop(size_t size, const void *args) { (void)size, (void)args; ORB_UNLOADED(); return 0; } \
     __attribute__((visibility("default"))) const struct orb_mod orbeats_mod_v1 = { ORB_MOD_MARK, MOD_ID, name_, MOD_VERSION, start_, &orb, { __VA_ARGS__ } };
 #ifdef MOD_ID  // Set by the build of a mod, together with MOD_VERSION.
 static const struct orb_api *orb;

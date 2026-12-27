@@ -3,7 +3,7 @@
 What the app writes is read back with the plugin's own code. The songs are made from sample-map, which belongs to this project.
 ORBEATS_ONLINE=1 adds the tests that ask BeatSaver and GitHub.
 """
-import array, base64, hashlib, json, os, re, shutil, struct, subprocess, time, wave
+import array, base64, hashlib, json, os, re, shutil, struct, subprocess, time, urllib.parse, urllib.request, wave
 from pathlib import Path
 
 import pytest
@@ -26,8 +26,8 @@ class Console:
         self.former_game, self.former_mods, self.former_plugin = self.goldhen / "AFR/CUSA12878", root / "data/bsmods", self.goldhen / "plugins/orbeats.prx"
         (root / "data").mkdir()
 
-    def run(self, *args, fails=None, mods=False):
-        env = os.environ | {"ORBEATS_ROOT": str(self.root), "ORBEATS_ASSETS": str(APP / "build/assets"), "ORBEATS_MOD_SOURCE": "/data/repo/"} | ({"ORBEATS_MODS": "1"} if mods else {})
+    def run(self, *args, fails=None, mods=0):
+        env = os.environ | {"ORBEATS_ROOT": str(self.root), "ORBEATS_ASSETS": str(APP / "build/assets"), "ORBEATS_MOD_SOURCE": "/data/repo/"} | {"ORBEATS_MODS": str(mods)}
         done = subprocess.run([APP / "build/host/orbtool", *map(str, args)], capture_output=True, text=True, env=env, timeout=200)
         noise = "\n".join(line for line in done.stderr.splitlines() if not line.startswith("[app]"))
         if fails is None:
@@ -134,7 +134,7 @@ def test_from_two_plugins(console, reader):
     assert state["fits"] and state["enabled"] and console.plugin.read_bytes() == current
     assert (console.own / "previous-orbeats.prx").read_bytes() == older
     assert not [p for p in gone if p.exists()] and other.exists()
-    assert reader(console)[2] == "1110101110"  # The health warning had been kept on purpose.
+    assert (console.own / "chosen/mod-menu-extras.txt").read_text() == "health 0\n"  # The health warning had been kept on purpose.
 
 
 @pytest.mark.parametrize("before, new", [("0.6.0", b" ORB_SONGS_500"), ("0.7.0", b" ORB_ADDONS_V1")])
@@ -157,7 +157,7 @@ def age(console):
     (console.goldhen / "plugins").mkdir(exist_ok=True)
     console.former_game.mkdir(parents=True)
     console.former_mods.mkdir()
-    old = console.plugin.read_bytes().replace(b" ORB_MODS_V1", b"\0" * 12)
+    old = console.plugin.read_bytes().replace(b" ORB_MODS_V2", b"\0" * 12)
     console.former_plugin.write_bytes(old)
     console.plugin.unlink()
     console.ini.write_bytes(b"[CUSA12878]\n" + FORMER + b"\n/data/GoldHEN/plugins/vivify-test.prx\n")
@@ -168,7 +168,7 @@ def age(console):
         (console.former_mods / name).mkdir(parents=True)
     kept = {"sabers/Blade.bsm": "models/sabers/Blade.bsm", "platforms/SimplePlat.plat": "models/stages/SimplePlat.plat", "characters/Me.bsm": "models/characters/Me.bsm",
             "camera/First person.json": "camera/First person.json", "camera/MovementScripts/turn.json": "camera/MovementScripts/turn.json", "replays/one.bsr": "replays/one.bsr",
-            "custom-models.txt": "chosen/models.txt", "character.txt": "chosen/character.txt", "camera.txt": "chosen/camera.txt", "replay.txt": "chosen/replay.txt"}
+            "custom-models.txt": "chosen/models.txt", "character.txt": "chosen/character.txt", "camera.txt": "chosen/mod-tv-camera.txt", "replay.txt": "chosen/mod-replays.txt"}
     for name in kept:
         (console.former_mods / name).write_text(f"{name}\n\n")
     (console.own / "settings.json").write_text('{"hide_unsupported":false,"automatic_packs":false}')
@@ -193,11 +193,11 @@ def test_one_folder(console, reader, maps):
     assert console.setup("plugin")["ready"]
     assert reader(console)[0] == songs and console.ini.read_bytes() == b"[CUSA12878]\n" + LINE + b"\n/data/GoldHEN/plugins/vivify-test.prx\n"
     for old, new in kept.items():
-        assert (console.own / new).read_text() == ("newer" if "Blade" in new else f"{old}\n\n")
+        assert (console.own / new).read_text() == ("newer" if "Blade" in new else "view 0\n" if "replays.txt" in new else f"{old}\n\n")
     left = {name for name in console.files() if not name.startswith("data/orbeats/")}
     assert left == {"data/GoldHEN/plugins.ini", "data/bsmods/vivify/test.log", "data/bsmods/sabers/Blade.bsm"}
     settings = json.loads((console.own / "settings.json").read_text())
-    assert not settings["hide_unsupported"] and not settings["automatic_packs"] and not settings["scoresaber"] and settings["camera"] and settings["replays"]
+    assert not settings["hide_unsupported"] and not settings["automatic_packs"] and settings["songs"] and "scoresaber" not in settings
 
 
 def test_damaged_list_is_not_moved(console, maps):
@@ -384,7 +384,7 @@ MODDED = PLUGIN / "tests/data/mods-v3.dat"
 
 
 def test_mods(console, reader, maps, tmp_path):
-    """A difficulty that needs mods is left out, or kept as it was made when Mods is on."""
+    """A difficulty that needs mods is left out, or kept as it was made when they are installed. Bits: 1 Noodle Extensions, 2 Mapping Extensions, 4 Chroma."""
     console.setup("plugin")
     folder = tmp_path / "2a"
     shutil.copytree(APP / "tests/sample-map", folder)
@@ -399,22 +399,24 @@ def test_mods(console, reader, maps, tmp_path):
             chart |= {"colorNotes": [n for n in chart["colorNotes"] if n["d"] < 9], "obstacles": chart["obstacles"][:1], "bpmEvents": []}
         (folder / "ExpertPlus.dat").write_text(json.dumps(chart))
         (folder / "Info.dat").write_text(json.dumps(info))
-        for mods in (False, True):
+        for mods in (0, 1, 3, 4, 7):
             report = json.loads(console.run("convert", "-", folder, mods=mods))
             assert json.loads(console.run("check-files", folder, 12, mods=mods))["notes"] == report["changes"]
             result[name, mods] = report["changes"], "ExpertPlus" in report["stats"]
-    assert result["noodle", True] == (["Uses experimental mods: Noodle Extensions, Mapping Extensions, Chroma (Expert+)"], True)
-    assert result["chroma", True] == (["Removes Cinema: the background video (Expert+)", "Uses experimental mods: Chroma (Expert+)"], True)
-    for case in (("noodle", False), ("vivify", False), ("vivify", True)):
-        assert len(result[case][0]) == 1 and result[case][0][0].startswith("Leaves out Expert+: made for ") and not result[case][1], result[case]
-    assert result["chroma", False][1] and "Removes Chroma" in result["chroma", False][0][0]
+    uses = lambda names: [f"Uses {names} (Expert+)"]
+    assert result["noodle", 7] == (uses("Noodle Extensions, Mapping Extensions, Chroma"), True) and result["noodle", 3] == (uses("Noodle Extensions, Mapping Extensions"), True)
+    assert result["chroma", 7] == result["chroma", 4] == (["Removes Cinema: the background video (Expert+)"] + uses("Chroma"), True)
+    for case, why in ((("noodle", 0), "needs Noodle Extensions and Mapping Extensions, which you can install"), (("noodle", 1), "needs Mapping Extensions, which"), (("noodle", 4), "needs Noodle"),
+                      (("vivify", 0), "made for "), (("vivify", 7), "made for ")):
+        assert len(result[case][0]) == 1 and result[case][0][0].startswith("Leaves out Expert+: " + why) and not result[case][1], result[case]
+    assert all(result["chroma", m][1] and "Removes Chroma" in result["chroma", m][0][0] for m in (0, 3))
 
     # In the list the plugin finds which song needs what. Without such songs the list stays as it was before there were mods.
     plain = console.run("install", maps[0]).split()[0]
     before = (console.songs / "library.bin").read_bytes()
     entry["_customData"] = {"_requirements": ["Mapping Extensions"], "_suggestions": ["Chroma"]}
     (folder / "Info.dat").write_text(json.dumps(info))
-    modded = console.run("install", folder, mods=True).split()[0]
+    modded = console.run("install", folder, mods=6).split()[0]
     assert before[:8] == b"BSDALIB4" and (console.songs / "library.bin").read_bytes()[:8] == b"BSDALIB5"
     lines = reader(console, raw=True)
     assert [l for l in lines if l.startswith("mods=")] == ["mods=6"] and lines.index("mods=6") > next(i for i, l in enumerate(lines) if l.startswith(modded))
@@ -516,6 +518,17 @@ def test_model_library(console):
 
 
 @online
+@pytest.mark.parametrize("address, moves", [("https://beatmods.com/files/6978/Singapore Skyline Final.plat", True), ("https://beatmods.com/files/6589/Mirror Tunnel (Rainy).plat", False)])
+def test_moving_models(console, tmp_path, address, moves):
+    """Animations or particles of real stages (plugin/addons/bsm.h). They are other people's work, so none is kept here."""
+    asked = urllib.request.Request(urllib.parse.quote(address, safe=":/?="), headers={"User-Agent": "OrBeats-tests"})
+    (tmp_path / "stage.plat").write_bytes(urllib.request.urlopen(asked, timeout=60).read())
+    report = json.loads(console.run("bsm", tmp_path, tmp_path / "stage.plat"))
+    effects, parts, emitters, keys = struct.unpack("<4I", bsm.read(tmp_path / "stage.plat.bsm")["rest"].tobytes()[:16])
+    assert "error" not in report and not effects and (parts > 0 and keys > parts if moves else emitters > 0), (report, parts, emitters, keys)
+
+
+@online
 def test_beatmods(console, tmp_path):
     """Finds a saber, installs and uses it, and removes it again, with the buttons."""
     console.setup("plugin")
@@ -535,11 +548,52 @@ def test_settings(console, reader):
     mod_repository(console)
     switches = lambda: {k for k, v in json.loads((console.own / "settings.json").read_text()).items() if v}
     turn = ["cross", "cross", "circle"]
-    # Installed: ScoreSaber off, the TV camera and maps with mods on, both parts of Menus off.
-    mods = ["r1", "r1", "done", "up", "right", "cross", "down", "right", *turn, *["right"] * 3, *turn, "right", *turn, "down", "left", "left", "left", "left", "left", *turn]
+    # Installed, by R2: Custom songs and the Mods page off, then the songs on again.
+    mods = ["r1", "r1", "done", "r2", *turn, "right", "right", *turn, "left", "left", *turn]
     # Settings: hide maps (off), packs by style (off).
     console.run("ui", "done", *mods, "r1", "cross", "down", "cross")
-    assert switches() == {"songs", "own_tab", "mods", "mods_page", "custom_models", "replays", "camera"} and reader(console)[2] == "1100011111"
+    assert switches() == {"songs", "own_tab", "custom_models"} and reader(console)[2] == "1101"
+
+
+@pytest.mark.parametrize("case", ["usual", "changed", "offline", "current"])
+def test_former_parts(console, case):
+    """Up to 0.10 some mods were parts of the plugin. An update installs those that were on, with what was chosen for them."""
+    console.setup("plugin")
+    names = ["leaderboards", "replays", "tv-camera", "menu-extras", "noodle-extensions", "mapping-extensions", "chroma"]
+    if case != "offline":
+        mod_repository(console)
+        index = json.loads((console.root / "data/repo/index.json").read_text())
+        index["mods"] = [index["mods"][0] | {"id": n, "name": n} for n in names]
+        (console.root / "data/repo/index.json").write_text(json.dumps(index))
+    version = (APP.parent / "VERSION").read_text().strip().encode()
+    if case != "current":
+        console.plugin.write_bytes(console.plugin.read_bytes().replace(b"=== OrBeats v" + version, b"=== OrBeats v0.10.0").replace(b" ORB_MODS_V2", b"\0" * 12))
+    settings = {"songs": True, "hide_unsupported": False} | ({"scoresaber": False, "camera": True, "mods": True, "hide_promotion": False} if case == "changed" else {})
+    (console.own / "settings.json").write_text(json.dumps(settings))
+    (console.own / "chosen").mkdir(exist_ok=True)
+    (console.own / "chosen/camera.txt").write_text("Third person\nOne\n"), (console.own / "chosen/replay.txt").write_text("third\n")
+    console.run("ui", "done", "cross", "done", "cross")
+    installed = [line.split(" | ")[0] for line in console.run("mods").splitlines()]
+    assert sorted(installed) == sorted({"usual": ["leaderboards", "replays", "menu-extras"], "changed": names[1:], "offline": [], "current": []}[case])
+    assert console.setup()["ready"] and all(f"/mods/{n}.prx".encode() in console.ini.read_bytes() for n in installed)
+    chosen = {p.name: p.read_text() for p in (console.own / "chosen").iterdir()}
+    if case == "current":
+        assert set(chosen) == {"camera.txt", "replay.txt"}
+    else:
+        assert chosen["mod-tv-camera.txt"] == "Third person\nOne\n" and chosen["mod-replays.txt"] == "view 1\n" and "camera.txt" not in chosen and "replay.txt" not in chosen
+        assert chosen.get("mod-menu-extras.txt") == ("banner 0\n" if case == "changed" else None)
+        assert not json.loads((console.own / "settings.json").read_text())["hide_unsupported"]
+
+
+def test_buttons_and_pointer(console):
+    """L2 and R2 change the view, and pointing at something and pressing the trigger is the same as choosing it."""
+    console.setup("plugin")
+    mod_repository(console, warning="Slow.")
+    # The first card, then its first button: with the pointer alone.
+    console.run("ui", "done", "r1", "r1", "done", "r2", "l2", "l2", "click:200,400", "cross", "done")
+    assert console.run("mods") == "sample | Sample | 1.0.0\n" and json.loads((console.own / "mods/sample.json").read_text())["warning"] == "Slow."
+    console.run("ui", "done", "r1", "r1", "done", "point:5,5", "click:5,5", "point:off", "r2", "cross", "cross", "cross", "done")
+    assert console.run("mods") == ""
 
 
 def mod_repository(console, **change):
@@ -583,7 +637,7 @@ def test_mod_repository(console):
     console.setup("plugin")
     assert console.ini.read_bytes() == after
     (console.own / "chosen").mkdir(exist_ok=True), (console.own / "chosen/mod-sample.txt").write_text("a 1\n")
-    console.run("ui", "done", "r1", "r1", "done", "up", "right", "cross", "down", "cross", "right", "cross", "cross", "done")
+    console.run("ui", "done", "r1", "r1", "done", "r2", "cross", "right", "cross", "cross", "done")
     assert console.ini.read_bytes() == before and not (console.own / "mods").exists() and not (console.own / "chosen/mod-sample.txt").exists()
     # Removing OrBeats takes its mods along.
     mod_repository(console), console.run("add-mod", "sample"), console.setup("remove")

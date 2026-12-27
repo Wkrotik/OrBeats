@@ -9,7 +9,7 @@ LEVEL   ?= -O1
 CORE    := $(wildcard core/*.cpp) $(wildcard ui/*.cpp)
 VENDOR  := third_party/build.c third_party/miniz.c $(wildcard $(MBEDTLS)/library/*.c)
 COMMON  := -Icore -Iui -isystem third_party -isystem $(ROOT)/plugin -isystem $(MBEDTLS)/include -DMBEDTLS_CONFIG_FILE='"tls_config.h"' \
-           -DAPP_VERSION='"$(VERSION)"' -DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -ffp-contract=off -MMD -MP
+           -DAPP_VERSION='"$(VERSION)"' -DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -ffp-contract=off -MD -MP
 WARN    := -Wall -Wextra -Wshadow -Wno-missing-field-initializers -Wno-missing-designated-field-initializers
 
 # ---- This computer -------------------------------------------------------------------------------

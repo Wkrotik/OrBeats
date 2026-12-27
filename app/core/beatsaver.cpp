@@ -39,14 +39,19 @@ MapCard parseCard(const Value& map, bool withDetails) {
     c.rating = number(stats.find("score")), c.upvotes = int(number(stats.find("upvotes"))), c.downvotes = int(number(stats.find("downvotes")));
     for (const Value& d : version.get("diffs", EMPTY_LIST).items()) {
         c.charts.push_back(chartLabel(text(d.find("characteristic")), text(d.find("difficulty"))));
-        if (!d.on("ne") && !d.on("me") && !d.on("vivify")) c.playable = true;
-        if (!d.on("vivify")) c.playableWithMods = true;
+        c.needs.push_back(d.on("vivify") ? NO_MOD : (d.on("ne") ? 1u : 0u) | (d.on("me") ? 2u : 0u));
         static const std::pair<const char*, const char*> MODS[] = {{"ne", "Noodle Extensions"}, {"me", "Mapping Extensions"}, {"vivify", "Vivify"}, {"chroma", "Chroma"}, {"cinema", "Cinema"}};
         for (auto [key, name] : MODS)
             if (d.on(key) && !contains(c.mods, std::string(name))) c.mods.push_back(name);
     }
     if (withDetails) c.details = writeJson(map);
     return c;
+}
+
+unsigned missingMods(const MapCard& card, unsigned installed) {
+    unsigned best = NO_MOD;
+    for (unsigned needs : card.needs) best = std::min(best, needs & ~installed);  // The fewest, and one mod rather than two.
+    return best;
 }
 
 std::vector<MapCard> search(Http& http, const Search& query, int page) {

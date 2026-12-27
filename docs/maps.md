@@ -19,17 +19,17 @@ Without Chroma, the notes and walls stay the same. Only the lights fall back to 
 
 ## With mods (experimental)
 
-**Maps with mods**, under **Mods → Installed**, lets the plugin play maps made for Noodle Extensions, Mapping Extensions and Chroma. It is off by default. The code comes from
-[Custom4Saber](../plugin/mods/README.md), whose author calls it experimental and tested it on a PS4 Pro. Heavy maps can run slowly or crash the game.
+Maps made for Noodle Extensions, Mapping Extensions or Chroma play when you have installed that mod under **Mods → Browse**. The code of all three comes from
+[Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber), whose author calls it experimental and tested it on a PS4 Pro. Heavy maps can run slowly or crash the game.
 
 - These maps get the amber badge, and the app says which mods they use before it installs them.
-- With mods turned on, 9 of 182 test maps can't be installed instead of 34. Of these nine, five need Vivify.
+- With all three installed, 9 of 182 test maps can't be installed instead of 34. Of these nine, five need Vivify.
 - Not supported: Vivify, and mods in maps of the format V4.
-- If you turn the switch off, Beat Saber leaves out the songs that need it until you turn it on again.
+- If you remove Noodle Extensions or Mapping Extensions, Beat Saber leaves out the songs that need it until you install it again. Without Chroma, only the lights change.
 
 ## Not supported
 
-- Maps in which every difficulty needs mods, unless **Maps with mods** is on
+- Maps in which every difficulty needs a mod that you have not installed
 - Songs longer than 10 minutes
 - Files that are damaged or break the format's rules
 

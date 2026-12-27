@@ -1,7 +1,9 @@
 // run_plugin <orbeats.elf> <root folder> [straight|shifted] [functions] [names] [mods...]
 // functions: lines with the address and the first bytes of the game functions that the mods hook. Each one is called afterwards.
 // names: lines with "class method arguments" for the game's methods that the add-ons hook or call. With them, the game loads its song list, which starts the add-ons.
+//        "@code class method arguments address" is a method at a known place, and "@field class name offset" a field. With one of these, classes that no line mentions don't exist.
 // mods: .elf files of mods. They are loaded next to the plugin, which has to find and start them. Afterwards their hooks are called, too.
+// With ONLY_START set, the hooks of mods are not called: some read the game's objects, which are not here. tests/native/addons_game.cpp has them.
 // Starts the finished plugin on this computer the way GoldHEN and Beat Saber do, with stand-ins for the system and for the game's code.
 // The other tests run the plugin's source; this one runs what the compiler and the linker made of it. Two things are as on the console:
 // the stack is not aligned when the plugin is started and when other plugins open files (seen in crash reports), and open() begins like the system's own, which saves
@@ -170,13 +172,27 @@ static void make_game() {
 // The game's names, as far as the add-ons look at them.
 struct Named { void* code; string type, name; int arguments; };
 static std::vector<Named> named;
+static std::vector<Named> placed;                 // Methods at a known place.
+static std::map<string, size_t> fieldOffsets;     // "class name"
+static std::vector<string> mentioned;             // Classes.
 static const uint64_t NAMED = 0x3000000;  // Their code: a usual start, then "return 0".
 static void make_names(const char* path) {
     std::ifstream in(path);
-    for (Named n; in >> n.type >> n.name >> n.arguments; named.push_back(n)) {
+    for (Named n; in >> n.type;) {
+        const string kind = n.type;
+        string address;
+        if (kind == "@field") {
+            in >> n.type >> n.name >> address, fieldOffsets[n.type + " " + n.name] = std::stoull(address, nullptr, 0), mentioned.push_back(n.type);
+            continue;
+        }
+        if (kind == "@code") {
+            in >> n.type >> n.name >> n.arguments >> address, n.code = address == "0" ? nullptr : game + std::stoull(address, nullptr, 16), placed.push_back(n), mentioned.push_back(n.type);
+            continue;
+        }
+        in >> n.name >> n.arguments, mentioned.push_back(n.type);
         uint64_t rva = NAMED + 64 * named.size();
         put(rva, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x5b, 0x41, 0x5c, 0x41, 0x5d, 0x41, 0x5e, 0x41, 0x5f, 0x5d, 0x31, 0xc0, 0xc3});
-        n.code = game + rva;
+        n.code = game + rva, named.push_back(n);
     }
 }
 static std::map<string, void*> runtime() {
@@ -186,19 +202,38 @@ static std::map<string, void*> runtime() {
     auto set = [&](const char* name, auto function) { out[string("il2cpp_") + name] = reinterpret_cast<void*>(+function); };
     set("domain_get_assemblies", [](void*, size_t* count) { static void* all[2] = {all, nullptr}; return *count = 1, all; });
     set("assembly_get_image", [](void* a) { return a; });
-    set("class_from_name", [](void*, const char* ns, const char* name) -> Type* { return &*types.emplace((*ns ? string(ns) + "." : "") + name, "").first; });
-    set("class_get_nested_types", [](Type* t, void** it) -> Type* { return *it ? nullptr : (*it = game, &*types.emplace(t->first + "/<>c__DisplayClass5_0", "<>c__DisplayClass5_0").first); });
+    set("class_from_name", [](void*, const char* ns, const char* name) -> Type* {
+        const string path = (*ns ? string(ns) + "." : "") + name;
+        const bool there = fieldOffsets.empty() || std::any_of(mentioned.begin(), mentioned.end(), [&](const string& m) { return m == path || m.rfind(path + "/", 0) == 0; });
+        return there ? &*types.emplace(path, "").first : nullptr;
+    });
+    set("class_get_nested_types", [](Type* t, void** it) -> Type* {  // Those that the list of names mentions, as "Class/Nested".
+        static const std::vector<string> nested = [] {
+            std::vector<string> out{"SimpleDialogPromptViewController/<>c__DisplayClass5_0"};
+            for (const string& m : mentioned)
+                for (size_t at = m.find('/'); at != string::npos; at = m.find('/', at + 1))
+                    if (const string one = m.substr(0, m.find('/', at + 1)); std::find(out.begin(), out.end(), one) == out.end()) out.push_back(one);
+            return out;
+        }();
+        for (auto& i = *reinterpret_cast<size_t*>(it); i < nested.size();)
+            if (const string& n = nested[i++]; n.substr(0, n.rfind('/')) == t->first) return &*types.emplace(n, n.substr(n.rfind('/') + 1)).first;
+        return nullptr;
+    });
     set("class_get_name", [](Type* t) { return t->second.c_str(); });
     set("class_get_methods", [](Type* t, void** it) -> Named* {
         auto& i = *reinterpret_cast<size_t*>(it);
-        while (i < named.size() && named[i].type != t->first) ++i;
-        return i < named.size() ? &named[i++] : nullptr;
+        auto one = [](size_t n) { return n < named.size() ? &named[n] : &placed[n - named.size()]; };
+        while (i < named.size() + placed.size() && one(i)->type != t->first) ++i;
+        return i < named.size() + placed.size() ? one(i++) : nullptr;
     });
     set("method_get_name", [](Named* n) { return n->name.c_str(); });
     set("method_get_param_count", [](Named* n) { return unsigned(n->arguments); });
     set("method_is_generic", [](Named*) { return false; });
-    set("class_get_field_from_name", [](Type*, const char* name) { return strdup(name); });
-    set("field_get_offset", [](const char* name) { return size_t(!strcmp(name, "_smallCubes") ? 0x2b : 0x10); });
+    set("class_get_field_from_name", [](Type* t, const char* name) {
+        auto known = fieldOffsets.find(t->first + " " + name);
+        return strdup(known == fieldOffsets.end() ? name : ("#" + std::to_string(known->second)).c_str());
+    });
+    set("field_get_offset", [](const char* name) { return *name == '#' ? size_t(atol(name + 1)) : size_t(!strcmp(name, "_smallCubes") ? 0x2b : 0x10); });
     return out;
 }
 static int m_list(OrbisKernelModule* out, size_t, size_t* count) {  // The system's modules are there from the start.
@@ -294,7 +329,7 @@ static const std::map<string, void*> SYSTEM{
     F("open", ps4_open), F("sceKernelOpen", ps4_kernel_open), F("sceKernelRead", k_read), F("sceKernelWrite", k_write), F("sceKernelClose", k_close), F("sceKernelFchmod", k_fchmod),
     F("sceKernelMkdir", k_mkdir), F("sceKernelChmod", k_chmod), F("sceKernelRename", k_rename), F("sceKernelUnlink", k_unlink), F("sceKernelStat", k_stat), F("sceKernelUsleep", k_usleep), F("sceKernelGetProcessTime", k_time),
     F("sceKernelGetdents", k_list), F("sceKernelMmap", k_map), F("sceKernelMunmap", k_unmap), F("sceKernelMprotect", k_protect), F("sceKernelSendNotificationRequest", k_notify), F("sceKernelGetModuleList", m_list),
-    F("sceKernelGetModuleInfo", m_info), F("sceKernelDlsym", m_find), F("sceKernelQueryMemoryProtection", m_memory), F("scePthreadCreate", t_create), F("scePthreadJoin", t_join),
+    F("sceKernelGetModuleInfo", m_info), F("sceKernelDlsym", m_find), F("sceKernelQueryMemoryProtection", m_memory), F("scePthreadCreate", t_create), F("scePthreadJoin", t_join), F("scePthreadDetach", pthread_detach),
     F("scePthreadMutexInit", lock_init), F("scePthreadMutexLock", lock_take), F("scePthreadMutexUnlock", lock_give), F("sceKernelGetDirectMemorySize", memory_size),
     F("sceKernelAvailableFlexibleMemorySize", memory_free), F("sceKernelAvailableDirectMemorySize", memory_free_at), F("sceKernelIsNeoMode", neo), F("scePthreadSelf", pthread_self)};
 
@@ -395,6 +430,7 @@ int main(int argc, char** argv) {
     unsigned char before[32], after[32];
     memcpy(before, reinterpret_cast<void*>(ps4_open), sizeof before);
     fprintf(stderr, "[system] start: %d\n", int(start(base + plugin.d.at(DT_INIT))));
+    for (const Module& m : mods) start(m.base + m.d.at(DT_INIT));  // GoldHEN starts them, too, before the game's code is there.
     int wrong = check(memcmp(before, reinterpret_cast<void*>(ps4_open), 14), "open() is not hooked");
     // Other plugins and the game open files before and after the game's code is there. Before that, it can be many.
     mkdir(at("/app0").c_str(), 0777);
@@ -415,7 +451,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 2 && !named.empty(); ++i) reinterpret_cast<void (*)(void*, void*)>(game + 0x986e00)(nullptr, nullptr);
     int addons = 0;
     for (size_t i = 0; i < named.size(); ++i) addons += game[NAMED + 64 * i] == 0xff;
-    if (!mods.empty()) {  // Every hook of a mod is called. The add-ons need real objects for that, so their functions are left out.
+    if (!mods.empty() && !getenv("ONLY_START")) {  // Every hook of a mod is called. The add-ons need real objects for that, so their functions are left out.
         static void* object[8192];
         for (void*& part : object) part = object;
         int asked = 0;
@@ -444,6 +480,7 @@ int main(int argc, char** argv) {
             ++hooked, called += *calls() == before + 1;
         }
     fprintf(stderr, "[game] mods: %d functions, %d of them reached\n", hooked, called);
+    for (const Module& m : mods) start(m.base + m.d.at(DT_FINI));
     fprintf(stderr, "[system] stop: %d\n", int(start(base + plugin.d.at(DT_FINI))));
     memcpy(after, game + 0x986e00, 1);
     wrong += check(after[0] == 0x55 && game[BsdAdditive::kFromResultRva] == 0x55, "the game's code is not restored");

@@ -15,6 +15,7 @@ public:
     void opened() override;
     void left() override;
     void reload() override;
+    std::vector<BarItem> views() override;
     bool holds() const override { return step != Step::None; }
     std::string status() const override { return plural(own.size(), "model"); }
 

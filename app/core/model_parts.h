@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 
 #include "addons/bsm.h"
@@ -83,6 +84,11 @@ struct Material {
     bool operator==(const Material& o) const { return kind == o.kind && tex == o.tex && custom == o.custom && light == o.light && glow == o.glow && color == o.color; }
 };
 
+struct PartKey {
+    int hand, material, node = -1;  // `node`: the moving part that it hangs on.
+    bool operator<(const PartKey& o) const { return std::tie(hand, material, node) < std::tie(o.hand, o.material, o.node); }
+};
+
 struct Model {
     int kind = SABER;
     unsigned hide = 0;
@@ -90,8 +96,11 @@ struct Model {
     std::string name, author;
     std::vector<Texture> pictures;
     std::vector<Material> materials;
-    std::map<std::pair<int, int>, Part> parts;  // By hand and material.
+    std::map<PartKey, Part> parts;
     std::vector<bsm_fx> effects;
+    std::vector<bsm_node> nodes;            // What moves by itself. Their keys are in `keys`.
+    std::vector<std::array<float, BSM_KEY>> keys;
+    std::vector<bsm_emitter> emitters;
     bsm_body body{};
     std::set<std::string> missing;
     size_t vertices = 0;

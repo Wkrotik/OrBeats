@@ -5,7 +5,7 @@
 
 namespace orb {
 
-enum Button : uint32_t { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, CROSS = 16, CIRCLE = 32, SQUARE = 64, TRIANGLE = 128, L1 = 256, R1 = 512 };
+enum Button : uint32_t { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, CROSS = 16, CIRCLE = 32, SQUARE = 64, TRIANGLE = 128, L1 = 256, R1 = 512, L2 = 1024, R2 = 2048 };
 constexpr uint32_t ARROWS = UP | DOWN | LEFT | RIGHT;
 
 namespace look {
@@ -34,6 +34,21 @@ struct Dialog {
     bool warning = false, menu = false;           // A menu shows its buttons as a list.
     int focus = 0, scroll = 0;
 };
+// Something on the screen that can be pointed at. Drawing a page makes the list of them.
+struct Bar;
+struct Spot {
+    Rect area;
+    uint32_t press = 0;           // What a click does: this button, after the focus was moved here,
+    std::function<void()> run;    // or this.
+    int* focus = nullptr;
+    int value = 0;
+    Bar* bar = nullptr;           // The spot is in this bar.
+};
+struct Pointer {
+    bool on = false;
+    float x = 0, y = 0;
+    int hand = 0;
+};
 using Hints = std::vector<std::pair<Button, std::string>>;
 
 struct Kit {
@@ -45,6 +60,16 @@ struct Kit {
     double now = 0;
     bool dirty = true, moveInUse = false;
 
+    // Pointing with a PS Move
+    Pointer pointer;
+    std::vector<Spot> spots;
+    Bar* bar = nullptr;  // The one on the screen.
+    void spot(Rect area, uint32_t press, int* focus = nullptr, int value = 0) { spots.push_back({area, press, {}, focus, value, nullptr}); }
+    const Spot* pointedAt() const;
+    void aim();                                        // Moves the focus to what is under the pointer.
+    double edge(int top, int bottom) const;            // -1 to 1: how fast to scroll an area while the pointer is at its upper or lower end.
+    void scrollDialog(double seconds);
+
     // Settings. Everyone who depends on one hears about its change.
     Settings settings;
     void flip(bool Settings::*field);
@@ -53,7 +78,7 @@ struct Kit {
     // Dialogs and the system's keyboard.
     std::optional<Dialog> dialog;
     void message(const std::string& title, const std::string& text, bool warning = true);
-    void menu(const std::string& title, std::vector<Action> rows, int focus = 0);  // Adds "Cancel".
+    void menu(const std::string& title, std::vector<Action> rows, int focus = 0);  // Circle closes it.
     void pressDialog(uint32_t button);
     struct Keyboard {
         std::string title, text;
@@ -76,6 +101,8 @@ struct Kit {
 
 private:
     void drawMenu(Canvas& c);
+    Rect dialogList;           // The part that scrolls.
+    double dialogStep = 0;
 };
 
 // The row above a grid: the views of a section, a search box and other choices. Up from the first row of the grid gets there.
@@ -101,7 +128,8 @@ struct GridCard {
 };
 struct Grid {
     int focus = 0;
-    double scroll = 0;  // Follows the focus smoothly.
+    double scroll = 0;  // Follows the focus smoothly, or the pointer at an edge.
+    int height = 0;     // Of everything, when it was last drawn.
     void move(uint32_t button, int count);
     void update(Kit& kit, double seconds);
     bool onScreen(size_t card) const;  // Or just below it, so that its picture is there in time.
@@ -136,6 +164,7 @@ public:
     virtual void opened() {}                             // The player came here.
     virtual void left() {}
     virtual void reload() {}                             // The files on the PS4 may have changed, for example after setting up.
+    virtual std::vector<BarItem> views() { return {}; }  // What L2 and R2 switch between, while that makes sense.
     virtual bool holds() const { return false; }         // Something is running that the player waits for on this page.
     virtual bool loading() { return false; }             // Pictures and checks, for tests.
     virtual std::string status() const { return ""; }    // On the right of the header.

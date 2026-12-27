@@ -11,10 +11,11 @@
 #include <algorithm>
 #include <cstring>
 
+#include "aim.h"
 #include "app.h"
+#include "cursor.h"
 #include "platform.h"
 #include "system.h"
-#include "wrist.h"
 
 using namespace orb;
 using namespace orb::ps4;
@@ -115,7 +116,8 @@ public:
         if (scePadReadState(pad, &data) < 0 || !data.connected) return 0;
         static const std::pair<uint32_t, uint32_t> MAP[] = {
             {ORBIS_PAD_BUTTON_UP, UP},         {ORBIS_PAD_BUTTON_DOWN, DOWN},     {ORBIS_PAD_BUTTON_LEFT, LEFT},         {ORBIS_PAD_BUTTON_RIGHT, RIGHT}, {ORBIS_PAD_BUTTON_CROSS, CROSS},
-            {ORBIS_PAD_BUTTON_CIRCLE, CIRCLE}, {ORBIS_PAD_BUTTON_SQUARE, SQUARE}, {ORBIS_PAD_BUTTON_TRIANGLE, TRIANGLE}, {ORBIS_PAD_BUTTON_L1, L1},       {ORBIS_PAD_BUTTON_R1, R1}};
+            {ORBIS_PAD_BUTTON_CIRCLE, CIRCLE}, {ORBIS_PAD_BUTTON_SQUARE, SQUARE}, {ORBIS_PAD_BUTTON_TRIANGLE, TRIANGLE}, {ORBIS_PAD_BUTTON_L1, L1},       {ORBIS_PAD_BUTTON_R1, R1},
+            {ORBIS_PAD_BUTTON_L2, L2},         {ORBIS_PAD_BUTTON_R2, R2}};
         if (data.buttons & 0x80000000u) return 0;  // The system menu has the controller.
         uint32_t out = 0;
         for (auto [theirs, ours] : MAP)
@@ -145,8 +147,11 @@ public:
             log(e.what());
         }
     }
+    Pointer pointer;     // Of the hand that was used last.
+    bool click = false;  // Its trigger was just pulled.
     uint32_t held(double seconds) {
         uint32_t out = 0;
+        click = false;
         for (int i = 0; available && i < 2; ++i) {
             Hand& hand = hands[i];
             if (hand.handle < 0) {
@@ -160,15 +165,21 @@ public:
             Data data;
             memset(&data, 0, sizeof data);
             if (read(hand.handle, &data) != 0) continue;  // 1: not connected.
-            static const std::pair<uint32_t, uint32_t> MAP[] = {{TRIGGER, CROSS}, {0x40, CROSS}, {0x20, CIRCLE}, {0x80, SQUARE}, {0x10, TRIANGLE}, {0x01, L1}, {0x08, R1}};
+            static const std::pair<uint32_t, uint32_t> MAP[] = {{0x40, CROSS}, {0x20, CIRCLE}, {0x80, SQUARE}, {0x10, TRIANGLE}, {0x01, L1}, {0x08, R1}};
             for (auto [theirs, ours] : MAP)
                 if (data.buttons & theirs) out |= ours;
-            const bool turning = data.buttons & MOVE;
-            if (turning && !hand.turning && notes++ < 20)  // The axes come from documentation, so the log shows the real ones.
+            const uint32_t fresh = data.buttons & ~hand.before;
+            hand.before = data.buttons;
+            if (fresh & MOVE) hand.aim.centre();
+            hand.aim.turn(data.accel, data.gyro, seconds);
+            if (fresh) pointer.on = true, pointer.hand = i;  // Any of its buttons makes it the one that points.
+            if (pointer.hand == i) {
+                pointer.x = hand.aim.x, pointer.y = hand.aim.y;
+                click |= fresh & TRIGGER;
+            }
+            if (fresh & MOVE && notes++ < 20)
                 log(format("move %d: accel %.2f %.2f %.2f, gyro %.2f %.2f %.2f", i + 1, double(data.accel[0]), double(data.accel[1]), double(data.accel[2]),
                            double(data.gyro[0]), double(data.gyro[1]), double(data.gyro[2])));
-            hand.turning = turning;
-            out |= hand.wrist.turn(turning, data.accel, data.gyro, seconds);
         }
         return out;
     }
@@ -183,8 +194,8 @@ private:
     struct Hand {
         int handle = -1;
         double wait = 0;
-        bool turning = false;
-        Wrist wrist;
+        uint32_t before = 0;
+        Aim aim;
     };
     int (*start)() = nullptr;
     int (*open)(int32_t user, int32_t type, int32_t index) = nullptr;
@@ -299,6 +310,7 @@ private:
     SystemKeyboard keyboard;
     App app;
     Canvas canvas;
+    Cursor cursor;
     log("ready");
     uint64_t before = sceKernelGetProcessTime();
     for (;;) {
@@ -306,7 +318,9 @@ private:
         double seconds = std::min(double(now - before) / 1e6, 0.1);
         before = now;
         uint32_t pad = controller.held(), move = moves.held(seconds);
-        if (pad || move) app.useMove(!pad);
+        if (pad) moves.pointer.on = false;
+        if (pad || move || moves.click) app.useMove(!pad);
+        app.point(moves.pointer, moves.click && !app.keyboard());
         app.update(app.keyboard() ? 0 : pad | move, seconds);
         if (app.keyboard()) {
             std::optional<std::string> text;
@@ -319,8 +333,13 @@ private:
             }
         }
         // The system draws its keyboard over our picture, so that needs a steady stream of frames.
-        if (app.draw(canvas) || keyboard.isOpen()) screen.show(canvas.pixels.data());
-        else sceKernelUsleep(12'000);
+        if (app.draw(canvas) || keyboard.isOpen() || cursor.moved(moves.pointer)) {
+            cursor.draw(canvas, moves.pointer);
+            screen.show(canvas.pixels.data());
+            cursor.erase(canvas);
+        } else {
+            sceKernelUsleep(12'000);
+        }
     }
 }
 

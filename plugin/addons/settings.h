@@ -15,7 +15,7 @@ struct bs_setting {
     };
     bool is_switch;                         // shown as a switch, not as < value >
     bool is_picture;                        // a 16:9 picture below the rows, the last in the list. Needs no value
-    bool at_start;                          // works from the next start of the game on. The page says so
+    bool at_start;                          // works from the next start of the game on. The page says so once it is changed
 };
 struct bs_settings {
     char mark[16];                          // BS_SETTINGS_MARK

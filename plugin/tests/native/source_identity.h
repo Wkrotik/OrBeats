@@ -1,3 +1,4 @@
+// Reads what the app writes next to every song for the Leaderboards mod: the hash of the original map.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

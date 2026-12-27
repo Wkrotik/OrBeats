@@ -13,7 +13,9 @@ VERSION = (PLUGIN.parent / "VERSION").read_text().strip()
 CHECKS = [f'-DPLUGIN_VERSION="v{VERSION}"', "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-pthread"]
 HDE = PLUGIN.parent / ".tools/goldhen-sdk/source/HDE64.c"  # Reads machine code. From setup-tools.sh.
 ADDON_FLAGS = ["-I" + str(NATIVE / "sdk-addons"), "-I" + str(HDE.parent.parent / "include"), "-Wno-missing-braces", "-Wno-missing-field-initializers", "-Wno-unused-function"]
-ADDON_TESTS = ["addon_base", "addon_camera", "addon_replay", "addon_fx", "addon_bsm", "addon_body"]
+ADDON_TESTS = ["addon_base", "addon_fx", "addon_bsm", "addon_body"]
+MODS = Path(os.environ.get("ORBEATS_MODS", PLUGIN.parent.parent / "orbeats-mods"))  # The mod repository. Its larger mods run in the simulated game, too.
+GAME_MODS = {"replays": "mod_replays", "tv-camera": "mod_tv_camera", "leaderboards": "mod_leaderboards"}
 ENV = {**os.environ, "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1", "UBSAN_OPTIONS": "halt_on_error=1"}
 
 
@@ -34,11 +36,8 @@ def programs():
     src = PLUGIN / "src"
     # name -> (extra source files, functions from main.cpp that the test includes as extracted.h)
     out = {name: ([], "") for name in (
-        "additive_menu_files", "additive_menu_media", "additive_media_loader", "additive_module_symbols", "additive_song_packs", "extras_health_activation",
-        "extras_ui", "extras_startup", "playlists", "verified_files", "extras_promo", "health_guard", "score_source", "song_tab", "start", "read_library")}
-    out["extras_worker"] = out["extras_lifecycle"] = ([src / "worker.cpp"], "")
-    out["extras_scores"] = ([src / "scoresaber.cpp", "json.o"], "")
-    out["extras_transport"] = ([src / "transport.cpp", src / "scoresaber.cpp", "json.o"], "")
+        "additive_menu_files", "additive_menu_media", "additive_media_loader", "additive_module_symbols", "additive_song_packs",
+        "playlists", "verified_files", "song_tab", "start", "read_library")}
     out["library_load"] = ([], function(main, "struct WholeFile {") + ";" + function(main, "static int additive_load_library("))
     out["bundle_check"] = ([], function(main, "static int additive_one_file_state(") + "template <typename Keep>\n" + function(main, "static void keep_songs(") + function(main, "static void leave_out_damaged_songs("))
     out["routes"] = ([], function(main, "static void* additive_probe_load(") + function(main, "static void* additive_probe_check("))
@@ -49,7 +48,6 @@ def programs():
 class Programs:
     def __init__(self, folder):
         self.folder = folder
-        subprocess.run(["clang", *CHECKS, "-DCJSON_NESTING_LIMIT=16", "-c", PLUGIN / "third_party/cjson/cJSON.c", "-o", folder / "json.o"], check=True)
         if HDE.exists():  # Not our code: without the checks.
             subprocess.run(["clang", "-w", "-I" + str(HDE.parent.parent / "include"), "-c", HDE, "-o", folder / "hde.o"], check=True)
         with ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -60,7 +58,7 @@ class Programs:
 
     def build_mods(self):  # In C, and mostly not our own code.
         subprocess.run(["clang", "-std=gnu11", *(x for x in CHECKS if x != "-Wextra"), "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-but-set-variable",
-                        "-I" + str(NATIVE / "sdk-c"), NATIVE / "mods_test.c", "-lm", "-o", self.folder / "mods"], check=True)
+                        "-I" + str(NATIVE / "sdk-c"), "-I" + str(PLUGIN / "include"), MODS / "map-mods/engine_test.c", "-lm", "-o", self.folder / "mods"], check=True)
 
     # The add-ons are in C, too. C++ calls their functions through other types than C knows, so that one check is off.
     def build_addon(self, name):
@@ -70,16 +68,19 @@ class Programs:
         subprocess.run(["clang", "-std=gnu11", *CHECKS, *ADDON_FLAGS, NATIVE / f"{name}_test.c", *([self.folder / "hde.o"] if needs_tools else []), "-lm", "-o", self.folder / name], check=True)
 
     def build_game(self):
-        if not HDE.exists():
+        if not HDE.exists() or not (MODS / "mods/replays").exists():
             return
         folder = self.folder / "game"
         folder.mkdir()
         checks = [*CHECKS, *ADDON_FLAGS, "-fno-sanitize=function"]
         jobs = [["clang", "-std=gnu11", *checks, "-c", x, "-o", folder / (x.stem + ".o")] for x in sorted((PLUGIN / "addons").glob("*.c"))]
+        for mod, name in GAME_MODS.items():  # In one program, their exported names have to differ.
+            names = [f"-D{x}={name}_{x}" for x in ("module_start", "module_stop", "orbeats_mod_v1")]
+            jobs.append(["clang", "-std=gnu11", *checks, *names, "-I" + str(PLUGIN / "include"), "-I" + str(MODS / "sdk"), f'-DMOD_ID="{mod}"', '-DMOD_VERSION="1.0.0"', "-c", MODS / f"mods/{mod}/mod.c", "-o", folder / (mod + ".o")])
         jobs.append(["clang++", "-std=c++20", *checks, "-c", NATIVE / "addons_game.cpp", "-o", folder / "game.o"])
         with ThreadPoolExecutor(len(jobs)) as pool:
             list(pool.map(lambda job: subprocess.run(job, check=True), jobs))
-        subprocess.run(["clang++", *checks, *(job[-1] for job in jobs), self.folder / "hde.o", "-lm", "-o", self.folder / "addons_game"], check=True)
+        subprocess.run(["clang++", *checks, *(job[-1] for job in jobs), self.folder / "hde.o", "-lm", "-lpthread", "-o", self.folder / "addons_game"], check=True)
 
     def build(self, name, extra, extracted, include=()):
         folder = self.folder / (name + "-src")

@@ -8,7 +8,7 @@
 
 namespace orb {
 
-static Verdict convertSilently(const Files& files, double seconds, bool mods, const Bytes* song) {
+static Verdict convertSilently(const Files& files, double seconds, unsigned mods, const Bytes* song) {
     try {
         MapSource source(files);
         SongAudio audio;
@@ -23,7 +23,7 @@ static Verdict convertSilently(const Files& files, double seconds, bool mods, co
     }
 }
 
-Verdict checkFiles(const Files& files, int seconds, bool mods, const std::function<Bytes()>& song) {
+Verdict checkFiles(const Files& files, int seconds, unsigned mods, const std::function<Bytes()>& song) {
     try {
         MapSource source(files);
         songFile(source);  // Missing music is a reason to refuse a map, too.
@@ -72,7 +72,7 @@ static Files unpack(const std::vector<const Entry*>& entries, const std::map<con
     return unzip(zip);
 }
 
-std::optional<Verdict> checkMap(Http& http, const MapCard& map, bool mods) {
+std::optional<Verdict> checkMap(Http& http, const MapCard& map, unsigned mods) {
     auto end = http.part(map.downloadUrl, "-65536", 65536);
     if (!end) return std::nullopt;
     size_t close = end->data.rfind("PK\5\6");
@@ -141,7 +141,7 @@ void Verdicts::load() {
         auto raw = platform::readFile(STORE, 8 << 20);
         if (!raw) return;
         Value all = parseJson(*raw);
-        if (!all.get("app", NOTHING).is(APP_VERSION) || all.on("mods") != mods) return;  // Another version may convert maps differently.
+        if (!all.get("app", NOTHING).is(APP_VERSION) || !all.get("mods", NOTHING).is(int64_t(mods))) return;  // Another version may convert maps differently.
         for (const Value& row : all.at("maps").items()) {
             Verdict v{Fit(row.at("fit").whole()), {}};
             for (const Value& note : row.get("notes", EMPTY_LIST).items()) v.notes.push_back(note.str());
@@ -161,7 +161,7 @@ void Verdicts::save() const {
     }
     platform::makeFolder(ORB_HOME);
     try {
-        platform::writeFile(STORE, writeJson(Object{{"app", APP_VERSION}, {"mods", mods}, {"maps", std::move(maps)}}));
+        platform::writeFile(STORE, writeJson(Object{{"app", APP_VERSION}, {"mods", int64_t(mods)}, {"maps", std::move(maps)}}));
     } catch (const Refuse& e) {
         platform::log(e.what());  // They are checked again next time.
     }

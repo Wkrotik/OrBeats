@@ -18,8 +18,10 @@ public:
     void press(uint32_t button) override;
     void draw(Canvas& c) override;
     void update(double seconds) override;
+    void opened() override;
     void left() override;
     void reload() override;
+    std::vector<BarItem> views() override;
     bool holds() const override { return step != Step::None; }
     bool loading() override;
     std::string status() const override { return format("%zu of %d songs", songs.size(), int(MAX_SONGS)); }
@@ -76,6 +78,8 @@ private:
     void loadMore(Finder& f);
     void refreshShown(Finder& f);
     void changed(bool Settings::*field);
+    void showAgain();  // After something changed what can be installed.
+    unsigned mapMods = 0;  // Those that are installed: bits of map_mods.h.
     bool playable(const MapCard& card) const;
     Verdict verdictOf(const MapCard& card);
     std::vector<Action> mapActions();
@@ -85,7 +89,7 @@ private:
     void drawPreview(Canvas& c, int x, int y, int width);
 
     // maps_install.cpp: installing and removing
-    std::shared_ptr<Pending> prepare(Http& http, const MapCard& card, bool mods);  // On the worker's thread.
+    std::shared_ptr<Pending> prepare(Http& http, const MapCard& card, unsigned mods);  // On the worker's thread.
     void install(const MapCard& card);
     void askInstallAll();
     void installAll(bool onlyFull);

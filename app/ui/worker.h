@@ -91,7 +91,7 @@ class Checks {
 public:
     Checks();
     ~Checks();
-    void useMods(bool on);  // Has to be called once at the start. Other results count with mods.
+    void useMods(unsigned installed);  // Has to be called once at the start. Other results count with other mods.
     void want(const std::vector<MapCard>& maps);  // Replaces the previous list.
     std::optional<Verdict> find(const std::string& mapHash);
     void add(const std::string& mapHash, Verdict verdict);  // From an installation, which knows best.

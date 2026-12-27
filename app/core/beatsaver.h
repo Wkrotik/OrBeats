@@ -4,6 +4,7 @@
 
 namespace orb {
 
+inline constexpr unsigned NO_MOD = 1u << 31;
 struct MapCard {
     std::string id, title, artist, mapper, hash, downloadUrl, coverUrl;
     std::string previewUrl;           // A few seconds of the song: MP3, or our own WAV once it is installed.
@@ -11,10 +12,11 @@ struct MapCard {
     int seconds = 0, upvotes = 0, downvotes = 0;
     std::vector<std::string> charts;  // chartLabel(), in BeatSaver's order.
     std::vector<std::string> mods;    // Names of mods that the map asks for.
-    bool playable = false;            // At least one chart does not depend on mods.
-    bool playableWithMods = false;    // The same with the mods that the plugin has.
+    std::vector<unsigned> needs;      // Per chart: bits of map_mods.h, or NO_MOD when it can't be played on the PS4 at all.
     Bytes details;                    // The full reply, stored next to an installed song.
 };
+// What has to be installed first: 0 when at least one chart can be played, NO_MOD when nothing helps.
+unsigned missingMods(const MapCard& card, unsigned installed);
 MapCard parseCard(const Value& map, bool withDetails = true);
 std::string chartLabel(const std::string& mode, const std::string& difficulty);  // "Expert+", "One Saber Hard"
 

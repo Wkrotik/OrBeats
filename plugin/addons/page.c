@@ -123,7 +123,7 @@ static void find_mods(void) {
 // ---------------------------------------------------------------- the page
 
 enum { OWN = 3 };  // the copied window has three buttons itself; they stay hidden, and ours come after them
-struct row { int mod; const struct bs_setting *setting; void *go, *text, *view, *toggle, *image; };  // text for < value >, image for a picture, the others for a switch
+struct row { int mod; const struct bs_setting *setting; void *go, *name, *text, *view, *toggle, *image; };  // text for < value >, image for a picture, the others for a switch
 struct click { int open; struct row *row; int step; };  // a row's button, or one that opens a mod's settings (-1: the list)
 static struct row g_row[MAX_MODS * (MAX_ROWS + 1)];  // and a picture each
 static struct click g_click[OWN + MAX_MODS + 1 + 2 * MAX_MODS * MAX_ROWS];
@@ -138,10 +138,22 @@ static void (*o_button)(void *, const BsMethod *);
 static void (*o_switch)(void *, bool, const BsMethod *);
 static const BsMethod *g_switch_method;
 
+// The few settings that the game reads only when it starts: a word about it appears next to one that was changed, and goes away when it is changed back.
+static void name_row(struct row *r, const char *value) {
+    static struct { const struct bs_setting *setting; char value[8]; } first[8];
+    char label[128];
+    int i = 0;
+    while (i < 8 && first[i].setting && first[i].setting != r->setting) i++;
+    if (i < 8 && !first[i].setting) first[i].setting = r->setting, snprintf(first[i].value, sizeof(first[i].value), "%s", value);
+    snprintf(label, sizeof(label), "%s%s", r->setting->name, i < 8 && strcmp(first[i].value, value) ? " <size=75%><color=#FFD42A>from the next start</color></size>" : "");
+    set_text(r->name, label);
+}
+
 static void refresh(struct row *r) {
     if (r->image) { r->setting->picture(r->image); return; }
     char value[96] = "";
     r->setting->value(value, sizeof(value));
+    if (r->setting->at_start && r->name) name_row(r, value);
     if (r->text) { set_text(r->text, value); return; }
     bool on = !strcmp(value, "On");
     CALL(set_on, void, (void *, bool), r->toggle, on);
@@ -228,9 +240,8 @@ static void add_row(void *from, void *page_tr, int mod, const struct bs_setting 
     if ((old = inside(tr, k_stepper))) CALL(remove, void, (void *), old);
     if ((old = inside(tr, k_localized))) CALL(remove, void, (void *), old);
     void *name = CALL(tr_find, void *, (void *, void *), tr, str("NameText")), *tmp = name ? inside(name, k_tmp) : NULL;
-    char label[96];
-    snprintf(label, sizeof(label), "%s%s", setting->name, setting->at_start ? " (after a restart)" : "");
-    if (tmp) { fit(tmp); set_text(tmp, label); }
+    if (tmp) { fit(tmp); set_text(tmp, setting->name); }
+    r->name = tmp;
     place(tr, 0, y, 106, 7);
     if (setting->is_switch) {
         r->view = inside(tr, k_switch);
