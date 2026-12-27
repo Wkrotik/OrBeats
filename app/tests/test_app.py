@@ -27,8 +27,8 @@ class Console:
         self.former_game, self.former_mods, self.former_plugin = self.goldhen / "AFR/CUSA12878", root / "data/bsmods", self.goldhen / "plugins/orbeats.prx"
         (root / "data").mkdir()
 
-    def run(self, *args, fails=None, mods=0):
-        env = os.environ | {"ORBEATS_ROOT": str(self.root), "ORBEATS_ASSETS": str(APP / "build/assets"), "ORBEATS_MOD_SOURCE": "/data/repo/"} | {"ORBEATS_MODS": str(mods)}
+    def run(self, *args, fails=None, mods=0, player=0):  # player: the number of the PS4 profile, or 0 when the system does not say.
+        env = os.environ | {"ORBEATS_ROOT": str(self.root), "ORBEATS_ASSETS": str(APP / "build/assets"), "ORBEATS_MOD_SOURCE": "/data/repo/"} | {"ORBEATS_MODS": str(mods), "ORBEATS_PLAYER": str(player)}
         done = subprocess.run([APP / "build/host/orbtool", *map(str, args)], capture_output=True, text=True, env=env, timeout=200)
         noise = "\n".join(line for line in done.stderr.splitlines() if not line.startswith("[app]"))
         if fails is None:
@@ -511,7 +511,9 @@ def test_note_models(console):
     console.run("ui", "done", "r1", "done", "r2", "square", "down", "down", "down", "cross", "cross", "cross", "done")
     choice = console.own / "chosen/notes.txt"
     assert choice.read_text() == "Cubes\n\n"
-    console.run("remove-models")
+    console.run("ui", "done", "r1", "done", "r2", "square", "down", "down", "down", "cross", "cross", "cross", "done", player=0x10000001)
+    assert (choice.parent / "10000001/notes.txt").read_text() == "\n\n" and choice.read_text() == "Cubes\n\n"
+    console.run("remove-models", player=0x10000001)
     assert choice.read_text() == "\n\n" and raw.read_bytes() == unity_fixture.notes()
     assert "tried" in console.run("damage-models", 12, 500, raw)
 
@@ -540,6 +542,45 @@ def test_model_library(console):
     console.run("remove-models")
     assert (console.own / "chosen/models.txt").read_text() == "\nSomething\n"
     assert [p.name for p in (console.own / "models").rglob("*") if p.is_file()] == ["Hand made.vrm"]
+
+
+def test_choices_of_two_profiles(console):
+    """A model is used by one profile. Removing it leaves none behind that is still set to it, whoever removes it."""
+    console.setup("plugin")
+    one, other, chosen = 0x10000001, 0x1A2B3C4D, console.own / "chosen"
+    use = ["ui", "done", "r1", "done", "r2", "cross", "cross", "done"]  # Models, Installed, the first one, its first button.
+    files = lambda: {str(p.relative_to(chosen)): p.read_bytes().decode("latin-1") for p in chosen.rglob("*") if p.is_file()}
+    file = console.run("add-model", MODELS / "effects.json", 1, "Glow").strip()
+    chosen.mkdir(exist_ok=True)
+    (chosen / "models.txt").write_text("Old\nSomething\n"), (chosen / "character.txt").write_text("Body\nhidden\n")
+    console.run(*use, player=one)
+    assert files() == {"models.txt": "Old\nSomething\n", "character.txt": "Body\nhidden\n", "10000001/models.txt": f"{file}\nSomething\n"}
+    console.run(*use, player=other), console.run(*use, player=other)  # The second time it stops using it: not the shared "Old" again.
+    assert files()["1a2b3c4d/models.txt"] == "\nSomething\n"
+    # Everything that can name a model: the shared files, both profiles, a damaged one, and what is no profile.
+    (chosen / "1a2b3c4d/models.txt").write_text(f"{file}\n{file}\n"), (chosen / "10000001/stages.txt").write_text(f"{file}\nOther\n")
+    (chosen / "10000002").mkdir(), (chosen / "10000002/models.txt").write_bytes(b"\xff" * 5000)
+    for folder in ["000000ff", "ffffffff", "notes"]:
+        (chosen / folder).mkdir(), (chosen / folder / "models.txt").write_text(f"{file}\n\n")
+    console.run("remove-models", player=other)
+    assert files()["10000001/models.txt"] == "\nSomething\n" and files()["1a2b3c4d/models.txt"] == f"\n{file}\n"  # That is a stage with the same name.
+    assert files()["10000001/stages.txt"] == f"{file}\nOther\n" and files()["models.txt"] == "Old\nSomething\n"
+    assert all(files()[folder + "/models.txt"] == f"{file}\n\n" for folder in ["000000ff", "ffffffff", "notes"])
+    console.run("add-model", MODELS / "body.vrm", 2, "Body")
+    (chosen / "10000001/character.txt").write_text("Body\nhidden\n")
+    console.run("remove-models")
+    assert files()["10000001/character.txt"] == files()["character.txt"] == "\nhidden\n"
+
+
+def test_removed_stages(console):
+    """The menu and songs that turn can have a stage of their own."""
+    console.setup("plugin")
+    chosen = console.own / "chosen/10000001"
+    chosen.mkdir(parents=True)
+    (console.own / "models/stages/Hall.bsm").write_bytes(b"BSM2")
+    (chosen / "models.txt").write_text("Hall\nHall\n"), (chosen / "stages.txt").write_text("Hall\nHall\n")
+    console.run("remove-models")
+    assert (chosen / "models.txt").read_text() == "Hall\n\n" and (chosen / "stages.txt").read_text() == "\n\n"
 
 
 @online
@@ -661,9 +702,10 @@ def test_mod_repository(console):
     # Updating the plugin leaves mods alone.
     console.setup("plugin")
     assert console.ini.read_bytes() == after
-    (console.own / "chosen").mkdir(exist_ok=True), (console.own / "chosen/mod-sample.txt").write_text("a 1\n")
+    own = console.own / "chosen/10000001"
+    own.mkdir(parents=True), (own / "mod-sample.txt").write_text("a 2\n"), (own / "mod-other.txt").write_text("a 2\n"), (console.own / "chosen/mod-sample.txt").write_text("a 1\n")
     console.run("ui", "done", "r1", "r1", "done", "r2", "cross", "right", "cross", "cross", "done")
-    assert console.ini.read_bytes() == before and not (console.own / "mods").exists() and not (console.own / "chosen/mod-sample.txt").exists()
+    assert console.ini.read_bytes() == before and not (console.own / "mods").exists() and not (console.own / "chosen/mod-sample.txt").exists() and [p.name for p in own.iterdir()] == ["mod-other.txt"]
     # Removing OrBeats takes its mods along.
     mod_repository(console), console.run("add-mod", "sample"), console.setup("remove")
     assert console.ini.read_bytes() == b"[default]\r\n/a.prx\r\n[CUSA12878]\r\n/b.prx\r\n" and not console.own.exists()

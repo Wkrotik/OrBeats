@@ -4,6 +4,31 @@
 #define TEXT(x) TEXT_(x)
 #define MOD_ID "sample-" TEXT(NUMBER)
 #include "orbeats_mod.h"
+#if NUMBER == 4  // Custom rows, opening their own file through libkernel instead of using ORB_SWITCH.
+#include <orbis/libkernel.h>
+#include "folders.h"
+#include "../../addons/settings.h"
+#define FILE_NAME ORB_CHOSEN "/mod-" MOD_ID ".txt"
+static void value(char *out, size_t size) {
+    int fd = sceKernelOpen(FILE_NAME, 0, 0);
+    int n = fd >= 0 ? (int)sceKernelRead(fd, out, size - 1) : 0;
+    if (fd >= 0) sceKernelClose(fd);
+    out[n > 0 ? n : 0] = 0;
+}
+static void step(int direction) {
+    (void)direction;
+    int fd = sceKernelOpen(FILE_NAME, 0x601, 0666);
+    if (fd >= 0) sceKernelWrite(fd, "new", 3), sceKernelClose(fd);
+}
+__attribute__((visibility("default"))) BS_SETTINGS(bsmod_settings_v3, "Sample 4", { .name = "View", .value = value, .step = step });
+static bool start(void) {
+    char text[32];
+    value(text, sizeof(text)); orb_log(text);
+    step(1); value(text, sizeof(text));
+    return !strcmp(text, "new");
+}
+ORB_MOD("Sample 4", start)
+#else
 ORB_SWITCH(loud, "Loud", false)
 ORB_CHOICE(size, "Size", 1, "Small", "Medium", "Large")
 static void (*o_explosion)(void *, struct vec3, const void *);
@@ -19,3 +44,4 @@ static bool start(void) {
     return NUMBER != 3 || orb->hook("Not", "There", 0, (void *)hk_explosion, (void **)&o_explosion);  // The third one does not fit this game.
 }
 ORB_MOD("Sample " TEXT(NUMBER), start, &loud, &size)
+#endif

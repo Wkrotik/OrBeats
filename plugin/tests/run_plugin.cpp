@@ -4,6 +4,7 @@
 //        "@code class method arguments address" is a method at a known place, and "@field class name offset" a field. With one of these, classes that no line mentions don't exist.
 // mods: .elf files of mods. They are loaded next to the plugin, which has to find and start them. Afterwards their hooks are called, too.
 // With ONLY_START set, the hooks of mods are not called: some read the game's objects, which are not here. tests/native/addons_game.cpp has them.
+// $ORBEATS_PLAYER is the number of the PS4 profile that plays. Without it there is no user service.
 // Starts the finished plugin on this computer the way GoldHEN and Beat Saber do, with stand-ins for the system and for the game's code.
 // The other tests run the plugin's source; this one runs what the compiler and the linker made of it. Two things are as on the console:
 // the stack is not aligned when the plugin is started and when other plugins open files (seen in crash reports), and open() begins like the system's own, which saves
@@ -255,11 +256,13 @@ static void place32(uint64_t rva, uint64_t target) {  // The distance from the e
     memcpy(game + rva, &distance, 4);
 }
 static void* mod_export(int handle, const char* symbol);
+static int u_user(int* out) { return *out = atoi(getenv("ORBEATS_PLAYER")), 0; }
 static int m_find(OrbisKernelModule module, const char* symbol, void** out) {  // Any il2cpp function: code in the module.
     static std::map<string, int> known;
     static int socialScreen = 0;
     static const std::map<string, void*> names = runtime();
     if (!strcmp(symbol, "g_SocialScreenEnabled")) return *out = &socialScreen, 0;
+    if (module == 12 && getenv("ORBEATS_PLAYER") && !strcmp(symbol, "sceUserServiceGetInitialUser")) return *out = reinterpret_cast<void*>(u_user), 0;
     if (module >= 200) return (*out = mod_export(module - 200, symbol)) ? 0 : int(0x80020003);
     if (strncmp(symbol, "il2cpp_", 7)) return int(0x80020003);
     int at = 0x1000 + 32 * known.emplace(symbol, int(known.size())).first->second;

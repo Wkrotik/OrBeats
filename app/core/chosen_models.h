@@ -1,4 +1,4 @@
-// The saber, stage, character and notes that Beat Saber shows. Its Mods page reads and writes the same small files (plugin/addons/models.c).
+// The current player's saber, stage, character and notes. The Mods page reads and writes the same files (plugin/addons/models.c).
 #pragma once
 #include <string>
 
@@ -10,5 +10,6 @@ struct ChosenModels {  // Names of files without their ending. Empty: the game's
 };
 ChosenModels loadChosenModels();
 void saveChosenModels(const ChosenModels& chosen);  // Throws Refuse.
+void forgetModel(int kind, const std::string& file);  // One that is removed: nobody on this PS4 uses it any more.
 
 }  // namespace orb

@@ -29,6 +29,13 @@ bool bs_folder(const char *path);  // False when it was there already.
 bool bs_read_text(const char *path, char *out, size_t size);
 void bs_write_text(const char *path, const char *text);
 
+// ---- Options: small files such as "models.txt", separate for each PS4 profile
+
+void bs_options_start(void);  // Finds out who plays. Before that, and when it is unknown, everyone shares them.
+bool bs_option_read(const char *name, char *out, size_t size);  // The player's own, or else the shared one, which is only a default.
+void bs_option_write(const char *name, const char *text);
+void bs_option_register(const char *name);  // For a mod with custom rows that opens the file itself.
+
 // ---- IL2CPP
 
 #define BS_IL2CPP(X) \

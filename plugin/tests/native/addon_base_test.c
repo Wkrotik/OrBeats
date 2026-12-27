@@ -1,4 +1,4 @@
-// addon_base_test <empty folder>: moving the starts of the game's functions, and picking and saving files.
+// addon_base_test <empty folder>: moving the starts of the game's functions, picking and saving files, and options for each profile.
 #include <assert.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -6,21 +6,32 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "../../addons/files.c"
+#undef ADDON
+#include "../../addons/options.c"
 #include "../../addons/relocate.h"
 
 void bs_log_as(const char *addon, const char *format, ...) { (void)addon, (void)format; }
 static char folder[256];
+static const char *at(const char *path) { return strncmp(path, "/data/orbeats/", 14) ? path : path + 14; }  // In the empty folder.
+static int player, answer;  // What the user service says.
+static int initial_user(int *out) { return *out = player, answer; }
+static int service;  // Its module, or -1.
+int sceKernelDlsym(OrbisKernelModule module, const char *name, void **out) {
+    if (module != service || strcmp(name, "sceUserServiceGetInitialUser")) return -1;
+    return *out = (void *)initial_user, 0;
+}
+int sceKernelUnlink(const char *path) { return unlink(at(path)); }
 int sceKernelOpen(const char *path, int flags, int mode) {
-    if (flags & 0x20000) snprintf(folder, sizeof(folder), "%s", path);
-    return open(path, flags & 1 ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY, mode);
+    if (flags & 0x20000) snprintf(folder, sizeof(folder), "%s", at(path));
+    return open(at(path), flags & 1 ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY, mode);
 }
 int64_t sceKernelRead(int fd, void *out, size_t n) { return read(fd, out, n); }
 int64_t sceKernelWrite(int fd, const void *data, size_t n) { return write(fd, data, n); }
 int sceKernelClose(int fd) { return close(fd); }
 uint64_t sceKernelGetProcessTime(void) { static uint64_t t; return t += 7; }
 int sceKernelFchmod(int fd, int mode) { return fchmod(fd, (mode_t)mode); }
-int sceKernelChmod(const char *path, int mode) { return chmod(path, (mode_t)mode); }
-int sceKernelMkdir(const char *path, int mode) { return mkdir(path, (mode_t)mode); }
+int sceKernelChmod(const char *path, int mode) { return chmod(at(path), (mode_t)mode); }
+int sceKernelMkdir(const char *path, int mode) { return mkdir(at(path), (mode_t)mode); }
 int sceKernelGetdents(int fd, char *out, int size) {  // In two calls' worth.
     static DIR *d;
     (void)fd;
@@ -73,6 +84,49 @@ static void relocation(void) {  // Real starts of functions from Beat Saber 2.04
     assert(!MOVE("\xc5\xf8\x28\x05\x00\x01\x00\x00"));      // relative AVX load
 }
 
+static void put(const char *path, const char *text) { bs_write_text(path, text); }
+static bool holds(const char *path, const char *want) {
+    char text[1100];
+    return bs_read_text(path, text, sizeof(text)) ? !strcmp(text, want) : !want;
+}
+#define OPTION(name, want) do { char text_[300]; assert(bs_option_read(name, text_, sizeof(text_)) == !!*want && !strcmp(text_, want)); } while (0)
+static void play_as(int module, int code, int number) { service = module, answer = code, player = number, bs_options_start(); }
+
+static void profiles(void) {
+    put("chosen/a", "shared");
+    // Not known who plays: no library, an error, or a number that is nobody.
+    const int unknown[][3] = { { -1, 0, 0x10000001 }, { 7, -5, 0x10000001 }, { 7, 0, -1 }, { 7, 0, 0 }, { 7, 0, 255 } };
+    for (int i = 0; i < 5; i++) {
+        play_as(unknown[i][0], unknown[i][1], unknown[i][2]);
+        bs_option_write("b", "everyone"); OPTION("a", "shared"); OPTION("b", "everyone"); OPTION("none", "");
+        bs_option_register("mod-a.txt");
+        assert(!strcmp(addons_option_path(ORB_CHOSEN "/mod-a.txt", 1), ORB_CHOSEN "/mod-a.txt") && access("chosen/10000001", F_OK));
+        unlink("chosen/b");
+    }
+    // Two profiles start from what was there and do not see each other's.
+    play_as(1000, 0, 0x10000001);
+    OPTION("a", "shared"); assert(access("chosen/10000001", F_OK));
+    bs_option_write("a", "one"); OPTION("a", "one");
+    play_as(7, 0, 0x1a2b3c4d);
+    OPTION("a", "shared"); bs_option_write("a", "two"); bs_option_write("b", "two");
+    play_as(7, 0, 0x10000001);
+    OPTION("a", "one"); OPTION("b", "");
+    assert(holds("chosen/a", "shared") && holds("chosen/1a2b3c4d/a", "two") && holds("chosen/b", NULL));
+    put("chosen/10000001/a", ""); OPTION("a", "shared");  // Cut off: the shared one.
+    char large[400];
+    memset(large, 'x', sizeof(large) - 1), large[sizeof(large) - 1] = 0;
+    put("chosen/10000001/a", large); OPTION("a", "shared");
+
+    // A mod opening its own settings: only the registered path changes, never the shared file.
+    const char *a = ORB_CHOSEN "/mod-a.txt", *b = ORB_CHOSEN "/mod-b.txt", *other = ORB_CHOSEN "/mod-a.txt.old";
+    put(a, "shared"); put("chosen/10000001/mod-a.txt", ""); put("chosen/10000001/mod-b.txt", "own");
+    bs_option_register("mod-a.txt"); bs_option_register("mod-b.txt");
+    assert(holds(addons_option_path(a, 0), "shared") && holds(addons_option_path(b, 0), "own"));
+    assert(addons_option_path(other, 1) == other);
+    put(addons_option_path(a, 0x601), "new");
+    assert(holds(addons_option_path(a, 0), "new") && holds(a, "shared") && holds("chosen/10000001/mod-a.txt", "new"));
+}
+
 int main(int argc, char **argv) {
     relocation();
     assert(argc == 2 && !chdir(argv[1]));
@@ -87,11 +141,12 @@ int main(int argc, char **argv) {
     assert(p.count == 3 && !unlink("models/b.bsm"));  // the picked file is gone
     strcpy(q.now, "b"); STEP(1, "c d"); p = q; STEP(-1, "a");
 
-    assert(!bs_picks_load("saved", &r, &s));
+    assert(!bs_picks_load("saved", &r, &s) && bs_folder("chosen"));
     memset(p.now, 'n', BS_NAME - 1);  // the longest name must survive, and "none" too
     bs_picks_save("saved", &p, &q); assert(bs_picks_load("saved", &r, &s) && !strcmp(r.now, p.now) && !strcmp(s.now, "b"));
     memset(q.now, 0, BS_NAME); memset(s.now, 0, BS_NAME);
     bs_picks_save("saved", &p, &q); assert(bs_picks_load("saved", &r, &s) && !s.now[0]);
     bs_picks_save("saved", &p, &p); assert(bs_picks_load("saved", &r, &s) && !strcmp(s.now, p.now));
+    profiles();
     puts("pass");
 }

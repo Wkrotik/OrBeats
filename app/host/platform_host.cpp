@@ -137,6 +137,10 @@ std::vector<std::string> fallbackFonts() {
     const char* list = getenv("ORBEATS_FONTS");
     return list ? std::vector<std::string>{list} : std::vector<std::string>{};
 }
+int playerId() {
+    const char* number = getenv("ORBEATS_PLAYER");
+    return number ? atoi(number) : 0;
+}
 void log(const std::string& line) { fprintf(stderr, "[app] %s\n", line.c_str()); }
 
 }  // namespace orb::platform

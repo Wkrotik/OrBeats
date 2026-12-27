@@ -306,6 +306,7 @@ private:
     if (!data) throw Refuse("The app cannot open the PS4's data folder. Start GoldHEN, then open the app again.");
 
     Controller controller;
+    setPlayer(controller.user);
     MoveControllers moves(controller.user);
     SystemKeyboard keyboard;
     App app;

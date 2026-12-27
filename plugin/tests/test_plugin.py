@@ -264,8 +264,9 @@ def build_mod(folder, number):
     return elf
 
 
+@pytest.mark.parametrize("own", [None, False, True], ids=["no user service", "new profile", "profile"])
 @pytest.mark.parametrize("addons", [True, False], ids=["with add-ons", "nothing else"])
-def test_finished_plugin_with_separate_mods(tmp_path, tmp_path_factory, addons):
+def test_finished_plugin_with_separate_mods(tmp_path, tmp_path_factory, addons, own):
     """Three mods hook the same method: two run one after the other, and the third one, which does not fit, leaves no trace."""
     plugin = PLUGIN / "build/orbeats.elf"
     if not plugin.exists():
@@ -276,17 +277,28 @@ def test_finished_plugin_with_separate_mods(tmp_path, tmp_path_factory, addons):
     (game / "settings.json").write_text(json.dumps({} if addons else {"mods_page": False, "custom_models": False, "songs": False}))
     (game / "chosen/mod-sample-1.txt").write_text("loud 1\nsize 2\n")
     (game / "chosen/mod-sample-2.txt").write_text("size 7\nloud -1\nnothing 1\n\n1\nloud")  # Damaged: the defaults stay.
+    custom = game / "chosen/mod-sample-4.txt"
+    custom.write_text("shared")
+    if own:
+        (game / "chosen/10000001").mkdir(), (game / "chosen/10000001/mod-sample-1.txt").write_text("size 0\n")
+        (game / "chosen/10000001" / custom.name).write_text("own")
+    env = os.environ | ({} if own is None else {"ORBEATS_PLAYER": str(0x10000001)})
     (tmp_path / "functions").write_text("")
     names = addon_names(tmp_path / "names")
     with names.open("a") as file:
         file.write("BombExplosionEffect SpawnExplosion 1\n")
-    mods = [build_mod(tmp_path, n) for n in (1, 2, 3)]
-    done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, "shifted", tmp_path / "functions", names, *mods], capture_output=True, text=True, timeout=30)
+    mods = [build_mod(tmp_path, n) for n in (1, 2, 3, 4)]
+    done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, "shifted", tmp_path / "functions", names, *mods], capture_output=True, text=True, timeout=30, env=env)
     log = (game / "logs/game.txt").read_text()
     assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr + log
     assert "[game] hooks of mods: 1\n" in done.stderr and "Turned off: Sample 3." in done.stderr, done.stderr + log
     said = [line.split("] ", 1)[1] for line in log.splitlines() if "explosion" in line]
-    assert said == ["[sample-2] explosion at 1 0 1, loud 0, size Medium", "[sample-1] explosion at 1 0 1, loud 1, size Large"] * 3, log
+    assert said == ["[sample-2] explosion at 1 0 1, loud 0, size Medium", f"[sample-1] explosion at 1 0 1, loud {0 if own else 1}, size {'Small' if own else 'Large'}"] * 3, log
+    assert ("[OPTIONS] using PS4 profile" if own is not None else "[OPTIONS] shared by all profiles") in log
+    assert ("[sample-4] own" if own else "[sample-4] shared") in log
+    assert custom.read_text() == ("new" if own is None else "shared")
+    if own is not None:
+        assert (game / "chosen/10000001" / custom.name).read_text() == "new"
 
 
 # ---- Add-ons inside the game ------------------------------------------------------------------------------
@@ -342,21 +354,59 @@ def test_models(run, models):
     assert b"all good" in run("addon_bsm", *models).stdout and b"all good" in run("addon_body", models[2]).stdout
 
 
+def with_models(root, models):
+    for file, folder in zip(models, ("stages", "sabers", "characters", "notes")):
+        (root / "data/orbeats/models" / folder).mkdir(parents=True)
+        shutil.copy(file, root / "data/orbeats/models" / folder)
+    return root
+
+
 @pytest.mark.parametrize("case", ["1500 7", "1500 8", "1500 9", "other-game", "taken"])
-def test_addons_in_the_game(run, models, tmp_path, case):
-    for file, folder in zip(models, ("stages", "sabers", "characters", "notes")):
-        (tmp_path / "data/orbeats/models" / folder).mkdir(parents=True)
-        shutil.copy(file, tmp_path / "data/orbeats/models" / folder)
-    assert b"pass" in run("addons_game", tmp_path, *case.split(), leaks=False).stdout
+@pytest.mark.parametrize("player", [None, "268435457"], ids=["shared", "profile"])
+def test_addons_in_the_game(run, models, tmp_path, monkeypatch, case, player):
+    if player:
+        monkeypatch.setitem(run.env, "ORBEATS_PLAYER", player)
+    assert b"pass" in run("addons_game", with_models(tmp_path, models), *case.split(), leaks=False).stdout
+    if player:  # Nothing is written for everyone.
+        assert [p.name for p in (tmp_path / "data/orbeats/chosen").iterdir()] in ([], ["10000001"])
 
 
-def test_addons_with_damaged_files(run, models, tmp_path):
+def test_choices_of_two_profiles(run, models, tmp_path, monkeypatch):
+    """Also of a mod that knows nothing of profiles and has a file of its own, as the TV Camera has."""
+    chosen = with_models(tmp_path, models) / "data/orbeats/chosen"
+    chosen.mkdir()
+
+    def play(player):
+        monkeypatch.setitem(run.env, "ORBEATS_PLAYER", str(player))
+        return dict(line.split(": ") for line in run("addons_game", tmp_path, "choices", leaks=False).stdout.decode().splitlines() if ": " in line and not line.startswith("pass"))
+    files = lambda folder: {p.name: p.read_text() for p in folder.iterdir() if p.is_file()}
+    assert play(0x10000001) == {"Sabers": "Default", "Stage in songs": "Default", "Stage in the menu": "As in songs", "TV in the menu": "First person", "TV in songs": "First person", "Watch replays in": "First person"}
+    assert files(chosen) == {}
+    shutil.rmtree(chosen / "10000001")
+    # What everybody had before there were profiles.
+    before = {"models.txt": "test-fx\ntest\n", "mod-tv-camera.txt": "Third person\nFirst person\n", "mod-replays.txt": "view 1\n"}
+    for name, text in before.items():
+        (chosen / name).write_text(text)
+    old = {"Sabers": "test-fx", "Stage in songs": "test", "Stage in the menu": "As in songs", "TV in the menu": "Third person", "TV in songs": "First person", "Watch replays in": "Third person"}
+    new = {"Sabers": "Default", "Stage in songs": "Default", "Stage in the menu": "(Default)", "TV in the menu": "Headset view", "TV in songs": "Third person", "Watch replays in": "First person"}
+    assert play(0x10000001) == old and play(0x1a2b3c4d) == old and play(0x10000001) == new
+    third, second = files(chosen / "10000001"), files(chosen / "1a2b3c4d")
+    assert files(chosen) == before and second != third and set(second) == {"models.txt", "stages.txt", "mod-tv-camera.txt", "mod-replays.txt"}
+    # Damaged files: the shared ones for an empty file, and the defaults for one that makes no sense. The other profile keeps its own.
+    (chosen / "10000001/mod-tv-camera.txt").write_text(""), (chosen / "10000001/mod-replays.txt").write_text("view 9\n\0\n"), (chosen / "10000001/models.txt").write_bytes(b"\xff" * 30)
+    damaged = play(0x10000001)
+    assert damaged["TV in the menu"] == "Third person" and damaged["Watch replays in"] == "First person" and damaged["Sabers"] == "Default" and files(chosen) == before
+    assert play(0x1a2b3c4d) == new and files(chosen) == before
+    # The PS4 doesn't say who plays: as before there were profiles.
+    assert play(0) == old and files(chosen) != before and play(0) == new
+
+
+def test_addons_with_damaged_files(run, models, tmp_path, monkeypatch):
     """Models, replays, camera files and choices that a crash or a bad copy left behind."""
-    good = tmp_path / "good"
-    for file, folder in zip(models, ("stages", "sabers", "characters", "notes")):
-        (good / "data/orbeats/models" / folder).mkdir(parents=True)
-        shutil.copy(file, good / "data/orbeats/models" / folder)
+    good = with_models(tmp_path / "good", models)
     run("addons_game", good, "300", "3", leaks=False)  # Writes the others.
+    monkeypatch.setitem(run.env, "ORBEATS_PLAYER", "268435457")
+    run("addons_game", good, "300", "4", "damaged", leaks=False)  # And those of a profile.
     assert len([p for p in good.rglob("*") if p.is_file()]) > 10
     for seed in range(8):
         r, root = random.Random(seed), tmp_path / str(seed)

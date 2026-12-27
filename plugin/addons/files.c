@@ -95,9 +95,9 @@ bool bs_pick_any(struct bs_pick *p, char out[BS_NAME]) {
 
 void bs_pick_value(const struct bs_pick *p, char *out, size_t size) { snprintf(out, size, "%s", p->now[0] ? p->now : p->none); }
 
-bool bs_picks_load(const char *path, struct bs_pick *a, struct bs_pick *b) {
+bool bs_picks_load(const char *name, struct bs_pick *a, struct bs_pick *b) {
     char text[2 * BS_NAME + 2];
-    if (!bs_read_text(path, text, sizeof(text))) return false;
+    if (!bs_option_read(name, text, sizeof(text))) return false;
     char *second = strchr(text, '\n');
     if (!second) return false;
     *second++ = 0;
@@ -106,8 +106,8 @@ bool bs_picks_load(const char *path, struct bs_pick *a, struct bs_pick *b) {
     if (strlen(second) < BS_NAME) strcpy(b->now, second);
     return true;
 }
-void bs_picks_save(const char *path, const struct bs_pick *a, const struct bs_pick *b) {
+void bs_picks_save(const char *name, const struct bs_pick *a, const struct bs_pick *b) {
     char text[2 * BS_NAME + 3];
     snprintf(text, sizeof(text), "%s\n%s\n", a->now, b->now);
-    bs_write_text(path, text);
+    bs_option_write(name, text);
 }

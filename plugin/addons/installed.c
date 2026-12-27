@@ -23,6 +23,8 @@ static bool usable(const struct orb_mod *mod) {
     return !mod->option[ORB_MOST_OPTIONS];
 }
 
+static void name_of(const struct orb_mod *mod, char *out, size_t size) { snprintf(out, size, "mod-%s.txt", mod->id); }
+
 // The system's list of modules does not have the plugins, but their handles answer.
 int mods_find(void) {
     g_count = g_runs = g_first = 0;
@@ -41,6 +43,14 @@ int mods_find(void) {
             for (; at > g_first; at--) g_found[at] = g_found[at - 1];
         if (maps) g_first++;
         g_found[at] = mod;
+        const struct bs_settings *rows = NULL;
+        // TV Camera marks its rows ready only after loading its choices in start().
+        // Reserve the file route now; the page still validates the rows before use.
+        if (!mod->option[0] && sceKernelDlsym(h, BS_SETTINGS_NAME, (void **)&rows) == 0 && rows) {
+            char name[64];
+            name_of(mod, name, sizeof(name));
+            bs_option_register(name);
+        }
     }
     return g_count;
 }
@@ -56,12 +66,10 @@ const struct orb_mod *mods_at(int i) { return g_found[i]; }
 
 // ---------------------------------------------------------------- options: one line "key value" each, in a file for every mod
 
-static void path_of(const struct orb_mod *mod, char *out, size_t size) { snprintf(out, size, ORB_CHOSEN "/mod-%s.txt", mod->id); }
-
 static void load(const struct orb_mod *mod) {
-    char path[128], text[1024];
-    path_of(mod, path, sizeof(path));
-    if (!bs_read_text(path, text, sizeof(text))) return;
+    char name[64], text[1024];
+    name_of(mod, name, sizeof(name));
+    if (!bs_option_read(name, text, sizeof(text))) return;
     for (char *line = text; line && *line;) {
         char *end = strchr(line, '\n'), *space;
         if (end) *end = 0;
@@ -77,10 +85,10 @@ static void load(const struct orb_mod *mod) {
 }
 
 static void save(const struct orb_mod *mod) {
-    char path[128], text[1024] = "";
-    path_of(mod, path, sizeof(path));
+    char name[64], text[1024] = "";
+    name_of(mod, name, sizeof(name));
     for (int i = 0; mod->option[i]; i++) snprintf(text + strlen(text), sizeof(text) - strlen(text), "%s %d\n", mod->option[i]->key, mod->option[i]->now);
-    bs_write_text(path, text);
+    bs_option_write(name, text);
 }
 
 // ---------------------------------------------------------------- what a mod gets
@@ -93,7 +101,7 @@ static const struct orb_api g_api = { sizeof(struct orb_api), api_log, api_class
 bool mods_begin(int i) {
     const struct orb_mod *mod = g_found[i];
     bs_log_as(mod->id, "%s %s", mod->name, mod->version);
-    load(mod);
+    if (mod->option[0]) load(mod);
     *mod->api = &g_api;
     return mod->start();
 }

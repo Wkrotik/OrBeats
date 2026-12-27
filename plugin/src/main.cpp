@@ -741,6 +741,7 @@ static int open_hook(const char* path, int flags, int mode) {
             __sync_lock_release(&inside);
         }
     }
+    if (path && !strncmp(path, ORB_CHOSEN "/mod-", sizeof(ORB_CHOSEN "/mod-") - 1)) path = addons_option_path(path, flags);
     // The "..." matters: the system's open() has it too and expects the caller to say how many vector registers hold arguments.
     return HOOK_CONTINUE(hook_open, int (*)(const char*, int, ...), path, flags, mode);
 }

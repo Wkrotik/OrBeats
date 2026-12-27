@@ -135,8 +135,7 @@ void removeModel(const OwnModel& model) {
     }
     if (!removeFile(pathOf(model.kind, model.file, ".bsm"))) throw Refuse("The PS4 could not delete " + model.file + ".");
     for (const char* ending : {".info", ".png"}) removeFile(pathOf(model.kind, model.file, ending));
-    ChosenModels options = loadChosenModels();
-    if (std::string& chosen = options.of(model.kind); chosen == model.file) chosen.clear(), saveChosenModels(options);
+    forgetModel(model.kind, model.file);
 }
 
 }  // namespace orb

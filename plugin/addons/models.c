@@ -8,10 +8,10 @@
 #include "motion.h"
 #include "particles.h"
 
-#define CHOICE ORB_CHOSEN "/models.txt"
-#define CHOICE_STAGES ORB_CHOSEN "/stages.txt"
-#define CHOICE_BODY ORB_CHOSEN "/character.txt"
-#define CHOICE_NOTES ORB_CHOSEN "/notes.txt"
+#define CHOICE "models.txt"
+#define CHOICE_STAGES "stages.txt"
+#define CHOICE_BODY "character.txt"
+#define CHOICE_NOTES "notes.txt"
 enum { SABER, STAGE, CHARACTER, NOTES, KINDS };
 enum { LAYER_SABER = 12, LAYER_STAGE = 14 };  // the layers of the game's own sabers and stages
 enum { LAYER_AVATAR = 10, LAYER_OUTSIDE = 3 };  // the headset sees the first. The second is free in the game and seen by no camera

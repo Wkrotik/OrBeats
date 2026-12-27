@@ -1,4 +1,6 @@
-// addons_game <root folder> [presses [seed [damaged]] | other-game | taken]
+// addons_game <root folder> [presses [seed [damaged]] | other-game | taken | choices]
+// $ORBEATS_PLAYER is the number of the PS4 profile. Without it the user service gives an error.
+// choices: prints what is chosen, then chooses the next one of each.
 // The add-ons in a small stand-in for Unity and the game: the menu, the Mods page, a song and its replay. Like the real ones, the stand-ins refuse
 // objects that are destroyed, lists of the wrong length and names that don't exist, which would be a crash on the console.
 #include <dirent.h>
@@ -418,9 +420,11 @@ static std::map<int, string> folders;
 static int sce(long r) { return r < 0 ? int(0x80020000u | unsigned(errno)) : int(r); }
 static uint64_t now = 40000000;
 static unsigned char* engine;
+static int profile() { return getenv("ORBEATS_PLAYER") ? atoi(getenv("ORBEATS_PLAYER")) : 0; }
 static const size_t ENGINE = 0x700000;
 extern "C" {
 int sceKernelOpen(const char* path, int flags, int mode) {
+    path = addons_option_path(path, flags);
     int fd = open(where(path).c_str(), (flags & 3) | (flags & 0x200 ? O_CREAT : 0) | (flags & 0x400 ? O_TRUNC : 0) | (flags & 0x20000 ? O_DIRECTORY : 0), mode_t(mode));
     if (fd >= 0 && flags & 0x20000) folders[fd] = where(path);
     return sce(fd);
@@ -460,6 +464,7 @@ int sceKernelDlsym(OrbisKernelModule module, const char* name, void** out) {
         if (!strcmp(name, "orbeats_mod_v1")) return *out = const_cast<orb_mod*>(module == 101 ? &mod_replays_orbeats_mod_v1 : module == 102 ? &mod_tv_camera_orbeats_mod_v1 : &mod_leaderboards_orbeats_mod_v1), 0;
         return module == 102 && !strcmp(name, "bsmod_settings_v3") ? *out = &bsmod_settings_v3, 0 : -1;
     }
+    if (module == 9 && !strcmp(name, "sceUserServiceGetInitialUser")) return *out = reinterpret_cast<void*>(+[](int* id) { return profile() ? *id = profile(), 0 : int(0x80960002); }), 0;
     if (module != 100) return -1;
     if (!strcmp(name, "g_SocialScreenEnabled")) return *out = &socialScreen, 0;
     return *out = symbol(name), *out ? 0 : -1;
@@ -683,6 +688,11 @@ static string file(const string& path) {
     }
     return out;
 }
+static string chosen(const string& name) {
+    char folder[40] = "";
+    if (profile()) snprintf(folder, sizeof folder, "%08x/", unsigned(profile()));
+    return file("/data/orbeats/chosen/" + (folder + name));
+}
 static bool exists(const string& path) { return !access((root + path).c_str(), F_OK); }
 static Object* below(Object* go, const string& name) {
     Object* found = nullptr;
@@ -699,6 +709,13 @@ static void say(const char* line) { logText += line, logText += "\n"; }
 
 // The switches of settings.json, which count from the next start on.
 static std::map<string, bool> switches;
+static void choices() {
+    for (const auto& [mod, row] : {std::pair{"Custom models", "Sabers"}, {"Custom models", "Stage in songs"}, {"Custom models", "Stage in the menu"}, {"TV Camera", "TV in the menu"},
+                                   {"TV Camera", "TV in songs"}, {"Replays", "Watch replays in"}}) {
+        open_mod(mod), step(row), printf("%s: %s\n", row, step(row, -1).c_str()), step(row);
+        open_mod("Back");
+    }
+}
 static void check_switches() {  // What the game reads only when it starts. A note is there while the choice differs from what is running.
     const string note = " <size=75%><color=#FFD42A>from the next start</color></size>";
     for (const auto& [title, name, key] : {std::tuple{"Custom songs", string("Tab for your songs"), "own_tab"}}) {
@@ -741,7 +758,7 @@ static void stages() {
     write(list, "custom/level_11 nothing\ncustom/level_1 asked\ncustom/level_2 gone\n");
     need(stage_of_song(1) == "asked" && stage_of_song(2) == "test" && stage_of_song(11) == "test");
     turning = false;
-    need(stage_of_song(1) == "asked" && stage_of_song(2) == "wide" && file("/data/orbeats/chosen/stages.txt") == "test\ntest\n");
+    need(stage_of_song(1) == "asked" && stage_of_song(2) == "wide" && chosen("stages.txt") == "test\ntest\n");
     need(step("Stage in songs") == "Default" && stage_of_song(3).empty() && step("Stage in songs") == "(Random)");
     std::map<string, int> seen;
     for (int i = 0; i < 60; ++i) ++seen[stage_of_song(3)];
@@ -759,7 +776,7 @@ static void one_evening(int level) {
     open_mod("Custom models");
     need(step("Sabers") == "test-fx" && step("Stage in songs") == "(Random)" && step("Stage in songs") == "test" && step("Character") == "test-body" && step("Character") == "None" && step("Character", -1) == "test-body" && step("Notes") == "test-notes");
     need(!flip("See your body") && flip("See your body"));
-    need(file("/data/orbeats/chosen/models.txt") == "test-fx\ntest\n" && file("/data/orbeats/chosen/character.txt") == "test-body\n\n");
+    need(chosen("models.txt") == "test-fx\ntest\n" && chosen("character.txt") == "test-body\n\n");
     for (int i = 0; i < 10; ++i) menu_frame();
     for (Object* hand : menu.hand) need(child(n(hand).go, "CustomModel") && !n(child(n(hand).go, "MenuHandle")).active);
     need(below(menu.root, "CustomModel") && below(child(child(menu.root, "MenuEnvironmentManager"), "DefaultMenuEnvironment"), "CustomModel"));
@@ -853,6 +870,8 @@ int main(int argc, char** argv) {
         const char* untouched = other ? "SmoothCamera" : "NoteCutCoreEffectsSpawner";
         need(!memcmp(method(untouched, other ? "LateUpdate" : "SpawnNoteCutEffect")->code, "\x55\x48", 2));
         make_menu(), open_mod(other ? "Custom models" : "Replays"), need(other ? step("Sabers") == "test-fx" : step("Watch replays in") == "Third person");
+    } else if (argc > 2 && !strcmp(argv[2], "choices")) {
+        make_menu(), choices();
     } else {
         need(told.empty());
         make_menu();
