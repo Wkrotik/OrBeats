@@ -590,6 +590,41 @@ def test_shader_properties(console, tmp_path, shader, intensity, rgb):
         assert all(m[5:] == (*rgb, 1.) for m in model['materials'])
 
 
+@pytest.mark.parametrize('live', [0., 0.6, 1.])
+def test_lit_note_colors(console, tmp_path, live):
+    raw = tmp_path / 'lit.bloq'
+    raw.write_bytes(unity_fixture.notes('BeatSaber P/Complete (Fog)', floats=[('_CustomDiff', live), ('_Glow', 1.), ('_Ambient', 0.)]))
+    console.run('bsm', tmp_path, raw)
+    model = bsm.read(tmp_path / 'lit.bloq.bsm')
+    for mesh in model['meshes']:
+        kind, _, flags, _, glow, *rgba = model['materials'][mesh['material']]
+        assert kind == 1 and glow == 1
+        # Glow controls bloom, not whether the faces have shading.
+        levels = mesh['color'][::4]
+        assert min(levels) < max(levels) < 255
+        fixed = (0.25, 0.5, 0.125)
+        if mesh['hand'] == 9 or not live:  # Bombs use the saved white _Color, not the hand.
+            assert not flags & 1 and rgba[:3] == pytest.approx([x * (1 - live) + live for x in fixed])
+        else:
+            assert flags & 1 and flags >> 16 == round(255 * (1 - live))
+            assert rgba == [*fixed, 1.]
+
+
+@pytest.mark.parametrize('shader,diffuse,mix', [('BeatSaber Tach/Complete', '_DiffCol', '_DiffAuto'),
+                                                ('BeatSaber/Uber', '_AlbedoColor', '_CustomColorsAlbedo')])
+@pytest.mark.parametrize('custom', [0., 1.])
+def test_saber_diffuse(console, tmp_path, shader, diffuse, mix, custom):
+    raw = tmp_path / 'blade.saber'
+    raw.write_bytes(unity_fixture.notes(shader, saber=True, diffuse=diffuse, floats=[('_CustomColors', custom), (mix, custom), ('_Glow', 1.)]))
+    console.run('bsm', tmp_path, raw)
+    model = bsm.read(tmp_path / 'blade.saber.bsm')
+    assert {mesh['hand'] for mesh in model['meshes']} == {1, 2}
+    for mesh in model['meshes']:
+        _, _, flags, _, _, *rgba = model['materials'][mesh['material']]
+        assert flags & 1 == custom and flags >> 16 == 0
+        assert rgba == [0.25, 0.5, 0.125, 1.]
+
+
 def test_note_models(console):
     console.setup("plugin")
     # A saber of the same name must not hide the original or receive the note selection.

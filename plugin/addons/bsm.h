@@ -7,6 +7,8 @@
 #include <string.h>
 
 enum { BSM_MATTE, BSM_GLOW, BSM_ADD, BSM_BLEND };
+// With custom bit 0 set, bits 16..23 are the fixed diffuse share (0..255). Older files use pure hand colour.
+enum { BSM_FIXED_SHIFT = 16 };
 enum { BSM_TEX = 64, BSM_MAT = 256, BSM_MESH = 512 };  // the app refuses to write more
 
 struct bsm_tex { const uint8_t *png; uint32_t size; };

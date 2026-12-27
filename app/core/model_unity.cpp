@@ -361,7 +361,7 @@ constexpr const char* MAIN_TEXTURE[] = {"_maintex", "_tex", "_difftex", "_mainte
 constexpr int HUMAN[] = {HIPS, THIGH, R_THIGH, CALF, R_CALF, FOOT, R_FOOT, SPINE, CHEST, CHEST, NECK, HEAD, SHOULDER, R_SHOULDER, ARM, R_ARM, FOREARM, R_FOREARM, HAND, R_HAND};
 
 struct Look {
-    bool colored = true;  // Has the colour that PC mods set.
+    double ambient = -1;  // A lit shader can also glow. Negative keeps the ordinary matte/unlit rule.
     Material m{BSM_MATTE, -1, 0, 0, 0, {0.5, 0.5, 0.5, 1}};
     unsigned cull = 0;
     Uv scale{1, 1}, offset{0, 0};
@@ -389,9 +389,9 @@ struct Prefab {
     struct Used {
         int number;  // Below 0: not drawn.
         Uv scale, offset;
-        bool colored = true;  // Has the colour that PC mods set.
+        double ambient;
     };
-    std::map<std::pair<int64_t, int64_t>, Used> materials;
+    std::map<std::tuple<int64_t, int64_t, bool>, Used> materials;
     // What moves: the clips by their object, what plays on which part, and every part with something moving in it.
     std::map<int64_t, std::unique_ptr<Clip>> clips;
     struct Playing {
@@ -545,28 +545,44 @@ struct Prefab {
         auto on = [&](std::string_view key) { return has(key) ? number(key, 0) : 0; };
         const Value* color = has("_Color") ? pick(colors, "_Color") : nullptr;
         if (!color && (color = pick(colors, "_TintColor"))) look.twice = true;
-        // Complete stores its diffuse tint in _Diff; the fourth component isn't opacity.
-        const Value* diffuse = shader == "beatsaber p/complete" && has("_Diff") ? pick(colors, "_Diff") : nullptr;
+        const bool skin = model.kind == NOTES || model.kind == SABER;
+        const bool complete = shader == "beatsaber p/complete" || (skin && startsWith(shader, "beatsaber p/complete ("));
+        const bool tach = skin && shader == "beatsaber tach/complete", uber = skin && shader == "beatsaber/uber";
+        const char* base = complete ? "_Diff" : tach ? "_DiffCol" : uber ? "_AlbedoColor" : nullptr;
+        const Value* diffuse = base && has(base) ? pick(colors, base) : nullptr;
         const bool named = diffuse || color || !hasShader;
-        look.colored = has("_Color");
         for (auto& [key, value] : colors)  // Such as _CloudColor or _Color0.
             if (!color && has(key) && lower(key).find("color") != key.npos) color = value;
         look.into = has("_DstBlend") && pick(floats, "_DstBlend") ? number("_DstBlend", 0) : into;
         // The colouring rule of the PC mods: _CustomColors decides. Without it, anything that glows takes the saber's colour.
         Material& m = look.m;
-        if (pick(floats, "_CustomColors") && has("_CustomColors")) m.custom = on("_CustomColors") > 0;
+        if (model.kind == NOTES) m.custom = tinted && has("_Color");  // Descriptor, per-object opt-out and bombs.
+        else if (pick(floats, "_CustomColors") && has("_CustomColors")) m.custom = on("_CustomColors") > 0;
         else m.custom = on("_Glow") > 0 || on("_Bloom") > 0;
         m.glow = std::clamp(on("_Glow"), 0.0, 1.0);
         m.color = color ? shown(rgba(*color)) : WHITE;
         if (diffuse) {
-            auto tint = shown(rgba(*diffuse));
-            for (size_t i = 0; i < 3; ++i) m.color[i] *= tint[i];
+            // Complete blends a fixed diffuse colour and _Color. Only _Color is replaced at play time.
+            // Uber uses its albedo for fixed surfaces. The diffuse fourth component isn't opacity.
+            const auto tint = shown(rgba(*diffuse));
+            const char* mix = complete ? "_CustomDiff" : tach ? "_DiffAuto" : "_CustomColorsAlbedo";
+            if (skin && (uber || (has(mix) && pick(floats, mix)))) {
+                const double amount = has(mix) ? number(mix, 1) : 1;
+                const double live = (uber && !m.custom) || !std::isfinite(amount) ? 0 : std::clamp(amount, 0.0, 1.0);
+                if (!live) m.custom = 0;
+                if (m.custom) m.custom |= unsigned(std::round(255 * (1 - live))) << BSM_FIXED_SHIFT;
+                for (size_t i = 0; i < 3; ++i) m.color[i] = m.custom ? tint[i] : tint[i] * (1 - live) + m.color[i] * live;
+            } else {
+                for (size_t i = 0; i < 3; ++i) m.color[i] *= tint[i];
+            }
         }
         if (into == 1) m.kind = BSM_ADD;
         else if (into != 0) m.kind = BSM_BLEND;
         else if (m.glow > 0 || shader.find("unlit") != shader.npos) m.kind = BSM_GLOW;
         const bool cutout = shader.find("cutout") != shader.npos || on("_Mode") == 1;
         bool solid = !clear && (m.kind == BSM_MATTE || m.kind == BSM_GLOW);
+        if (skin && solid && (complete || tach || shader == "beatsaber/lit glow") && has("_Ambient"))
+            look.ambient = std::clamp(on("_Ambient"), 0.0, 1.0);
         if (model.kind == CHARACTER) m.custom = 0;
         for (const char* name : MAIN_TEXTURE) {
             if ((!strcmp(name, "_starmaptex") && has("_StarMapIntensity") && number("_StarMapIntensity", 1) <= 0) ||
@@ -581,7 +597,8 @@ struct Prefab {
             if (solid && cutout && holes(picture)) m.kind = BSM_BLEND, solid = false;
             // Pictures of fire and trails are often black where there is nothing, and have no transparency of their own.
             Paint paint{solid};
-            const bool effect = strcmp(name, "_maintex") && strcmp(name, "_tex") && !holes(picture);
+            const bool diffuseMap = skin && (!strcmp(name, "_difftex") || !strcmp(name, "_basemap") || !strcmp(name, "_albedo") || !strcmp(name, "_albedomap"));
+            const bool effect = !diffuseMap && strcmp(name, "_maintex") && strcmp(name, "_tex") && !holes(picture);
             paint.pattern = effect && m.kind == BSM_BLEND;
             if (effect && m.custom)
                 for (const char* more : {"_ColorIntensity", "_Colorintensity", "_Colorintesity", "_ColourIntensity", "_ColorGlow", "_Brightness", "_Colorbrightness", "_OverallIntensity", "_Opacity"})
@@ -669,7 +686,7 @@ struct Prefab {
 
     const Used& material(const Value& pointer, const Value* light) {
         int64_t id = target(&pointer);
-        auto [at, fresh] = materials.try_emplace({id, light ? light->get("lightsID").whole() : INT64_MIN});
+        auto [at, fresh] = materials.try_emplace({id, light ? light->get("lightsID").whole() : INT64_MIN, tinted});
         if (fresh) {
             Look look;
             if (file.find(id)) readMaterial(id, look);
@@ -679,7 +696,7 @@ struct Prefab {
             }
             look.m.custom |= look.cull << 4;
             if (look.unknown && !light) model.missing.insert("parts that a special shader draws");
-            at->second = {look.unknown && !light ? -1 : model.material(look.m), look.scale, look.offset, look.colored};
+            at->second = {look.unknown && !light ? -1 : model.material(look.m), look.scale, look.offset, look.ambient};
         }
         return at->second;
     }
@@ -695,13 +712,8 @@ struct Prefab {
         for (size_t i = 0; i < s.triangles.size(); ++i) {
             const auto& tri = s.triangles[i];
             if (tri.empty()) continue;
-            Used look = material(looks[std::min(i, looks.size() - 1)], light);
+            const Used& look = material(looks[std::min(i, looks.size() - 1)], light);
             if (look.number < 0) continue;
-            if (model.kind == NOTES) {  // Not the material but the note says whether it takes the player's colour.
-                Material own = model.materials[size_t(look.number)];
-                own.custom = (own.custom & ~1u) | (tinted && look.colored);
-                look.number = model.material(own);
-            }
             bool matte = model.materials[size_t(look.number)].kind == BSM_MATTE;
             Part& part = model.parts[{hand, look.number, node}];
             std::vector<uint32_t> used(s.pos.size(), UINT32_MAX);
@@ -710,7 +722,7 @@ struct Prefab {
                     model.count(1);
                     used[v] = uint32_t(part.pos.size());
                     Vec n = turn(toVec(s.normal[v]));
-                    double c = matte ? shade(n) : 1;
+                    double c = look.ambient >= 0 ? look.ambient + (1 - look.ambient) * shade(n) : matte ? shade(n) : 1;
                     part.pos.push_back(toPoint(point(m, toVec(s.pos[v])))), part.normal.push_back(toPoint(n));
                     part.uv.push_back({s.uv[v][0] * look.scale[0] + look.offset[0], s.uv[v][1] * look.scale[1] + look.offset[1]});
                     part.color.push_back(toColor(c, c, c, 1));

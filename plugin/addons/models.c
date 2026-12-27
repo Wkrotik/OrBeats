@@ -6,6 +6,7 @@
 #include "base.h"
 #include "body.h"
 #include "motion.h"
+#include "model_color.h"
 #include "particles.h"
 
 #define CHOICE "models.txt"
@@ -15,8 +16,6 @@
 enum { SABER, STAGE, CHARACTER, NOTES, KINDS };
 enum { LAYER_SABER = 12, LAYER_STAGE = 14 };  // the layers of the game's own sabers and stages
 enum { LAYER_AVATAR = 10, LAYER_OUTSIDE = 3 };  // the headset sees the first. The second is free in the game and seen by no camera
-
-struct color { float r, g, b, a; };
 
 // ---------------------------------------------------------------- game functions and fields
 
@@ -317,12 +316,7 @@ static void *make_material(const struct bsm_mat *m, void *shader, void *tex) {
 }
 
 static void set_color(void *mat, const struct bsm_mat *m, struct color c) {
-    if (m->kind == BSM_MATTE) c.a = 1;
-    if (m->kind == BSM_GLOW) {  // alpha is the glow here, so undo what it does to the colour
-        c.a = m->glow > 0.05f ? m->glow : 1;
-        c.r /= c.a; c.g /= c.a; c.b /= c.a;
-    }
-    CALL(mat_color, void, (void *, struct color), mat, c);
+    CALL(mat_color, void, (void *, struct color), mat, shader_tint(m, c));
 }
 
 static void *make_mesh(const struct bsm_mesh *s, const struct bsm_body *body) {
@@ -588,7 +582,7 @@ static void show_saber(struct model *m, void *parent, int hand, void *colors, in
     if (colors) c = CALL(saber_color, struct color, (void *, int), colors, hand);
     for (uint32_t i = 0; i < m->b.nmat; i++) {
         const struct bsm_mat *s = &m->b.mat[i];
-        if (s->custom & 1) set_color(m->mat[hand][i], s, (struct color){ c.r, c.g, c.b, s->color[3] });
+        if (s->custom & 1) set_color(m->mat[hand][i], s, hand_tint(s, c));
     }
     void *root = show_model(m, parent, hand, layer);
     int n = 0;

@@ -1,6 +1,6 @@
 // Reads model files with the mod's own reader, then every shortened version and thousands of damaged ones.
 // Usage: bsm-test file.bsm [more.bsm ...]
-#include "../../addons/bsm.h"
+#include "../../addons/model_color.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +19,23 @@ static uint8_t *load(const char *path, size_t *len) {
     return data;
 }
 
+static void check_colors(void) {
+    struct bsm_mat m = { BSM_GLOW, -1, 1, 0, 0.02f, { 0.25f, 0.75f, 0, 0.3f } };
+    struct color blue = { 0.125f, 0.25f, 0.5f, 1 }, red = { 1, 0, 0, 1 };
+    struct color c = hand_tint(&m, note_tint(blue, 4));
+    assert(c.r == 0.25f && c.g == 0.5f && c.b == 1 && c.a == 0.3f);
+    assert(note_tint(red, 0.3f).r == 0.3f && note_tint(red, -1).r == 1);
+    m.custom |= 102u << BSM_FIXED_SHIFT;  // 40% fixed, 60% live, for either hand.
+    c = hand_tint(&m, red);
+    assert(fabsf(c.r - 0.7f) < 1e-6f && fabsf(c.g - 0.3f) < 1e-6f && c.b == 0);
+    c = shader_tint(&m, hand_tint(&m, blue));
+    assert(c.a == 0.05f && fabsf(c.b * c.a - 0.3f) < 1e-6f);
+    m.kind = BSM_BLEND;
+    assert(shader_tint(&m, hand_tint(&m, red)).a == 0.3f);
+}
+
 int main(int argc, char **argv) {
+    check_colors();
     assert(stage_part("BasicGameHUD") == PART_KEEP && stage_part("PlayersPlace") == PART_PLATFORM);
     assert(stage_part("SmallTrackLaneRings") == PART_SMALL_RINGS && stage_part("BigTrackLaneRing(Clone)") == PART_BIG_RINGS);
     assert(stage_part("DoubleColorLaserR (1)") == PART_DOUBLE_LASERS && stage_part("RotatingLasersPair") == PART_ROTATING_LASERS);

@@ -129,10 +129,10 @@ static void notes_color(struct model *m, uint32_t right, void *colors) {
     struct color c = CALL(saber_color, struct color, (void *, int), colors, (int)right);
     if (m->colored[right] && !memcmp(&m->now[right], &c, sizeof(c))) return;
     m->now[right] = c, m->colored[right] = true;
-    float strong = m->b.trail < 0 ? 1 : m->b.trail;
+    c = note_tint(c, m->b.trail);
     for (uint32_t i = 0; i < m->b.nmat; i++) {
         const struct bsm_mat *s = &m->b.mat[i];
-        if (s->custom & 1) set_color(m->mat[right][i], s, (struct color){ c.r * strong, c.g * strong, c.b * strong, s->color[3] });
+        if (s->custom & 1) set_color(m->mat[right][i], s, hand_tint(s, c));
     }
 }
 
