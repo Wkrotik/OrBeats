@@ -34,6 +34,7 @@ struct color { float r, g, b, a; };
     X(tex_new, "UnityEngine.Texture2D", ".ctor", 2) \
     X(tex_white, "UnityEngine.Texture2D", "get_whiteTexture", 0) \
     X(tex_load, "UnityEngine.ImageConversion", "LoadImage", 2) \
+    X(tex_sharp, "UnityEngine.Texture", "set_anisoLevel", 1) \
     X(mesh_new, "UnityEngine.Mesh", ".ctor", 0) \
     X(mesh_pos, "UnityEngine.Mesh", "set_vertices", 1) \
     X(mesh_uv, "UnityEngine.Mesh", "set_uv", 1) \
@@ -326,6 +327,7 @@ static const char *model_build(struct model *m, int what, const uint8_t *data, s
         keep(m, tex[i]);
         void *png = array_of(k_byte, m->b.tex[i].size, m->b.tex[i].png, 1);
         if (!CALL(tex_load, bool, (void *, void *), tex[i], png)) return "a texture does not open";
+        CALL(tex_sharp, void, (void *, int), tex[i], 8);  // Blades and floors are seen at flat angles, where pictures blur without it.
     }
     for (int hand = 0; hand < (what == SABER ? 2 : 1); hand++) {
         for (uint32_t i = 0; i < m->b.nmat; i++) {

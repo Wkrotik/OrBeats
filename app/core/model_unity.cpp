@@ -354,7 +354,9 @@ Texture readTexture(const UnityFile& file, const Value& t, int most) {
 
 constexpr const char* HIDE[] = {"hideHighway", "hideTowers", "hideDefaultPlatform", "hideEQVisualizer", "hideSmallRings", "hideBigRings",
                                 "hideBackColumns", "hideBackLasers", "hideDoubleColorLasers", "hideRotatingLasers", "hideTrackLights"};
-constexpr const char* MAIN_TEXTURE[] = {"_MainTex", "_Tex", "_DiffTex", "_MainTexture", "_MainImage", "_BaseTexture", "_ColorTex", "_AlphaTexture", "_AlphaTex"};
+// Names of a material's own picture, in lower case and best first. Then come pictures that are no more than a pattern.
+constexpr const char* MAIN_TEXTURE[] = {"_maintex", "_tex", "_difftex", "_maintexture", "_mainimage", "_basetexture", "_basemap", "_albedo", "_albedomap", "_colortex", "_texture", "_alphatexture",
+                                        "_alphatex", "_texturemap", "_backgroundtexture", "_screenspace", "_starmaptex", "_cosmicfieldtex", "_texture1", "_texture2", "_glowmap", "_glowtex"};
 // Which of our bones Unity's human bones are, in the order of its avatar files.
 constexpr int HUMAN[] = {HIPS, THIGH, R_THIGH, CALF, R_CALF, FOOT, R_FOOT, SPINE, CHEST, CHEST, NECK, HEAD, SHOULDER, R_SHOULDER, ARM, R_ARM, FOREARM, R_FOREARM, HAND, R_HAND};
 
@@ -364,6 +366,7 @@ struct Look {
     Uv scale{1, 1}, offset{0, 0};
     double from = 1, into = 0;  // How it is mixed with what is behind it, in Unity's numbers.
     bool twice = false, bends = false;  // `bends`: it only distorts what is behind it.
+    bool unknown = false;               // Nothing in the file says what it looks like.
 };
 using Named = std::map<std::string, const Value*, std::less<>>;
 Named named(const Value& list) {
@@ -382,9 +385,8 @@ struct Prefab {
     std::unordered_map<int64_t, Value> known;
     std::unordered_map<int64_t, std::string> scripts;
     std::map<std::pair<int64_t, int64_t>, std::optional<Shape>> shapes;
-    std::map<std::pair<int64_t, bool>, int> textures;
     struct Used {
-        int number;
+        int number;  // Below 0: not drawn.
         Uv scale, offset;
     };
     std::map<std::pair<int64_t, int64_t>, Used> materials;
@@ -470,11 +472,39 @@ struct Prefab {
         return at->second ? &*at->second : nullptr;
     }
 
-    int texture(int64_t id, bool solid) {
-        auto [at, fresh] = textures.try_emplace({id, solid}, -1);
+    // What a PC shader does to its picture that the game's own does not.
+    struct Paint {
+        bool solid = false;    // Has no clear places.
+        bool pattern = false;  // How bright it is says how much there is to see.
+        double gain = 1;       // How much brighter it gets.
+        double glow = 0;       // The share of plain colour in it, for surfaces with glowing edges.
+        bool grey = false;     // Its own colours do not count.
+        int64_t mask = 0;      // A second picture that says where there is something to see.
+        bool operator<(const Paint& o) const { return std::tie(solid, pattern, gain, glow, grey, mask) < std::tie(o.solid, o.pattern, o.gain, o.glow, o.grey, o.mask); }
+        void operator()(Texture& t) const {
+            for (size_t i = 0; grey && i + 3 < t.rgba.size(); i += 4) t.rgba[i] = t.rgba[i + 1] = t.rgba[i + 2] = std::max({t.rgba[i], t.rgba[i + 1], t.rgba[i + 2]});
+            if (!pattern && gain == 1 && glow == 0) return;
+            for (size_t i = 0; i + 3 < t.rgba.size(); i += 4) {
+                uint8_t* p = &t.rgba[i];
+                const double most = std::max({p[0], p[1], p[2]}), lit = std::min(255.0, most * gain), more = most > 0 ? (pattern ? 255 : lit) / most : 0;
+                for (size_t c = 0; c < 3; ++c) p[c] = uint8_t(std::min(255.0, 255 * glow + p[c] * more * (1 - glow)));
+                if (pattern) p[3] = uint8_t(lit);
+            }
+        }
+    };
+    std::map<std::pair<int64_t, Paint>, int> textures;
+    int texture(int64_t id, const Paint& paint) {
+        auto [at, fresh] = textures.try_emplace({id, paint}, -1);
         const UnityObject* o = file.find(id);
         if (fresh && o && o->classId == TEXTURE) try {
-                at->second = model.picture(readTexture(file, file.read(*o), model.side()), solid);
+                Texture t = readTexture(file, file.read(*o), model.side());
+                paint(t);
+                if (const UnityObject* second = paint.mask ? file.find(paint.mask) : nullptr; second && second->classId == TEXTURE) {
+                    const Texture mask = fitPicture(readTexture(file, file.read(*second), model.side()), t.width, t.height);
+                    for (size_t i = 0; i + 3 < t.rgba.size(); i += 4)
+                        t.rgba[i + 3] = uint8_t(t.rgba[i + 3] * std::max({mask.rgba[i], mask.rgba[i + 1], mask.rgba[i + 2]}) / 255 * mask.rgba[i + 3] / 255);
+                }
+                at->second = model.picture(std::move(t), paint.solid);
             } catch (const Refuse& e) {
                 model.missing.insert(std::string("a picture (") + e.what() + ")");
             }
@@ -513,40 +543,102 @@ struct Prefab {
         auto on = [&](std::string_view key) { return has(key) ? number(key, 0) : 0; };
         const Value* color = has("_Color") ? pick(colors, "_Color") : nullptr;
         if (!color && (color = pick(colors, "_TintColor"))) look.twice = true;
+        const bool named = color || !hasShader;
+        for (auto& [key, value] : colors)  // Such as _CloudColor or _Color0.
+            if (!color && has(key) && lower(key).find("color") != key.npos) color = value;
         look.into = has("_DstBlend") && pick(floats, "_DstBlend") ? number("_DstBlend", 0) : into;
         // The colouring rule of the PC mods: _CustomColors decides. Without it, anything that glows takes the saber's colour.
         Material& m = look.m;
         if (pick(floats, "_CustomColors") && has("_CustomColors")) m.custom = on("_CustomColors") > 0;
         else m.custom = on("_Glow") > 0 || on("_Bloom") > 0;
         m.glow = std::clamp(on("_Glow"), 0.0, 1.0);
-        m.color = color ? rgba(*color) : WHITE;
-        for (double& c : m.color) c = std::clamp(c, 0.0, 1.0);
+        m.color = color ? shown(rgba(*color)) : WHITE;
         if (into == 1) m.kind = BSM_ADD;
         else if (into != 0) m.kind = BSM_BLEND;
         else if (m.glow > 0 || shader.find("unlit") != shader.npos) m.kind = BSM_GLOW;
+        const bool cutout = shader.find("cutout") != shader.npos || on("_Mode") == 1;
         bool solid = !clear && (m.kind == BSM_MATTE || m.kind == BSM_GLOW);
-        if (model.kind == CHARACTER) {  // The game's shader cannot cut holes, so what has some is mixed instead.
-            m.custom = 0;
-            if (solid && (shader.find("cutout") != shader.npos || on("_Mode") == 1)) m.kind = BSM_BLEND, solid = false;
-        }
+        if (model.kind == CHARACTER) m.custom = 0;
         for (const char* name : MAIN_TEXTURE) {
-            const Value* t = pick(tex, name);
-            if (!t || !target(t->find("m_Texture")) || !has(name)) continue;
-            m.tex = texture(target(t->find("m_Texture")), solid);
+            const Value* t = nullptr;
+            for (auto& [key, value] : tex)
+                if (lower(key) == name && has(key) && target(value->find("m_Texture"))) t = value;
+            if (!t) continue;
+            const int64_t picture = target(t->find("m_Texture"));
+            // The game's shader cannot cut holes. What has some is mixed with what is behind it instead.
+            if (solid && cutout && holes(picture)) m.kind = BSM_BLEND, solid = false;
+            // Pictures of fire and trails are often black where there is nothing, and have no transparency of their own.
+            Paint paint{solid};
+            const bool effect = strcmp(name, "_maintex") && strcmp(name, "_tex") && !holes(picture);
+            paint.pattern = effect && m.kind == BSM_BLEND;
+            if (effect && m.custom)
+                for (const char* more : {"_ColorIntensity", "_Colorintensity", "_Colorintesity", "_ColourIntensity", "_ColorGlow", "_Brightness", "_Colorbrightness", "_OverallIntensity", "_Opacity"})
+                    if (const double by = on(more); by > 0) paint.gain *= by;
+            paint.gain = std::clamp(paint.gain, 1.0, 6.0);
+            if (effect && solid && m.custom && (strcmp(name, "_maintexture") || shader.find("fresnel") != shader.npos)) paint.glow = 0.5;
+            paint.grey = on("_DesaturateTexture") > 0;
+            if (const Value* mask = effect && !solid ? pick(tex, "_FadeMask") : nullptr; mask && has("_FadeMask")) paint.mask = target(mask->find("m_Texture"));
+            m.tex = texture(picture, paint);
+            if (m.tex < 0) continue;
             const Value *light = pick(tex, "_EmissionMap"), *bright = pick(colors, "_EmissionColor");
             if (!light) light = pick(tex, "_EmissionMask");
-            if (model.kind == CHARACTER && light && bright && m.tex >= 0 && target(light->find("m_Texture"))) lit(m, target(light->find("m_Texture")), rgba(*bright));
+            if (model.kind == CHARACTER && light && bright && target(light->find("m_Texture"))) lit(m, target(light->find("m_Texture")), rgba(*bright));
             look.scale = {float(t->at("m_Scale").at("x").num()), float(t->at("m_Scale").at("y").num())};
             look.offset = {float(t->at("m_Offset").at("x").num()), float(t->at("m_Offset").at("y").num())};
             for (float* f : {&look.scale[0], &look.scale[1], &look.offset[0], &look.offset[1]})
                 if (!(std::fabs(*f) < 1e4f)) *f = 1;
             break;
         }
+        for (auto& [key, value] : tex)  // The picture of a shiny ball, which is all that such a surface shows. Its middle colour comes closest.
+            if (std::string name = lower(key); name.find("matcap") != name.npos && has(key))
+                if (int ball = texture(target(value->find("m_Texture")), {true}); ball >= 0) {
+                    const std::array<double, 3> tint = middle(model.pictures[size_t(ball)]);
+                    for (size_t c = 0; c < 3; ++c) m.color[c] *= tint[c];
+                    break;
+                }
+        if (!solid && !clear) m.color[3] *= edges(has, number, shader);
+        // What a shader makes up by itself, such as a sky, would only be a plain colour here.
+        look.unknown = solid && hasShader && m.tex < 0 && !named && shader.find("standard") == shader.npos;
     }
+    // Colours can be brighter than white. All parts get darker together then, because the hue would change otherwise.
+    static std::array<double, 4> shown(std::array<double, 4> c) {
+        const double most = std::max({c[0], c[1], c[2], 1.0});
+        for (size_t i = 0; i < 3; ++i) c[i] = std::clamp(c[i] / most, 0.0, 1.0);
+        c[3] = std::clamp(c[3], 0.0, 1.0);
+        return c;
+    }
+    // How much of a surface that only shows at its edges is visible on average. 1 for all others.
+    template <class Has, class Number>
+    static double edges(const Has& has, const Number& number, const std::string& shader) {
+        if (shader.find("fresnel") == shader.npos && !(has("_FresnelPower") && number("_Fresnel", 1) > 0)) return 1;
+        const double power = std::fabs(number(has("_FresnelPower") ? "_FresnelPower" : "_Power", 2)), scale = has("_FresnelScale") ? number("_FresnelScale", 1) : 1;
+        const double seen = (has("_FresnelBias") ? number("_FresnelBias", 0) : 0) + scale * 2 / ((power + 1) * (power + 2));  // Of a ball.
+        return std::isfinite(seen) ? std::clamp(seen, 0.35, 1.0) : 1;
+    }
+    static std::array<double, 3> middle(const Texture& t) {
+        std::array<double, 3> sum{};
+        for (size_t i = 0; i < t.rgba.size(); ++i)
+            if (i % 4 < 3) sum[i % 4] += t.rgba[i];
+        for (double& c : sum) c /= 255.0 * double(std::max<size_t>(1, t.rgba.size() / 4));
+        return sum;
+    }
+    // Does this picture have clear places?
+    bool holes(int64_t id) {
+        auto [at, fresh] = open_.try_emplace(id, false);
+        if (int n = fresh ? texture(id, {}) : -1; n >= 0) {
+            const Texture& t = model.pictures[size_t(n)];
+            size_t open = 0;
+            for (size_t i = 3; i < t.rgba.size(); i += 4) open += t.rgba[i] < 128;
+            at->second = open * 4 * 100 > t.rgba.size();
+        }
+        return at->second;
+    }
+    std::map<int64_t, bool> open_;
+
     // Paints the glowing parts of a character, which are a second picture, into the first.
     void lit(Material& m, int64_t id, const std::array<double, 4>& bright) {
         if (!(std::max({bright[0], bright[1], bright[2]}) > 0)) return;
-        int glow = texture(id, true);
+        int glow = texture(id, {true});
         if (glow < 0) return;
         Texture out = model.pictures[size_t(m.tex)];
         Texture light = fitPicture(model.pictures[size_t(glow)], out.width, out.height);
@@ -574,7 +666,8 @@ struct Prefab {
                 look.m = {BSM_GLOW, -1, 0, lightNumber(*light), 1, {c[0], c[1], c[2], 1}};
             }
             look.m.custom |= look.cull << 4;
-            at->second = {model.material(look.m), look.scale, look.offset};
+            if (look.unknown && !light) model.missing.insert("parts that a special shader draws");
+            at->second = {look.unknown && !light ? -1 : model.material(look.m), look.scale, look.offset};
         }
         return at->second;
     }
@@ -591,6 +684,7 @@ struct Prefab {
             const auto& tri = s.triangles[i];
             if (tri.empty()) continue;
             const Used& look = material(looks[std::min(i, looks.size() - 1)], light);
+            if (look.number < 0) continue;
             bool matte = model.materials[size_t(look.number)].kind == BSM_MATTE;
             Part& part = model.parts[{hand, look.number, node}];
             std::vector<uint32_t> used(s.pos.size(), UINT32_MAX);
@@ -1065,6 +1159,7 @@ struct Prefab {
         for (size_t i = 0; i < s.triangles.size() && !looks.empty(); ++i) {
             if (s.triangles[i].empty()) continue;
             const Used& look = material(looks[std::min(i, looks.size() - 1)], nullptr);
+            if (look.number < 0) continue;
             body.put(s, skin, s.triangles[i], flip, look.number, look.scale, look.offset);
         }
     }

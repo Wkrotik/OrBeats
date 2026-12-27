@@ -254,8 +254,10 @@ static void cloud_draw(const struct bsm_emitter *e, const struct cloud *c, const
         }
         for (int k = 0; k < 4; k++) {
             pos[k] = m44_point(local, v3_add(v3_add(at, x, k & 1 ? wide : -wide), y, k & 2 ? high : -high));
-            uv[k][0] = left + (k & 1 ? w : 0);
-            uv[k][1] = low + (k & 2 ? h : 0);
+            bool right = k & 1, up = k & 2;
+            if (e->look == BSM_STRETCHED) { right = !(k & 2); up = k & 1; }  // As in Unity, the picture lies along the way: its left side is the head.
+            uv[k][0] = left + (right ? w : 0);
+            uv[k][1] = low + (up ? h : 0);
             memcpy(color[k], look, 4);
         }
     }

@@ -108,7 +108,7 @@ struct Model {
     std::set<std::string> missing;
     size_t vertices = 0;
 
-    int side() const { return kind == STAGE ? 1024 : 512; }  // Largest side of a picture.
+    int side() const { return kind == CHARACTER ? 512 : 1024; }  // Largest side of a picture.
     int material(const Material& m);                         // Its number. Equal ones share one.
     int effectMaterial(int look, int tex, double glow);      // One of its own, white, because an effect brings its colours itself.
     int picture(Texture p, bool solid);
