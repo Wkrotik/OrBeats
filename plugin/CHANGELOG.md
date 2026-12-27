@@ -2,6 +2,13 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.10.0 — separate mods, and stages as on PC
+
+- Mods can be plugins of their own now. OrBeats finds them, starts them on the game's thread, lets several of them share a function of the game, and shows
+  their options on the Mods page (`include/orbeats_mod.h`, `addons/installed.c`).
+- Separate stages for songs, for the menu and for 90 and 360 degree songs, or a random one every time. A map can ask for its own (`songs/stages.txt`).
+- Not tested on a PS4 yet.
+
 ## 0.9.0 — one folder, one list of mods
 
 - All files are in `/data/orbeats`, and so is the plugin itself. `include/folders.h` has every path. The plugin reads nothing from the old places: the app

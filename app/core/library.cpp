@@ -196,6 +196,7 @@ static Installed readDetails(const Entry& entry) {
             if (info.count("versions")) song.mapHash = lower(info.at("versions").items()[0].textOr("hash", ""));
             song.mapper = info.get("metadata", EMPTY_OBJECT).textOr("levelAuthorName", "");
             for (const Value& change : info.get("orbeatsChanges", EMPTY_LIST).items()) song.changes.push_back(change.str());
+            song.stage = info.textOr("orbeatsStage", "");
             if (const Value& tags = info.get("tags", EMPTY_LIST); tags.array())  // Maps without tags can have a null here.
                 for (const Value& tag : tags.items())
                     if (tag.text()) song.tags.push_back(tag.str());
@@ -288,6 +289,8 @@ Prepared prepareSong(const Files& files, const Converted& made, const Bytes& det
         Array changes(made.changes.begin(), made.changes.end());
         stored.set("orbeatsChanges", std::move(changes));
     }
+    if (const Value& custom = info.get("_customData", EMPTY_OBJECT); custom.object())
+        if (const std::string stage = trim(listText(custom.textOr("_customEnvironment", ""))); !stage.empty()) stored.set("orbeatsStage", stage);
     out.details = writeJson(stored);
     out.score = scoreRecord(e, mapHash);
     encodeLibrary({e});  // Refuses anything the plugin could not list, before a file is written.

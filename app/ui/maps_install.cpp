@@ -2,7 +2,8 @@
 
 #include <algorithm>
 
-#include "pack_cover.h"
+#include "game_files.h"
+#include "map_stages.h"
 #include "platform.h"
 
 namespace orb {
@@ -121,6 +122,7 @@ void MapsPage::installAll(bool onlyFull) {
                         if (full || !onlyFull) {
                             Prepared song = prepareSong(pending->files, pending->made, card.details, card.hash);
                             pending->files.clear();
+                            const std::string stage = parseJson(song.details).textOr("orbeatsStage", "");
                             try {
                                 installSong(song, "");
                             } catch (const Refuse& e) {  // The disk is full, for example: the next one would fail as well.
@@ -128,6 +130,8 @@ void MapsPage::installAll(bool onlyFull) {
                                 break;
                             }
                             ++(full ? result->full : result->changed);
+                            song = {};
+                            if (!stage.empty()) getStage(http, stage);
                         } else {
                             why = "it would play with changes";
                         }
@@ -169,7 +173,7 @@ void MapsPage::finishBatch(const Batch& result) {
         changePlaylists(lists, result.name);
         if (view != INSTALLED && before_ < int(packs.size())) showPack(before_);
     } else if (installed) {
-        kit.worker.run([](Http&) { updatePacks(); }, {});
+        kit.worker.run([](Http&) { updateGame(); }, {});
     }
     if (kit.dialog) return;  // The playlist could not be saved.
     std::vector<std::string> text;
@@ -191,10 +195,13 @@ void MapsPage::save(std::shared_ptr<Pending> pending) {
     step = Step::Saving;
     checks.pause = true;
     kit.worker.run(
-        [this, pending](Http&) {
+        [this, pending](Http& http) {
             Prepared song = prepareSong(pending->files, pending->made, pending->card.details, pending->card.hash);
             installSong(song, pending->replaces);
-            updatePacks();
+            updateGame();
+            const std::string stage = parseJson(song.details).textOr("orbeatsStage", "");
+            pending->files.clear(), song = {};  // Converting a stage needs the memory.
+            if (!stage.empty()) getStage(http, stage);
             kit.worker.post([this] {
                 step = Step::None, checks.pause = false, mapJustInstalled = true, mapFocus = 0;
                 newerHash.clear();
@@ -223,7 +230,7 @@ void MapsPage::remove(const std::vector<Installed>& chosen) {
                         kit.worker.run(
                             [this, ids, maps](Http&) {
                                 removeSongs(ids);
-                                updatePacks();
+                                updateGame();
                                 kit.worker.post([this, maps] {
                                     step = Step::None;
                                     forget(maps);

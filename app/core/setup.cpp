@@ -5,17 +5,15 @@
 #include "home.h"
 #include "library.h"
 #include "platform.h"
+#include "plugin_list.h"
 #include "settings.h"
 
 namespace orb {
 
 using namespace platform;
 
-static const std::string INI = "/data/GoldHEN/plugins.ini", PLUGINS = "/data/GoldHEN/plugins/", PLUGIN = ORB_PLUGIN;
-static const char* const SECTION = "CUSA12878";
+static const std::string PLUGIN = ORB_PLUGIN;
 static const char* const RELEASES = "https://github.com/Wkrotik/OrBeats/releases/";
-// Earlier names and parts of the plugin. Beat Saber must not load them next to the current one.
-static const std::string FORMER[] = {PLUGINS + "beat_saber_deluxe.prx", PLUGINS + "orbeats_extras.prx", PLUGINS + "orbeats.prx"};
 
 // "0.5.0" as numbers; nothing when it is not a version. Up to 0.8084 the plugin had versions of its own with two parts: all of them are older.
 static std::vector<int> versionParts(const std::string& text) {
@@ -84,81 +82,8 @@ std::string pluginVersion(const Bytes& file) {
 static bool fitsThisApp(const Bytes& file) {
     Bytes elf = plainElf(file);
     return elf.find("ORB_MODES_V1") != elf.npos && elf.find("ORB_NATIVE_MAPS_V1") != elf.npos && elf.find("ORB_SETTINGS_V1") != elf.npos &&
-           elf.find("ORB_SONGS_500") != elf.npos && elf.find("ORB_ADDONS_V1") != elf.npos && elf.find("ORB_HOME_V1") != elf.npos;
-}
-
-// ---- plugins.ini -------------------------------------------------------------------------------
-
-struct IniLine {
-    size_t from, to;  // Without the line end.
-    std::string section, path, value;
-};
-static std::vector<IniLine> readIni(const Bytes& ini) {
-    if (ini.find('\0') != ini.npos) throw Refuse("GoldHEN's plugins.ini is damaged. Nothing was changed.");
-    std::vector<IniLine> out;
-    std::string section;
-    for (size_t at = 0; at < ini.size();) {
-        size_t end = std::min(ini.find('\n', at), ini.size());
-        size_t from = at + (at == 0 && startsWith(ini, "\xEF\xBB\xBF") ? 3 : 0);
-        std::string text = trim(ini.substr(from, end - from));
-        if (text.size() > 1 && text[0] == '[' && text.back() == ']') section = text.substr(1, text.size() - 2);
-        size_t equals = text.find('=');
-        out.push_back({from, end, section, text.substr(0, equals), equals == text.npos ? "" : text.substr(equals + 1)});
-        at = end + 1;
-    }
-    return out;
-}
-static bool isFormer(const std::string& path) { return std::find(std::begin(FORMER), std::end(FORMER), path) != std::end(FORMER); }
-static bool isEnabled(const Bytes& ini) {
-    bool on = false;
-    for (const IniLine& line : readIni(ini)) {
-        if (line.section != SECTION || line.value == "false") continue;
-        if (isFormer(line.path)) return false;  // Still to be cleaned up.
-        on |= line.path == PLUGIN;
-    }
-    return on;
-}
-
-Bytes enablePlugin(const Bytes& ini) {
-    // The current entry stays where it is. Without one, the former name's place is used.
-    const std::vector<IniLine> lines = readIni(ini);
-    const IniLine *found = nullptr, *last = nullptr;
-    for (const IniLine& line : lines) {
-        if (line.path != PLUGIN && !isFormer(line.path)) {
-            if (line.section == SECTION && !line.path.empty()) last = &line;
-            continue;
-        }
-        if (line.section != SECTION) throw Refuse("The OrBeats plugin is listed for every game in GoldHEN's plugins.ini. Remove that line there first.");
-        if (!found || (isFormer(found->path) && line.path == PLUGIN)) found = &line;
-    }
-    const std::string newline = ini.find("\r\n") != ini.npos ? "\r\n" : "\n";
-    Bytes out;
-    for (const IniLine& line : lines) {
-        size_t next = std::min(line.to + 1, ini.size());
-        bool ours = line.path == PLUGIN || isFormer(line.path);
-        if (ours && &line != found) continue;  // A second entry or a former part.
-        size_t start = &line == &lines[0] ? 0 : line.from;  // Keeps a byte order mark.
-        std::string text = ini.substr(start, next - start), old = trim(ini.substr(line.from, line.to - line.from));
-        if (ours && old != PLUGIN && old != PLUGIN + "=true") text.replace(text.find(old), old.size(), PLUGIN);
-        out += text;
-        if (found || &line != last) continue;
-        if (out.back() != '\n') out += newline + PLUGIN;  // The file ends without a line end.
-        else out += PLUGIN + newline;
-    }
-    if (found || last) return out;
-    if (!out.empty() && out.back() != '\n') out += newline;
-    return out + (out.empty() ? "" : newline) + "[" + SECTION + "]" + newline + PLUGIN + newline;
-}
-
-Bytes disablePlugin(const Bytes& ini) {
-    const std::vector<IniLine> lines = readIni(ini);
-    Bytes out;
-    for (const IniLine& line : lines) {
-        if (line.path == PLUGIN || isFormer(line.path)) continue;
-        const size_t start = &line == &lines[0] ? 0 : line.from;  // Keeps a byte order mark.
-        out += ini.substr(start, std::min(line.to + 1, ini.size()) - start);
-    }
-    return out;
+           elf.find("ORB_SONGS_500") != elf.npos && elf.find("ORB_ADDONS_V1") != elf.npos && elf.find("ORB_HOME_V1") != elf.npos &&
+           elf.find("ORB_MODS_V1") != elf.npos;
 }
 
 // ---- State -------------------------------------------------------------------------------------
@@ -176,13 +101,13 @@ SetupState checkSetup() {
         p.installed = pluginVersion(*file);
         if (p.installed.empty()) state.problem = "An unknown file is in place of the OrBeats plugin: " + PLUGIN;
         else p.fits = fitsThisApp(*file);
-    } else if (auto former = readFile(FORMER[2], 2'000'000)) {  // Up to 0.8 it was in GoldHEN's folder.
+    } else if (auto former = readFile(FORMER_PLUGINS[2], 2'000'000)) {  // Up to 0.8 it was in GoldHEN's folder.
         p.installed = pluginVersion(*former);
-        if (p.installed.empty()) state.problem = "An unknown file is in place of the OrBeats plugin: " + FORMER[2];
+        if (p.installed.empty()) state.problem = "An unknown file is in place of the OrBeats plugin: " + FORMER_PLUGINS[2];
     }
     try {
-        auto ini = readFile(INI, 1 << 20);
-        p.enabled = ini && isEnabled(*ini);
+        auto ini = readFile(PLUGIN_LIST, 1 << 20);
+        p.enabled = ini && pluginEnabled(*ini);
     } catch (const Refuse& e) {
         state.problem = e.what();
     }
@@ -208,31 +133,30 @@ void installPlugin(Http* http, SetupState& state) {
         if (pluginVersion(file).empty() || (!wanted.empty() && pluginVersion(file) != wanted) || !fitsThisApp(file))
             throw Refuse("The plugin file has an unexpected version. Nothing was changed.");
     }
-    Bytes oldIni = readFile(INI, 1 << 20).value_or(""), ini = enablePlugin(oldIni);  // Also stops before anything is written.
+    Bytes oldIni = readFile(PLUGIN_LIST, 1 << 20).value_or(""), ini = enablePlugin(oldIni);  // Also stops before anything is written.
     moveIntoOneFolder();
     std::vector<Entry> songs = loadLibrary();
     if (!file.empty()) {
         auto old = readFile(PLUGIN, 2'000'000);
-        if (!old) old = readFile(FORMER[2], 2'000'000);
+        if (!old) old = readFile(FORMER_PLUGINS[2], 2'000'000);
         if (old) replaceFile(HOME + "/previous-orbeats.prx", *old);  // The way back if the new one does not work.
         replaceFile(PLUGIN, file);
     }
     if (!exists(BASE + "/library.bin")) replaceFile(BASE + "/library.bin", encodeLibrary(songs));
-    if (ini != oldIni) replaceFile(INI, ini);
+    if (ini != oldIni) replaceFile(PLUGIN_LIST, ini);
     // Up to 0.8080 the extras were a plugin of their own, with their own setting for the health warning.
-    const std::string health = PLUGINS + "orbeats-extras-health.txt";
+    const std::string PLUGINS = "/data/GoldHEN/plugins/", health = PLUGINS + "orbeats-extras-health.txt";
     if (auto old = readFile(health, 4096); old && *old != "ORBEATS_EXTRAS_HEALTH_V1\n") {
         Settings settings = loadSettings();
         settings.skipHealthWarning = false;
         saveSettings(settings);
     }
-    for (const std::string& path : {FORMER[0], FORMER[1], FORMER[2], health, PLUGINS + "orbeats-extras.log", PLUGINS + "orbeats-logo.png"}) removeFile(path);
+    for (const std::string& path : {FORMER_PLUGINS[0], FORMER_PLUGINS[1], FORMER_PLUGINS[2], health, PLUGINS + "orbeats-extras.log", PLUGINS + "orbeats-logo.png"}) removeFile(path);
     removeFormerFiles();
 }
 
 void removeEverything() {
-    if (auto old = readFile(INI, 1 << 20))  // First, so that GoldHEN never looks for a file that is gone.
-        if (const Bytes ini = disablePlugin(*old); ini != *old) replaceFile(INI, ini);
+    changePluginList(disablePlugin);  // First, so that GoldHEN never looks for a file that is gone.
     removeOneFolder();
 }
 

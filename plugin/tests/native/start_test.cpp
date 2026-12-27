@@ -47,6 +47,7 @@ void start_extras(const OrBeatsSettings& s, void (*)(const char*), const BsdAddi
 bool stop_extras() { return true; }
 extern "C" void addons_start(const addons_wanted*, uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*), void (*)(const char*)) {}
 extern "C" void addons_remove() {}
+bool addons_mods() { return false; }
 
 static void put(const std::string& path, const std::string& text) {
     std::filesystem::create_directories(std::filesystem::path(root + path).parent_path());

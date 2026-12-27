@@ -49,7 +49,7 @@ void removeFormerFiles() {
     removeFolder(FORMER_MODS);
 }
 
-static void removeTree(const std::string& path) {
+void removeTree(const std::string& path) {
     for (const std::string& name : listFolder(path))
         if (name != "." && name != ".." && !removeFile(path + "/" + name)) removeTree(path + "/" + name);
     removeFolder(path);

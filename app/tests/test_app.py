@@ -3,7 +3,7 @@
 What the app writes is read back with the plugin's own code. The songs are made from sample-map, which belongs to this project.
 ORBEATS_ONLINE=1 adds the tests that ask BeatSaver and GitHub.
 """
-import array, hashlib, json, os, re, shutil, struct, subprocess, time, wave
+import array, base64, hashlib, json, os, re, shutil, struct, subprocess, time, wave
 from pathlib import Path
 
 import pytest
@@ -27,7 +27,7 @@ class Console:
         (root / "data").mkdir()
 
     def run(self, *args, fails=None, mods=False):
-        env = os.environ | {"ORBEATS_ROOT": str(self.root), "ORBEATS_ASSETS": str(APP / "build/assets")} | ({"ORBEATS_MODS": "1"} if mods else {})
+        env = os.environ | {"ORBEATS_ROOT": str(self.root), "ORBEATS_ASSETS": str(APP / "build/assets"), "ORBEATS_MOD_SOURCE": "/data/repo/"} | ({"ORBEATS_MODS": "1"} if mods else {})
         done = subprocess.run([APP / "build/host/orbtool", *map(str, args)], capture_output=True, text=True, env=env, timeout=200)
         noise = "\n".join(line for line in done.stderr.splitlines() if not line.startswith("[app]"))
         if fails is None:
@@ -117,7 +117,7 @@ def test_from_two_plugins(console, reader):
     version = console.setup()["installed"].encode()
     assert current.count(b"ORB_SETTINGS_V1") == 1 and current.count(version + b" started") == 1
     assert version.decode() == (APP.parent / "VERSION").read_text().strip()  # One version for the app and its plugin.
-    older = current.replace(b"ORB_SETTINGS_V1", b"-" * 15).replace(version + b" started ===", b"0.8080 started ==")
+    older = current.replace(b"ORB_SETTINGS_V1", b"-" * 15).replace(version + b" started ===", b"0.8080".ljust(len(version)) + b" started ===")
     console.plugin.write_bytes(older)
     console.ini.write_bytes(b"[CUSA12878]\n" + LINE + b"\n/data/GoldHEN/plugins/orbeats_extras.prx\n")
     gone = [console.goldhen / "plugins/orbeats_extras.prx", console.goldhen / "plugins/orbeats-extras.log", console.goldhen / "plugins/orbeats-extras-health.txt",
@@ -144,7 +144,7 @@ def test_update_from(console, reader, maps, before, new):
     song = console.run("install", maps[0]).split()[0]
     current = console.plugin.read_bytes()
     version = console.setup()["installed"].encode()
-    older = current.replace(new, b"\0" * len(new)).replace(version + b" started", before.encode() + b" started")
+    older = current.replace(new, b"\0" * len(new)).replace(version + b" started", before.encode().ljust(len(version)) + b" started")
     assert older != current and len(older) == len(current)
     console.plugin.write_bytes(older)
     state = console.setup()
@@ -157,7 +157,7 @@ def age(console):
     (console.goldhen / "plugins").mkdir(exist_ok=True)
     console.former_game.mkdir(parents=True)
     console.former_mods.mkdir()
-    old = console.plugin.read_bytes().replace(b" ORB_HOME_V1", b"\0" * 12)
+    old = console.plugin.read_bytes().replace(b" ORB_MODS_V1", b"\0" * 12)
     console.former_plugin.write_bytes(old)
     console.plugin.unlink()
     console.ini.write_bytes(b"[CUSA12878]\n" + FORMER + b"\n/data/GoldHEN/plugins/vivify-test.prx\n")
@@ -529,22 +529,129 @@ def test_beatmods(console, tmp_path):
     assert (console.own / "chosen/models.txt").read_text() == "\n\n" and console.run("models") == ""
 
 
-@online
 def test_settings(console, reader):
+    """The switches of the parts of OrBeats under Mods, and the app's own settings."""
     console.setup("plugin")
+    mod_repository(console)
     switches = lambda: {k for k, v in json.loads((console.own / "settings.json").read_text()).items() if v}
-    down = lambda n: ["down"] * n
-    # Mods: the tab for songs (off), ScoreSaber (off), See your body (off), replays seen in third person, the TV camera (on), maps with mods (on), the shop banner (off).
-    mods = ["r1", "r1", "down", "cross", "down", "cross", *down(5), "cross", *down(2), "right", "down", "cross", *down(3), "cross", *down(2), "cross"]
+    turn = ["cross", "cross", "circle"]
+    # Installed: ScoreSaber off, the TV camera and maps with mods on, both parts of Menus off.
+    mods = ["r1", "r1", "done", "up", "right", "cross", "down", "right", *turn, *["right"] * 3, *turn, "right", *turn, "down", "left", "left", "left", "left", "left", *turn]
     # Settings: hide maps (off), packs by style (off).
     console.run("ui", "done", *mods, "r1", "cross", "down", "cross")
-    assert switches() == {"songs", "skip_health_warning", "mods", "mods_page", "custom_models", "replays", "camera"} and reader(console)[2] == "1001011111"
-    chosen = {p.name: p.read_text() for p in (console.own / "chosen").iterdir()}
-    assert chosen == {"character.txt": "\nhidden\n", "replay.txt": "third\n"} or chosen == {"models.txt": "\n\n", "camera.txt": "First person\nFirst person\n", "character.txt": "\nhidden\n", "replay.txt": "third\n"}
-    # A stage that is there can be chosen, and the camera for the menus.
-    shutil.copy(MODELS / "effects.bsm", console.own / "models/stages/Hall.bsm")
-    console.run("ui", "done", "r1", "r1", *down(5), "left", *down(6), "left", "left")
-    assert (console.own / "chosen/models.txt").read_text() == "\nHall\n" and (console.own / "chosen/camera.txt").read_text() == "Third person\nFirst person\n"
+    assert switches() == {"songs", "own_tab", "mods", "mods_page", "custom_models", "replays", "camera"} and reader(console)[2] == "1100011111"
+
+
+def mod_repository(console, **change):
+    """A mod repository on the fake PS4, with one mod. Its files are made up: the app does not look into them."""
+    repo = console.root / "data/repo"
+    (repo / "dist").mkdir(parents=True, exist_ok=True), (repo / "pictures").mkdir(exist_ok=True)
+    file = b"mod " + change.get("version", "1.0.0").encode()
+    row = {"id": "sample", "name": "Sample", "author": "Someone", "version": "1.0.0", "description": "Does nothing.", "license": "MIT", "origin": "", "orbeats": "0.10.0", "file": "dist/sample.prx",
+           "sha256": hashlib.sha256(file).hexdigest(), "bytes": len(file), "picture": "pictures/sample.png"} | change
+    (repo / "dist/sample.prx").write_bytes(file)
+    shutil.copy(APP / "assets/mods/songs.png", repo / "pictures/sample.png")
+    (repo / "index.json").write_text(json.dumps({"schema": 1, "mods": [row, {"id": "../x", "name": "Bad"}, {"id": "newer", "name": "Newer", "version": "9.0.0", "orbeats": "99.0.0", "file": "a", "sha256": "0" * 64, "bytes": 1}]}))
+    return row
+
+
+def test_mod_repository(console):
+    console.run("add-mod", "sample", fails="index.json is missing")
+    mod_repository(console)
+    assert console.run("find-mods") == "sample | Sample | 1.0.0 | 1\nnewer | Newer | 9.0.0 | 0\n"
+    console.run("add-mod", "sample", fails="OrBeats plugin is not in GoldHEN's list")
+    assert not (console.own / "mods").exists() or not list((console.own / "mods").iterdir())
+    console.ini.parent.mkdir(parents=True, exist_ok=True)
+    console.ini.write_bytes(b"[default]\r\n/a.prx\r\n[CUSA12878]\r\n/b.prx\r\n")
+    console.setup("plugin")
+    before = console.ini.read_bytes()
+    line = b"/data/orbeats/mods/sample.prx"
+    # With the buttons: install, then a newer version, then remove it.
+    console.run("ui", "done", "r1", "r1", "done", "cross", "cross", "done")
+    assert console.ini.read_bytes() == before.replace(LINE + b"\r\n", LINE + b"\r\n" + line + b"\r\n") and console.run("mods") == "sample | Sample | 1.0.0\n"
+    after = console.ini.read_bytes()
+    assert sorted(p.name for p in (console.own / "mods").iterdir()) == ["sample.json", "sample.png", "sample.prx"]
+    mod_repository(console, version="1.10.0")
+    console.run("ui", "done", "r1", "r1", "done", "cross", "cross", "done")
+    assert console.run("mods") == "sample | Sample | 1.10.0\n" and (console.own / "mods/sample.prx").read_bytes() == b"mod 1.10.0" and console.ini.read_bytes() == after
+    # A wrong file changes nothing.
+    mod_repository(console, version="1.11.0", sha256="0" * 64)
+    console.run("add-mod", "sample", fails="does not match its checksum")
+    assert (console.own / "mods/sample.prx").read_bytes() == b"mod 1.10.0"
+    console.run("add-mod", "newer", fails="needs OrBeats 99.0.0")
+    # Updating the plugin leaves mods alone.
+    console.setup("plugin")
+    assert console.ini.read_bytes() == after
+    (console.own / "chosen").mkdir(exist_ok=True), (console.own / "chosen/mod-sample.txt").write_text("a 1\n")
+    console.run("ui", "done", "r1", "r1", "done", "up", "right", "cross", "down", "cross", "right", "cross", "cross", "done")
+    assert console.ini.read_bytes() == before and not (console.own / "mods").exists() and not (console.own / "chosen/mod-sample.txt").exists()
+    # Removing OrBeats takes its mods along.
+    mod_repository(console), console.run("add-mod", "sample"), console.setup("remove")
+    assert console.ini.read_bytes() == b"[default]\r\n/a.prx\r\n[CUSA12878]\r\n/b.prx\r\n" and not console.own.exists()
+    console.run("remove-mod", "../orbeats", fails="not a mod")
+
+
+def test_damaged_mod_lists(console):
+    console.setup("plugin")
+    for text in ("", "[]", '{"schema": 2, "mods": []}', '{"schema": 1}', '{"schema": 1, "mods": {}}', '{"schema": 1, "mods": [1, null, {"id": 3}]}'):
+        mod_repository(console)
+        (console.root / "data/repo/index.json").write_text(text)
+        console.run("ui", "done", "r1", "r1", "done", "cross", "done", "circle")
+    assert not (console.own / "mods").exists()
+
+
+def test_first_picture_of_a_gif(console, tmp_path):
+    """The rest of an animated cover is never needed. Every shorter start of the file has to say so."""
+    def lzw(pixels):  # Codes of 3 bits, with a clear code before each pixel, so that they never grow.
+        bits = "".join(format(c, "03b")[::-1] for p in pixels for c in (4, p)) + format(5, "03b")[::-1]
+        data = bytes(int(bits[i:i + 8].ljust(8, "0")[::-1], 2) for i in range(0, len(bits), 8))
+        return b"\x02" + b"".join(bytes([len(part)]) + part for part in (data[i:i + 200] for i in range(0, len(data), 200))) + b"\0"
+    palette = bytes([255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 9, 9])
+    head = b"GIF89a" + struct.pack("<HHBBB", 40, 40, 0x81, 0, 0) + palette
+    frame = lambda color, own: b"\x21\xf9\x04\0\x0a\0\0\0" + b"\x2c" + struct.pack("<HHHHB", 0, 0, 40, 40, 0x81 if own else 0) + (palette if own else b"") + lzw([color] * 1600)
+    for own in (False, True):
+        first = head + b"\x21\xffNETSCAPE2.0"[:1] + b"\xff\x0bNETSCAPE2.0\x03\x01\0\0\0" + frame(1, own)
+        (tmp_path / "a.gif").write_bytes(first + frame(2, own) * 5 + b";")
+        console.run("first-gif", tmp_path / "a.gif", tmp_path / "a.png")
+        assert (tmp_path / "a.png").read_bytes()[:4] == b"\x89PNG"
+    (tmp_path / "bad.gif").write_bytes(head + b"\x55" * 50)
+    console.run("first-gif", tmp_path / "bad.gif", tmp_path / "b.png", fails="damaged")
+
+
+@online
+def test_pictures_are_kept(console, tmp_path):
+    """Loaded once, then read from the PS4. The oldest ones make room."""
+    console.setup("plugin")
+    gif, png = "https://beatmods.com/files/7151/1.gif", "https://beatmods.com/files/8199/1.png"  # The first one has more than 12 MB.
+    assert [console.run("picture", a, 263, tmp_path / "p.png") for a in (gif, png, gif, png)] == ["loaded\n"] * 2 + ["kept\n"] * 2
+    kept = list((console.own / "cache/new").iterdir())
+    assert len(kept) == 2 and all(p.stat().st_size == 8 + 263 * 263 * 3 for p in kept)
+    kept[0].write_bytes(b"cut off"), kept[1].write_bytes(b"cut off")
+    assert console.run("picture", png, 263, tmp_path / "p.png") == "loaded\n"
+    for i in range(170):
+        (console.own / f"cache/new/filler-{i}").write_bytes(b"")
+    assert console.run("picture", png, 100, tmp_path / "p.png") == "loaded\n" and len(list((console.own / "cache/new").iterdir())) == 1
+    assert console.run("picture", png, 263, tmp_path / "p.png") == "kept\n" and len(list((console.own / "cache/new").iterdir())) == 2  # Came back from the old ones.
+
+
+def test_stage_of_a_map(console, tmp_path):
+    """A map can ask for a custom stage. The plugin gets its name."""
+    console.setup("plugin")
+    for name, stage in (("one", "Dark: Hall "), ("two", None), ("three", "")):
+        shutil.copytree(APP / "tests/sample-map", tmp_path / name)
+        info = tmp_path / name / "Info.dat"
+        data = json.loads(info.read_text())
+        data["_songName"] = name
+        if stage is not None:
+            data.setdefault("_customData", {})["_customEnvironment"] = stage
+            data["_customData"]["_customEnvironmentHash"] = "abc"
+        info.write_text(json.dumps(data))
+    ids = {name: console.run("install", tmp_path / name).split()[0] for name in ("one", "two", "three")}
+    console.run("packs")
+    lines = (console.songs / "stages.txt").read_text().splitlines()
+    assert len(lines) == 1 and lines[0].startswith(ids["one"] + " Dark") and ":" not in lines[0]
+    console.run("remove", ids["one"]), console.run("packs")
+    assert not (console.songs / "stages.txt").exists()
 
 
 @online

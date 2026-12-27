@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "pack_cover.h"
+#include "game_files.h"
 #include "platform.h"
 
 namespace orb {
@@ -160,7 +160,7 @@ void MapsPage::changePlaylists(std::vector<Playlist> lists, const std::string& s
     for (size_t i = 1; i < packs.size(); ++i)
         if (packs[i].own && packs[i].name == show) number = int(i);
     showPack(number);
-    kit.worker.run([](Http&) { updatePacks(); }, {});
+    kit.worker.run([](Http&) { updateGame(); }, {});
 }
 
 // ---- Drawing -----------------------------------------------------------------------------------

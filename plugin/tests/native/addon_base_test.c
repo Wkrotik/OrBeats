@@ -17,6 +17,7 @@ int sceKernelOpen(const char *path, int flags, int mode) {
 int64_t sceKernelRead(int fd, void *out, size_t n) { return read(fd, out, n); }
 int64_t sceKernelWrite(int fd, const void *data, size_t n) { return write(fd, data, n); }
 int sceKernelClose(int fd) { return close(fd); }
+uint64_t sceKernelGetProcessTime(void) { static uint64_t t; return t += 7; }
 int sceKernelFchmod(int fd, int mode) { return fchmod(fd, (mode_t)mode); }
 int sceKernelChmod(const char *path, int mode) { return chmod(path, (mode_t)mode); }
 int sceKernelMkdir(const char *path, int mode) { return mkdir(path, (mode_t)mode); }

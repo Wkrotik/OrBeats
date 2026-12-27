@@ -19,7 +19,7 @@ Without Chroma, the notes and walls stay the same. Only the lights fall back to 
 
 ## With mods (experimental)
 
-**Settings → Mods** lets the plugin play maps made for Noodle Extensions, Mapping Extensions and Chroma. It is off by default. The code comes from
+**Maps with mods**, under **Mods → Installed**, lets the plugin play maps made for Noodle Extensions, Mapping Extensions and Chroma. It is off by default. The code comes from
 [Custom4Saber](../plugin/mods/README.md), whose author calls it experimental and tested it on a PS4 Pro. Heavy maps can run slowly or crash the game.
 
 - These maps get the amber badge, and the app says which mods they use before it installs them.
@@ -29,7 +29,7 @@ Without Chroma, the notes and walls stay the same. Only the lights fall back to 
 
 ## Not supported
 
-- Maps in which every difficulty needs mods, unless **Mods** is on
+- Maps in which every difficulty needs mods, unless **Maps with mods** is on
 - Songs longer than 10 minutes
 - Files that are damaged or break the format's rules
 

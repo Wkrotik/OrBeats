@@ -40,6 +40,7 @@ private:
 };
 
 // Cover pictures by address ("https://..." or a file on the PS4) and size.
+// Several are loaded at once, and those from the network are kept on the PS4 in the size in which they are shown.
 class Covers {
 public:
     Covers();
@@ -54,11 +55,11 @@ private:
     static void* start(void* self);
     void loop();
     platform::Mutex mutex;
-    std::vector<Key> wanted, asked;
+    std::vector<Key> wanted, asked, loadingNow;
     std::map<Key, std::shared_ptr<const Picture>> pictures;  // Null for failed ones.
     std::deque<Key> order;                                   // Oldest first.
     std::atomic<bool> stop{false}, arrived{false};
-    void* thread = nullptr;
+    std::vector<void*> threads;
 };
 
 // Plays the preview of one song at a time.

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #define ADDON "PAGE"
 #include "base.h"
+#include "mods.h"
 
 struct vec2 { float x, y; };
 
@@ -113,6 +114,7 @@ static void find_mods(void) {
     const struct bs_settings *mod;
     g_mods = g_own = 0;
     for (int i = 0; (mod = bs_own_settings(i)); i++) g_own = g_mods + 1, add_mod(mod);
+    for (int i = 0; (mod = mods_settings(i)); i++) add_mod(mod);
     // Other plugins. The system's list of modules does not have them (2026-12-27), but their handles answer.
     for (int h = 0; h < 1024; h++)
         if (mod = NULL, sceKernelDlsym(h, BS_SETTINGS_NAME, (void **)&mod) == 0 && mod && bs_is_settings(mod)) add_mod(mod);

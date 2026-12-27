@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
-#include "pack_cover.h"
+#include "game_files.h"
+#include "map_stages.h"
 #include "platform.h"
 
 namespace orb {
@@ -220,7 +221,7 @@ void MapsPage::refreshShown(Finder& f) {
 }
 
 void MapsPage::changed(bool Settings::*field) {
-    if (field == &Settings::automaticPacks) reload(), kit.worker.run([](Http&) { updatePacks(); }, {});
+    if (field == &Settings::automaticPacks) reload(), kit.worker.run([](Http&) { updateGame(); }, {});
     if (field == &Settings::mods) {
         checks.useMods(kit.settings.mods);
         long need = std::count_if(songs.begin(), songs.end(), [](const Installed& s) { return s.entry.mods != 0; });
@@ -391,6 +392,7 @@ void MapsPage::drawMap(Canvas& c) {
     if (mapJustInstalled) note("Installed. You'll find it in Beat Saber the next time you start the game.", GREEN);
     else if (mine && !newerHash.empty()) note("Installed. BeatSaver has a newer version of this map.", AMBER);
     else if (mine) note("Installed, " + megabytes(songBytes(mine->entry)) + ".", GREEN);
+    if (mine && !mine->stage.empty()) note("It asks for the stage “" + mine->stage + "”" + (hasStage(mine->stage) ? ", which is installed." : ", which BeatMods does not have. Your own choice is shown."), MUTED);
     if (mine && !mine->changes.empty()) note("Changed for the PS4: " + join(mine->changes, "; ") + ".", MUTED);
     if (!mine || !newerHash.empty()) {
         if (verdict.fit == Fit::Changes) note("What changes:", INK), y -= 6;

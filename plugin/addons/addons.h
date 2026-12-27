@@ -22,6 +22,7 @@ bool addons_early_done(void);
 // takes one line, `tell` shows the player a message. An add-on that does not find everything it needs changes nothing.
 void addons_start(const struct addons_wanted *wanted, uint64_t text, uint64_t size, void *(*symbol)(const char *name), void (*log)(const char *line),
                   void (*tell)(const char *message));
+bool addons_mods(void);    // Whether mods from the mod repository are installed. They need addons_start(), too.
 void addons_remove(void);  // When the plugin is unloaded.
 #ifdef __cplusplus
 }

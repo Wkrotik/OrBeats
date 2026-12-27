@@ -2,7 +2,8 @@
 #pragma once
 #include "maps_page.h"
 #include "models_page.h"
-#include "option_pages.h"
+#include "mods_page.h"
+#include "settings_page.h"
 
 namespace orb {
 

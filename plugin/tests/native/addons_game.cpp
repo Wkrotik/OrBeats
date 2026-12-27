@@ -68,7 +68,7 @@ static Class* cls(const string& path) {
 static int field(Class* c, const string& name) {  // No two classes use the same place, because objects also have the fields of their base classes.
     static int next = 0x40;
     auto [f, fresh] = c->fields.emplace(name, 0);
-    if (fresh) f->second = name == "_energyType" ? 0x10 : name == "_smallCubes" ? 0x2b : (next += 0x20) - 0x20;
+    if (fresh) f->second = name == "_energyType" ? 0x10 : name == "_smallCubes" ? 0x2b : name == "beatmapCharacteristic" ? 0x10 : name == "levelId" ? 0x20 : (next += 0x20) - 0x20;
     need(f->second + 0x20 <= int(SIZE));
     return f->second;
 }
@@ -473,9 +473,11 @@ static Object* smooth_camera(Object* parent, const string& mainName) {
 }
 struct Menu { Object *root, *flow, *mainView, *lights, *camera, *view, *hand[2]; } menu;
 static int number;  // Of the level whose page is open.
+static bool turning = false;  // The next song is a 360 degree one.
 static void set_key(void* at_, int level) {
     static Object* characteristic = nullptr;
     if (!characteristic) characteristic = new_object(cls("BeatmapCharacteristicSO")), at<Text*>(characteristic, field("BeatmapCharacteristicSO", "_serializedName")) = new_text("Standard");
+    at<bool>(characteristic, field("BeatmapCharacteristicSO", "_containsRotationEvents")) = turning;
     at<Object*>(at_, 0) = characteristic, at<int>(at_, 8) = 3, at<Text*>(at_, 0x10) = new_text("custom/level_" + std::to_string(level));
 }
 static void open_level(int level) { number = level, set_key(&at<char>(menu.view, field(VIEW, "<beatmapKey>k__BackingField")), level), call(VIEW, "RefreshContent", menu.view); }
@@ -526,13 +528,14 @@ static V3 swing(int hand, float t) { return {(hand ? 0.3f : -0.3f) + 0.2f * sinf
 static float songTime() { return at<float>(song.clock, field(ATSC, "_songTime")); }
 static void start_song(int level, bool practice = false) {
     // As in the game: first the choice of what to load, then the menu is only hidden, then the scene.
-    song.setup = new_object(cls("StandardLevelScenesTransitionSetupDataSO"));
+    static Object* setup = born(new_object(cls("StandardLevelScenesTransitionSetupDataSO")), "StandardLevelScenesTransitionSetupData");  // There is only one.
+    song.setup = setup;
     const char* SETUP = "StandardLevelScenesTransitionSetupDataSO";
     set_key(&at<char>(song.setup, field(SETUP, "<beatmapKey>k__BackingField")), level);
     Object *modifiers = new_object(cls("GameplayModifiers")), *settings = new_object(cls("PlayerSpecificSettings"));
     at<uint8_t>(modifiers, 0x14) = 1, at<float>(settings, field("PlayerSpecificSettings", "_playerHeight")) = 1.8f;
     at<Object*>(song.setup, field(SETUP, "<gameplayModifiers>k__BackingField")) = modifiers;
-    if (practice) at<Object*>(song.setup, field(SETUP, "<practiceSettings>k__BackingField")) = settings;
+    at<Object*>(song.setup, field(SETUP, "<practiceSettings>k__BackingField")) = practice ? settings : nullptr;
     call(SETUP, "InitAndSetupScenes", song.setup, settings, (void*)nullptr, false);
     n(menu.root).active = false;
     song.root = make("Song");
@@ -673,11 +676,55 @@ static void check_switches() {
     }
 }
 
+static void write(const string& path, const string& data) {
+    FILE* f = fopen((root + path).c_str(), "wb");
+    need(f && fwrite(data.data(), 1, data.size(), f) == data.size()), fclose(f);
+}
+// The number of materials tells the stages apart: which one is used is only in the log.
+static string stage_of_song(int level) {
+    logText.clear();
+    start_song(level);
+    for (int i = 0; i < 10; ++i) song_frame();
+    const bool shown = child(child(song.root, "Environment"), "CustomModel");
+    end_song(0);
+    for (int i = 0; i < 10; ++i) menu_frame();
+    const size_t at_ = logText.find("stage is ");
+    need(shown == (at_ != string::npos));
+    return shown ? logText.substr(at_ + 9, logText.find('\n', at_) - at_ - 9) : "";
+}
+static bool menu_has_stage() { return below(child(child(menu.root, "MenuEnvironmentManager"), "DefaultMenuEnvironment"), "CustomModel"); }
+// As on PC: one stage for songs, one for the menu, one for songs that turn, and maps that ask for one.
+static void stages() {
+    const string folder = "/data/orbeats/models/stages/", list = "/data/orbeats/songs/stages.txt";
+    write(folder + "wide.bsm", file(folder + "test.bsm")), write(folder + "asked.bsm", file(folder + "test.bsm"));
+    mkdir((root + "/data/orbeats/songs").c_str(), 0777);
+    open_mod("Custom models");
+    need(step("Stage in songs", -1) == "wide" && stage_of_song(1) == "wide" && menu_has_stage());
+    need(step("Stage in the menu") == "(Default)" && stage_of_song(1) == "wide" && !menu_has_stage());
+    need(step("Stage in the menu", -1) == "As in songs" && step("Stage in the menu", -1) == "wide" && step("Stage in the menu", -1) == "test");
+    need(stage_of_song(1) == "wide" && menu_has_stage() && stage_of_song(1) == "wide" && menu_has_stage());  // Its parts are loaded again every time.
+    turning = true;
+    need(stage_of_song(1) == "wide" && step("Stage in 90 and 360 degree songs", -1) == "wide" && step("Stage in 90 and 360 degree songs", -1) == "test" && stage_of_song(1) == "test");
+    write(list, "custom/level_11 nothing\ncustom/level_1 asked\ncustom/level_2 gone\n");
+    need(stage_of_song(1) == "asked" && stage_of_song(2) == "test" && stage_of_song(11) == "test");
+    turning = false;
+    need(stage_of_song(1) == "asked" && stage_of_song(2) == "wide" && file("/data/orbeats/chosen/stages.txt") == "test\ntest\n");
+    need(step("Stage in songs") == "Default" && stage_of_song(3).empty() && step("Stage in songs") == "(Random)");
+    std::map<string, int> seen;
+    for (int i = 0; i < 60; ++i) ++seen[stage_of_song(3)];
+    need(seen.size() == 3 && seen.count("wide") && seen.count("test") && seen.count("asked"));
+    need(step("Stage in songs", -1) == "Default" && step("Stage in the menu", -1) == "asked" && step("Stage in the menu", -1) == "(Random)" && step("Stage in the menu", -1) == "(Default)" && step("Stage in the menu", -1) == "As in songs");
+    need(step("Stage in 90 and 360 degree songs", -1) == "asked" && step("Stage in 90 and 360 degree songs", -1) == "(Random)" && step("Stage in 90 and 360 degree songs", -1) == "(Default)" &&
+         step("Stage in 90 and 360 degree songs", -1) == "As in songs");
+    for (const string& name : {folder + "wide.bsm", folder + "asked.bsm", list}) unlink((root + name).c_str());
+    open_mod("Back");
+}
+
 static void one_evening(int level) {
     check_switches();
     // Everything on the page.
     open_mod("Custom models");
-    need(step("Sabers") == "test-fx" && step("Stage") == "test" && step("Character") == "test-body" && step("Character") == "None" && step("Character", -1) == "test-body");
+    need(step("Sabers") == "test-fx" && step("Stage in songs") == "(Random)" && step("Stage in songs") == "test" && step("Character") == "test-body" && step("Character") == "None" && step("Character", -1) == "test-body");
     need(!flip("See your body") && flip("See your body"));
     need(file("/data/orbeats/chosen/models.txt") == "test-fx\ntest\n" && file("/data/orbeats/chosen/character.txt") == "test-body\n\n");
     for (int i = 0; i < 10; ++i) menu_frame();
@@ -726,7 +773,7 @@ static void one_evening(int level) {
     for (int i = 0; i < 10; ++i) menu_frame();
 
     // Everything back to how the game has it.
-    open_mod("Custom models"), need(step("Sabers") == "Default" && step("Stage") == "Default" && step("Character") == "None"), open_mod("Back");
+    open_mod("Custom models"), need(step("Sabers") == "Default" && step("Stage in songs") == "Default" && step("Character") == "None"), open_mod("Back");
     open_mod("TV camera"), need(step("TV in songs") == "Headset view" && step("TV in songs") == "First person"), open_mod("Back");
     open_mod("Replays"), need(step("Watch replays in") == "First person"), open_mod("Back");
     for (int i = 0; i < 10; ++i) menu_frame();
@@ -770,6 +817,9 @@ int main(int argc, char** argv) {
             need(exists("/data/orbeats/camera/First person.json") && exists("/data/orbeats/replays"));
             size_t kept[6];
             for (int i = 0; i < 6; ++i) one_evening(10 * i), kept[i] = handles.size();
+            stages();
+            const size_t once = handles.size();
+            stages(), stages(), need(handles.size() == once);
             need(kept[1] == kept[5] && originals > 0);  // Nothing is held longer with every song.
         }
         // Then anything, in any order. Now and then the game makes new menus.

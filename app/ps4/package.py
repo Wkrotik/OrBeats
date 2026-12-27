@@ -38,8 +38,9 @@ def main():
     a = p.parse_args()
     sdk, out, work = Path(a.sdk).resolve(), Path(a.out).resolve(), APP / "build/package"
     major, minor, patch = map(int, a.version.split("."))
-    version = f"{major + 1:02}.{minor}{patch}"  # The PS4 wants NN.NN, starting at 01.00.
-    assert minor < 10 and patch < 10
+    assert major < 18 and minor < 50 and patch < 10
+    number = 100 + major * 500 + minor * 10 + patch  # The PS4 wants NN.NN, starting at 01.00, and only installs a higher one over an older app.
+    version = f"{number // 100:02}.{number % 100:02}"
     shutil.rmtree(work, ignore_errors=True)
     stage = work / "files"
     for folder in ("assets", "assets/licenses", "sce_sys/about", "sce_module"):

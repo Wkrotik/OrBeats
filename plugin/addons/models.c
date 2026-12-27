@@ -7,6 +7,7 @@
 #include "body.h"
 
 #define CHOICE ORB_CHOSEN "/models.txt"
+#define CHOICE_STAGES ORB_CHOSEN "/stages.txt"
 #define CHOICE_BODY ORB_CHOSEN "/character.txt"
 enum { SABER, STAGE, CHARACTER };
 enum { LAYER_SABER = 12, LAYER_STAGE = 14 };  // the layers of the game's own sabers and stages
@@ -93,7 +94,11 @@ METHODS(X)
     X(handle_colors, "SetSaberGlowColor", "_colorManager") \
     X(cut_saber, "NoteCutInfo", "saberType") \
     X(head_pos, "PlayerTransforms", "_headWorldPos") \
-    X(head_rot, "PlayerTransforms", "_headWorldRot")
+    X(head_rot, "PlayerTransforms", "_headWorldRot") \
+    X(level_key, "StandardLevelScenesTransitionSetupDataSO", "<beatmapKey>k__BackingField") \
+    X(key_kind, "BeatmapKey", "beatmapCharacteristic") \
+    X(key_level, "BeatmapKey", "levelId") \
+    X(kind_turns, "BeatmapCharacteristicSO", "_containsRotationEvents")
 #define X(id, cls, name) static int f_##id;
 FIELDS(X)
 #undef X
@@ -103,7 +108,7 @@ FIELDS(X)
     X(go, "UnityEngine.GameObject") X(filter, "UnityEngine.MeshFilter") X(renderer, "UnityEngine.MeshRenderer") \
     X(controller, "VRController") X(handle_glow, "SetSaberGlowColor") X(menu_env, "MenuEnvironmentManager") X(ring_manager, "TrackLaneRingsManager") X(vec3, "UnityEngine.Vector3") X(vec2, "UnityEngine.Vector2") \
     X(skinned, "UnityEngine.SkinnedMeshRenderer") X(transform, "UnityEngine.Transform") X(matrix, "UnityEngine.Matrix4x4") \
-    X(weight, "UnityEngine.BoneWeight") X(player, "PlayerTransforms") \
+    X(weight, "UnityEngine.BoneWeight") X(player, "PlayerTransforms") X(setup, "StandardLevelScenesTransitionSetupDataSO") \
     X(color32, "UnityEngine.Color32") X(int, "System.Int32") X(byte, "System.Byte") X(string, "System.String")
 #define X(id, cls) static BsClass *k_##id;
 CLASSES(X)
@@ -135,10 +140,15 @@ static void *component_children(void *component, BsClass *k) {
 
 static struct bs_pick g_pick[3] = {
     { .folder = ORB_SABERS, .ending = ".bsm", .none = ORB_DEFAULT },
-    { .folder = ORB_STAGES, .ending = ".bsm", .none = ORB_DEFAULT },
+    { .folder = ORB_STAGES, .ending = ".bsm", .none = ORB_DEFAULT, .more = { ORB_ANY_STAGE } },
     { .folder = ORB_CHARACTERS, .ending = ".bsm", .none = ORB_NO_CHARACTER },
 };
 static struct bs_pick g_unseen;  // not a file: "hidden" when the headset does not show the character
+
+// As on PC, there can be another stage in the menu and in songs that turn the player around.
+static struct bs_pick g_stage_menu = { .folder = ORB_STAGES, .ending = ".bsm", .none = ORB_AS_IN_SONGS, .more = { ORB_NO_STAGE, ORB_ANY_STAGE } };
+static struct bs_pick g_stage_turn = { .folder = ORB_STAGES, .ending = ".bsm", .none = ORB_AS_IN_SONGS, .more = { ORB_NO_STAGE, ORB_ANY_STAGE } };
+static char g_stage_now[BS_NAME];  // The one for where the player is. Empty: the game's own.
 
 static void saber_value(char *out, size_t size) { bs_pick_value(&g_pick[SABER], out, size); }
 static void stage_value(char *out, size_t size) { bs_pick_value(&g_pick[STAGE], out, size); }
@@ -150,6 +160,15 @@ static void step(int what, int direction) {
 }
 static void saber_step(int direction) { step(SABER, direction); }
 static void stage_step(int direction) { step(STAGE, direction); }
+static void stages_step(struct bs_pick *p, int direction) {
+    bs_pick_step(p, direction);
+    bs_picks_save(CHOICE_STAGES, &g_stage_menu, &g_stage_turn);
+    g_menu_wait = 2;
+}
+static void menu_stage_value(char *out, size_t size) { bs_pick_value(&g_stage_menu, out, size); }
+static void menu_stage_step(int direction) { stages_step(&g_stage_menu, direction); }
+static void turn_stage_value(char *out, size_t size) { bs_pick_value(&g_stage_turn, out, size); }
+static void turn_stage_step(int direction) { stages_step(&g_stage_turn, direction); }
 static void character_remove(void);
 static void character_value(char *out, size_t size) { bs_pick_value(&g_pick[CHARACTER], out, size); }
 static void character_step(int direction) {
@@ -164,6 +183,7 @@ static void seen_step(int direction) {
     character_step(0);
 }
 BS_SETTINGS(models_settings, ORB_MOD_MODELS, { ORB_SABERS_ROW, saber_value, saber_step, false }, { ORB_STAGE_ROW, stage_value, stage_step, false },
+            { ORB_MENU_STAGE_ROW, menu_stage_value, menu_stage_step, false }, { ORB_TURN_STAGE_ROW, turn_stage_value, turn_stage_step, false },
             { ORB_CHARACTER_ROW, character_value, character_step, false }, { ORB_BODY_ROW, seen_value, seen_step, true });
 
 // ---------------------------------------------------------------- models
@@ -178,6 +198,7 @@ struct model {
     int nkept;
 };
 static struct model g_model[3];
+static unsigned g_stage_loads;  // The menu keeps its stage during a song. When another one was loaded, its parts are gone.
 
 // Keeps an object when the game changes scenes.
 static void *keep(struct model *m, void *obj) {
@@ -308,12 +329,14 @@ static void sabers_remove(void);
 // The chosen model, or NULL for the game's own. The file is mapped, because the game's own heap is nearly full.
 static struct model *chosen(int what) {
     struct model *m = &g_model[what];
-    if (!g_pick[what].now[0]) return NULL;
-    if (!strcmp(m->name, g_pick[what].now)) return m;
+    const char *now = what == STAGE ? g_stage_now : g_pick[what].now;
+    if (!now[0]) return NULL;
+    if (!strcmp(m->name, now)) return m;
+    if (what == STAGE) g_stage_loads++;
     if (what == SABER) sabers_remove();
     model_free(m);
     char path[160];
-    snprintf(path, sizeof(path), "%s/%s.bsm", g_pick[what].folder, g_pick[what].now);
+    snprintf(path, sizeof(path), "%s/%s.bsm", g_pick[what].folder, now);
     int fd = sceKernelOpen(path, 0, 0);
     int64_t size = fd < 0 ? -1 : sceKernelLseek(fd, 0, 2);
     const char *wrong = fd < 0 ? "cannot open it" : size <= 0 || size > 64 << 20 ? "empty, or larger than 64 MB" : NULL;
@@ -329,7 +352,7 @@ static struct model *chosen(int what) {
     }
     if (fd >= 0) sceKernelClose(fd);
     if (wrong) { bs_log("NOT USED %s: %s", path, wrong); model_free(m); return NULL; }
-    strcpy(m->name, g_pick[what].now);
+    strcpy(m->name, now);
     bs_log("loaded %s: %u textures, %u materials, %u meshes, %u effects", path, m->b.ntex, m->b.nmat, m->b.nmesh, m->b.nfx);
     return m;
 }
@@ -670,8 +693,51 @@ static void stage_colors(void *lights) {
 
 static void *stage_of(void *lights) { return CALL(tr_get_parent, void *, (void *), CALL(comp_tr, void *, (void *), lights)); }
 
+// What the map asks for. False when it asks for nothing, or that stage is not there.
+static bool stage_of_map(void *level, char out[BS_NAME]) {
+    static char text[32768];
+    char id[96], path[192];
+    int n = 0;
+    if (!level || !bs_read_text(ORB_MAP_STAGES, text, sizeof(text))) return false;
+    for (int len = BS_FIELD(int, level, 0x10); n < len && n < (int)sizeof(id) - 2; n++) id[n] = (char)BS_FIELD(uint16_t, level, 0x14 + 2 * n);
+    if (!n) return false;
+    id[n++] = ' ', id[n] = 0;
+    for (char *line = text; line && *line; line = strchr(line, '\n'), line += line != NULL) {
+        if (strncmp(line, id, (size_t)n)) continue;
+        size_t len = strcspn(line + n, "\n");
+        if (!len || len >= BS_NAME) return false;
+        memcpy(out, line + n, len);
+        out[len] = 0;
+        snprintf(path, sizeof(path), ORB_STAGES "/%s.bsm", out);
+        int fd = sceKernelOpen(path, 0, 0);
+        if (fd < 0) { bs_log("this map asks for the stage %s, which is not installed", out); return false; }
+        sceKernelClose(fd);
+        return true;
+    }
+    return false;
+}
+
+// Follows CustomPlatforms: what a map asks for comes first, then the choice for this kind of song.
+static void stage_choose(bool song) {
+    struct bs_pick *p = song ? &g_pick[STAGE] : &g_stage_menu;
+    char asked[BS_NAME];
+    void *all = song ? CALL(all_of_type, void *, (void *), type_of(k_setup)) : NULL;
+    for (int i = 0; i < array_len(all); i++) {
+        char *key = &BS_FIELD(char, ITEMS(void *, all)[i], f_level_key);  // offsets of a struct count its object header
+        void *kind = BS_FIELD(void *, key, f_key_kind - 0x10), *level = BS_FIELD(void *, key, f_key_level - 0x10);
+        if (!kind || !level) continue;
+        if (stage_of_map(level, asked)) { strcpy(g_stage_now, asked); return; }
+        if (BS_FIELD(bool, kind, f_kind_turns)) p = &g_stage_turn;
+        break;
+    }
+    if (!p->now[0]) p = &g_pick[STAGE];  // "As in songs"
+    if (!strcmp(p->now, ORB_ANY_STAGE)) { if (!bs_pick_any(p, g_stage_now)) g_stage_now[0] = 0; }
+    else strcpy(g_stage_now, strcmp(p->now, ORB_NO_STAGE) ? p->now : "");
+}
+
 static void stage_start(void *lights) {
     void *env = stage_of(lights);
+    stage_choose(true);
     struct model *m = chosen(STAGE);
     if (!m) return;
     hide_stage(env, m->b.hide);
@@ -685,6 +751,7 @@ static void stage_start(void *lights) {
 
 static struct held g_menu_env, g_menu_stage;  // the game's menu surroundings, and our stage in them
 static char g_menu_stage_name[BS_NAME];
+static unsigned g_menu_stage_load;
 static uint64_t g_menu_hidden;                // which children of the surroundings are hidden
 
 static void *menu_env(void) {
@@ -703,8 +770,9 @@ static void *menu_env(void) {
 static void menu_stage(void *lights) {
     void *env = menu_env();
     if (!env) return;
+    stage_choose(false);
     struct model *m = chosen(STAGE);
-    if (!m || !bs_alive(g_menu_stage.obj) || strcmp(g_menu_stage_name, m->name)) {
+    if (!m || !bs_alive(g_menu_stage.obj) || strcmp(g_menu_stage_name, m->name) || g_menu_stage_load != g_stage_loads) {
         if (bs_alive(g_menu_stage.obj)) CALL(obj_destroy, void, (void *), CALL(comp_go, void *, (void *), g_menu_stage.obj));
         hold(&g_menu_stage, NULL);
         for (int i = 0, n = CALL(tr_count, int, (void *), env); i < n && i < 64; i++) {
@@ -722,6 +790,7 @@ static void menu_stage(void *lights) {
         if (!m) return;
         hold(&g_menu_stage, show_model(m, env, 0, CALL(go_get_layer, int, (void *), CALL(comp_go, void *, (void *), env))));
         strcpy(g_menu_stage_name, m->name);
+        g_menu_stage_load = g_stage_loads;
         bs_log("menu: stage is %s", m->name);
     }
     for (uint32_t i = 0; i < m->b.nmat; i++)  // the last song has left its colours
@@ -778,6 +847,7 @@ bool models_start(void) {
 #undef X
     if (!ok) return false;
     bs_picks_load(CHOICE_BODY, &g_pick[CHARACTER], &g_unseen);
+    bs_picks_load(CHOICE_STAGES, &g_stage_menu, &g_stage_turn);
     for (int i = 0; i < 3; i++) bs_folder(g_pick[i].folder);
     return bs_hook("NoteCutCoreEffectsSpawner", "SpawnNoteCutEffect", 4, (void *)hk_cut, (void **)&o_cut)
         && bs_hook("SaberModelController", "Init", 3, (void *)hk_saber_init, (void **)&o_saber_init)

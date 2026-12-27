@@ -235,6 +235,43 @@ def test_finished_plugin_with_addons(tmp_path, tmp_path_factory, case, stack):
     assert ("Turned off: Replays." in done.stderr) == (case == "other game") and (tmp_path / "data/orbeats/replays").exists() == (case != "all off")
 
 
+def build_mod(folder, number):
+    """A mod as the mod repository builds it. Its .elf file."""
+    sdk, obj, elf = PLUGIN.parent / ".tools/openorbis/OpenOrbis/PS4Toolchain", folder / f"mod{number}.o", folder / f"mod{number}.elf"
+    if not sdk.exists():
+        pytest.skip("needs the toolkit")
+    subprocess.run(["clang", "--target=x86_64-pc-freebsd12-elf", "-mstackrealign", "-fPIC", "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden", "-isysroot", sdk, "-isystem",
+                    sdk / "include", "-I", PLUGIN / "include", f"-DNUMBER={number}", '-DMOD_VERSION="1.2.3"', "-c", DATA / "sample_mod.c", "-o", obj], check=True)
+    subprocess.run(["ld.lld", "-m", "elf_x86_64", "-pie", "-e", "_init", "--script", PLUGIN / "link.x", "--eh-frame-hdr", f"-L{sdk}/lib", sdk / "lib/crtprx.o", obj, "-lSceLibcInternal", "-lkernel",
+                    "-o", elf], check=True)
+    return elf
+
+
+@pytest.mark.parametrize("addons", [True, False], ids=["with add-ons", "nothing else"])
+def test_finished_plugin_with_separate_mods(tmp_path, tmp_path_factory, addons):
+    """Three mods hook the same method: two run one after the other, and the third one, which does not fit, leaves no trace."""
+    plugin = PLUGIN / "build/orbeats.elf"
+    if not plugin.exists():
+        pytest.skip("not built")
+    game = tmp_path / "data/orbeats"
+    (game / "mods").mkdir(parents=True), (game / "chosen").mkdir()
+    (game / "mods/sample-1.prx").write_text("")  # GoldHEN has loaded it. OrBeats only looks whether there are any.
+    (game / "settings.json").write_text(json.dumps({} if addons else {"mods_page": False, "custom_models": False, "replays": False, "songs": False}))
+    (game / "chosen/mod-sample-1.txt").write_text("loud 1\nsize 2\n")
+    (game / "chosen/mod-sample-2.txt").write_text("size 7\nloud -1\nnothing 1\n\n1\nloud")  # Damaged: the defaults stay.
+    (tmp_path / "functions").write_text("")
+    names = addon_names(tmp_path / "names")
+    with names.open("a") as file:
+        file.write("BombExplosionEffect SpawnExplosion 1\n")
+    mods = [build_mod(tmp_path, n) for n in (1, 2, 3)]
+    done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, "shifted", tmp_path / "functions", names, *mods], capture_output=True, text=True, timeout=30)
+    log = (game / "logs/game.txt").read_text()
+    assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr + log
+    assert "[game] hooks of mods: 1\n" in done.stderr and "Turned off: Sample 3." in done.stderr, done.stderr + log
+    said = [line.split("] ", 1)[1] for line in log.splitlines() if "explosion" in line]
+    assert said == ["[sample-2] explosion at 1 0 1, loud 0, size Medium", "[sample-1] explosion at 1 0 1, loud 1, size Large"] * 3, log
+
+
 # ---- Add-ons inside the game ------------------------------------------------------------------------------
 @pytest.fixture(scope="session")
 def models(tmp_path_factory):

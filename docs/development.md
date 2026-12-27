@@ -59,11 +59,27 @@ descriptions with its own, so they are written out in the code exactly as Beat S
 | `model`, `model_unity`, `model_vrm`, `model_preset`, `unity`, `image` | PC models to `.bsm` files |
 | `library`, `playlists`, `models` | What is installed |
 | `setup`, `home` | The plugin and its updates, and the one folder with everything in it |
-| `settings`, `mod_options` | Switches and choices |
+| `mods`, `plugin_list` | Mods from the mod repository, and GoldHEN's list of plugins |
+| `map_stages`, `chosen_models` | The stages that maps ask for, and the models that are in use |
+| `pictures` | Loads as little of a picture as is needed and keeps a small copy |
+| `settings` | Switches |
 
 In `ui/`, `app` is only the shell with the four sections. Each section is a `Page` of its own, and `kit` has what they share: background work, pictures,
 messages, menus, grids and lists of options. A new section is a new `Page`. A new switch needs a line in `settings.h`, one in `plugin/include/settings.h`,
-and its texts in `plugin/include/mod_list.h`, which the app and the page in the game both use.
+and its texts in `plugin/include/mod_list.h`, which the app and the page in the game both use. The app only turns the parts of OrBeats on and off
+(`INCLUDED` in `ui/mods_page.cpp`); their options belong on the page in the game.
+
+## Separate mods
+
+A mod is a small GoldHEN plugin of its own, so it can be made, updated and removed without OrBeats. `plugin/include/orbeats_mod.h` is everything it needs, with
+an example at the top. The app downloads it to `mods/` and adds it to `plugins.ini`; GoldHEN loads it; `plugin/addons/installed.c` finds it by the name it
+exports, starts it on the game's thread before the first menu, and shows its options on the Mods page.
+
+- Hooks are written only when `start()` has returned true. A mod that doesn't fit the game changes nothing, and the player is told.
+- Mods can hook the same function: the newer hook gets the older one as its original.
+- `struct orb_api` only grows at its end. Anything else is a new `ORB_MOD_SYMBOL`.
+- The app reads `index.json` in the [mod repository](https://github.com/Wkrotik/orbeats-mods), checks every file against its SHA-256, and doesn't offer mods that need a
+  newer OrBeats. `ORBEATS_MOD_SOURCE` points the command-line tool to a folder instead.
 
 ## On the console
 
@@ -75,8 +91,10 @@ Close Beat Saber before you change any of its files. `plugin/include/folders.h` 
 | `settings.json` | All switches of the app and the plugin |
 | `songs/`, `playlists.json` | Installed songs and their list, and your playlists |
 | `models/sabers`, `models/stages`, `models/characters` | `.bsm` files, each with a picture and an `.info` file when it comes from BeatMods |
+| `mods/` | Separate mods: the plugin, its facts and its picture |
 | `camera/`, `replays/` | Views for the TV, and recorded songs |
-| `chosen/` | The chosen models, cameras and view of replays |
+| `chosen/` | The chosen models, cameras and view of replays, and the options of separate mods |
+| `cache/` | Small copies of pictures, at most 100 MB |
 | `logs/` | `app.txt`, `game.txt`, `mods.txt`, `start-times.txt`, and the one before of the first two |
 | Other files | What the app remembers: badge results, pictures of packs, news about versions |
 

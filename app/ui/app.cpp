@@ -1,6 +1,6 @@
 #include "app.h"
 
-#include "pack_cover.h"
+#include "game_files.h"
 
 namespace orb {
 
@@ -11,7 +11,7 @@ App::App()
       sections{{"Maps", &maps}, {"Models", &models}, {"Mods", &mods}, {"Settings", &settings}} {
     upkeep.done = [this](bool fresh) {
         for (Section& s : sections) s.page->reload();
-        worker.run([](Http&) { updatePacks(); }, {});
+        worker.run([](Http&) { updateGame(); }, {});
         if (!ready()) return;
         openSection(0);
         if (fresh) kit.message("OrBeats is ready", "Pick a map and install it, then start Beat Saber. Your songs have a tab of their own in the song selection. If they are missing there, turn on plugins in GoldHEN's settings.", false);
@@ -21,7 +21,7 @@ App::App()
     };
     upkeep.start();
     maps.start();
-    if (ready()) worker.run([](Http&) { updatePacks(); }, {});  // The first start after an update of the app.
+    if (ready()) worker.run([](Http&) { updateGame(); }, {});  // The first start after an update of the app.
 }
 
 bool App::working(bool pictures) { return worker.busy() || quiet.busy() || (pictures && (kit.covers.loading() || page().loading())); }

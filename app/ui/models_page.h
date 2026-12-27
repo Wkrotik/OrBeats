@@ -1,7 +1,7 @@
 // Models: sabers, stages and characters from BeatMods, and the ones on this PS4.
 #pragma once
 #include "kit.h"
-#include "mod_options.h"
+#include "chosen_models.h"
 #include "models.h"
 
 namespace orb {
@@ -56,7 +56,7 @@ private:
     Finder finders[3];
     Grid shelves[3];
     std::vector<OwnModel> own;
-    ModOptions options;
+    ChosenModels chosen;
     std::optional<Detail> detail;
     int focus = 0;
     Step step = Step::None;

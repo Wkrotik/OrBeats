@@ -1,10 +1,12 @@
-// run_plugin <orbeats.elf> <root folder> [straight|shifted] [functions] [names]
+// run_plugin <orbeats.elf> <root folder> [straight|shifted] [functions] [names] [mods...]
 // functions: lines with the address and the first bytes of the game functions that the mods hook. Each one is called afterwards.
 // names: lines with "class method arguments" for the game's methods that the add-ons hook or call. With them, the game loads its song list, which starts the add-ons.
+// mods: .elf files of mods. They are loaded next to the plugin, which has to find and start them. Afterwards their hooks are called, too.
 // Starts the finished plugin on this computer the way GoldHEN and Beat Saber do, with stand-ins for the system and for the game's code.
 // The other tests run the plugin's source; this one runs what the compiler and the linker made of it. Two things are as on the console:
 // the stack is not aligned when the plugin is started and when other plugins open files (seen in crash reports), and open() begins like the system's own, which saves
 // the vector registers when the caller doesn't say that there are none.
+#include <dirent.h>
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -217,11 +219,13 @@ static void place32(uint64_t rva, uint64_t target) {  // The distance from the e
     int32_t distance = int32_t(int64_t(target) - int64_t(rva + 4));
     memcpy(game + rva, &distance, 4);
 }
-static int m_find(OrbisKernelModule, const char* symbol, void** out) {  // Any il2cpp function: code in the module.
+static void* mod_export(int handle, const char* symbol);
+static int m_find(OrbisKernelModule module, const char* symbol, void** out) {  // Any il2cpp function: code in the module.
     static std::map<string, int> known;
     static int socialScreen = 0;
     static const std::map<string, void*> names = runtime();
     if (!strcmp(symbol, "g_SocialScreenEnabled")) return *out = &socialScreen, 0;
+    if (module >= 200) return (*out = mod_export(module - 200, symbol)) ? 0 : int(0x80020003);
     if (strncmp(symbol, "il2cpp_", 7)) return int(0x80020003);
     int at = 0x1000 + 32 * known.emplace(symbol, int(known.size())).first->second;
     *out = game + at;
@@ -274,38 +278,42 @@ static int memory_free_at(long, long, size_t, long* at, size_t* size) { return *
 static int neo() { return 0; }
 static int offline() { return int(0x80410101); }
 
+static int k_list(int fd, char* out, int) {  // One entry a call, in the PS4's form.
+    static std::map<int, DIR*> open_;
+    DIR*& d = open_.emplace(fd, nullptr).first->second;
+    if (!d) d = fdopendir(dup(fd));
+    dirent* e = d ? readdir(d) : nullptr;
+    if (!e) return d ? closedir(d) : 0, open_.erase(fd), 0;
+    const int length = int(strlen(e->d_name)), size = (8 + length + 4) & ~3;
+    memset(out, 0, size_t(size)), out[4] = char(size), out[5] = char(size >> 8), out[7] = char(length), strcpy(out + 8, e->d_name);
+    return size;
+}
+
 #define F(name, function) {name, reinterpret_cast<void*>(function)}
 static const std::map<string, void*> SYSTEM{
     F("open", ps4_open), F("sceKernelOpen", ps4_kernel_open), F("sceKernelRead", k_read), F("sceKernelWrite", k_write), F("sceKernelClose", k_close), F("sceKernelFchmod", k_fchmod),
     F("sceKernelMkdir", k_mkdir), F("sceKernelChmod", k_chmod), F("sceKernelRename", k_rename), F("sceKernelUnlink", k_unlink), F("sceKernelStat", k_stat), F("sceKernelUsleep", k_usleep), F("sceKernelGetProcessTime", k_time),
-    F("sceKernelMmap", k_map), F("sceKernelMunmap", k_unmap), F("sceKernelMprotect", k_protect), F("sceKernelSendNotificationRequest", k_notify), F("sceKernelGetModuleList", m_list),
+    F("sceKernelGetdents", k_list), F("sceKernelMmap", k_map), F("sceKernelMunmap", k_unmap), F("sceKernelMprotect", k_protect), F("sceKernelSendNotificationRequest", k_notify), F("sceKernelGetModuleList", m_list),
     F("sceKernelGetModuleInfo", m_info), F("sceKernelDlsym", m_find), F("sceKernelQueryMemoryProtection", m_memory), F("scePthreadCreate", t_create), F("scePthreadJoin", t_join),
     F("scePthreadMutexInit", lock_init), F("scePthreadMutexLock", lock_take), F("scePthreadMutexUnlock", lock_give), F("sceKernelGetDirectMemorySize", memory_size),
     F("sceKernelAvailableFlexibleMemorySize", memory_free), F("sceKernelAvailableDirectMemorySize", memory_free_at), F("sceKernelIsNeoMode", neo), F("scePthreadSelf", pthread_self)};
 
-static void crashed(int signal, siginfo_t*, void* context) {
-    auto* c = static_cast<ucontext_t*>(context);
-    auto rip = c->uc_mcontext.gregs[REG_RIP];
-    fprintf(stderr, "signal %d in %s, plugin address 0x%llx\n", signal, rip >= (long long)ps4_open && rip < (long long)ps4_kernel_open ? "open()" : "the plugin or the system",
-            rip - reinterpret_cast<long long>(base));
-    auto* stack = reinterpret_cast<long long*>(c->uc_mcontext.gregs[REG_RSP]);
-    for (int i = 0, shown = 0; i < 4000 && shown < 8; ++i)
-        if (long long a = stack[i] - reinterpret_cast<long long>(base); a > 0 && a < long(span)) fprintf(stderr, "  0x%llx\n", a), ++shown;
-    _exit(4);
-}
-static int check(bool good, const char* what) { return good ? 0 : (fprintf(stderr, "wrong: %s\n", what), 1); }
-
-int main(int argc, char** argv) {
-    if (argc < 3) return 2;
-    root = argv[2];
-    gameThread = pthread_self();
-    std::ifstream in(argv[1], std::ios::binary);
+// ---- Loading a finished plugin, as the system does ----
+struct Module {
+    char* base;
+    size_t span;
+    std::map<long, unsigned long> d;
+    std::map<string, void*> exports;
+};
+static Module load(const char* path) {
+    std::ifstream in(path, std::ios::binary);
     string file(std::istreambuf_iterator<char>(in), {});
     auto* head = reinterpret_cast<Elf64_Ehdr*>(file.data());
     auto* parts = reinterpret_cast<Elf64_Phdr*>(file.data() + head->e_phoff);
+    size_t span = 0;
     for (int i = 0; i < head->e_phnum; ++i)
         if (parts[i].p_type == PT_LOAD) span = std::max<size_t>(span, (parts[i].p_vaddr + parts[i].p_memsz + 0x3FFF) & ~0x3FFFul);
-    base = static_cast<char*>(mmap(nullptr, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    char* base = static_cast<char*>(mmap(nullptr, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     Elf64_Dyn* dynamic = nullptr;
     for (int i = 0; i < head->e_phnum; ++i) {
         if (parts[i].p_type == PT_LOAD) memcpy(base + parts[i].p_vaddr, file.data() + parts[i].p_offset, parts[i].p_filesz);
@@ -334,6 +342,42 @@ int main(int argc, char** argv) {
         }
     for (int i = 0; i < head->e_phnum; ++i)
         if (parts[i].p_type == PT_LOAD && parts[i].p_flags & PF_X) mprotect(base + parts[i].p_vaddr, (parts[i].p_memsz + 0x3FFF) & ~0x3FFFul, PROT_READ | PROT_EXEC);
+    Module out{base, span, d, {}};
+    auto* sections = reinterpret_cast<Elf64_Shdr*>(file.data() + head->e_shoff);  // create-fself makes the exports from the global symbols.
+    for (int i = 0; i < head->e_shnum; ++i)
+        if (sections[i].sh_type == SHT_SYMTAB)
+            for (auto* y = reinterpret_cast<Elf64_Sym*>(file.data() + sections[i].sh_offset), *end = y + sections[i].sh_size / sizeof *y; y < end; ++y)
+                if (ELF64_ST_BIND(y->st_info) == STB_GLOBAL && y->st_shndx && ELF64_ST_VISIBILITY(y->st_other) == STV_DEFAULT)
+                    out.exports[file.data() + sections[sections[i].sh_link].sh_offset + y->st_name] = base + y->st_value;
+    return out;
+}
+
+static std::vector<Module> mods;  // Their handles are 200 and up.
+static void* mod_export(int handle, const char* symbol) {
+    if (handle >= int(mods.size())) return nullptr;
+    auto found = mods[size_t(handle)].exports.find(symbol);
+    return found == mods[size_t(handle)].exports.end() ? nullptr : found->second;
+}
+
+static void crashed(int signal, siginfo_t*, void* context) {
+    auto* c = static_cast<ucontext_t*>(context);
+    auto rip = c->uc_mcontext.gregs[REG_RIP];
+    fprintf(stderr, "signal %d in %s, plugin address 0x%llx\n", signal, rip >= (long long)ps4_open && rip < (long long)ps4_kernel_open ? "open()" : "the plugin or the system",
+            rip - reinterpret_cast<long long>(base));
+    auto* stack = reinterpret_cast<long long*>(c->uc_mcontext.gregs[REG_RSP]);
+    for (int i = 0, shown = 0; i < 4000 && shown < 8; ++i)
+        if (long long a = stack[i] - reinterpret_cast<long long>(base); a > 0 && a < long(span)) fprintf(stderr, "  0x%llx\n", a), ++shown;
+    _exit(4);
+}
+static int check(bool good, const char* what) { return good ? 0 : (fprintf(stderr, "wrong: %s\n", what), 1); }
+
+int main(int argc, char** argv) {
+    if (argc < 3) return 2;
+    root = argv[2];
+    gameThread = pthread_self();
+    const Module plugin = load(argv[1]);
+    base = plugin.base, span = plugin.span;
+    for (int i = 6; i < argc; ++i) mods.push_back(load(argv[i]));
     make_game();
     if (argc > 4) make_mod_functions(argv[4]);
     if (argc > 5) make_names(argv[5]);
@@ -350,7 +394,7 @@ int main(int argc, char** argv) {
     auto start = argc > 3 && !strcmp(argv[3], "straight") ? start_straight : start_shifted;
     unsigned char before[32], after[32];
     memcpy(before, reinterpret_cast<void*>(ps4_open), sizeof before);
-    fprintf(stderr, "[system] start: %d\n", int(start(base + d[DT_INIT])));
+    fprintf(stderr, "[system] start: %d\n", int(start(base + plugin.d.at(DT_INIT))));
     int wrong = check(memcmp(before, reinterpret_cast<void*>(ps4_open), 14), "open() is not hooked");
     // Other plugins and the game open files before and after the game's code is there. Before that, it can be many.
     mkdir(at("/app0").c_str(), 0777);
@@ -371,6 +415,23 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 2 && !named.empty(); ++i) reinterpret_cast<void (*)(void*, void*)>(game + 0x986e00)(nullptr, nullptr);
     int addons = 0;
     for (size_t i = 0; i < named.size(); ++i) addons += game[NAMED + 64 * i] == 0xff;
+    if (!mods.empty()) {  // Every hook of a mod is called. The add-ons need real objects for that, so their functions are left out.
+        static void* object[8192];
+        for (void*& part : object) part = object;
+        int asked = 0;
+        for (size_t i = 0; i < named.size(); ++i) {
+            unsigned char* at = game + NAMED + 64 * i;
+            uint64_t to;
+            memcpy(&to, at + 6, 8);
+            const bool ours = at[0] == 0xff && std::any_of(mods.begin(), mods.end(), [&](const Module& m) { return to - uint64_t(m.base) < m.span; });
+            if (!ours) continue;
+            for (int n = 0; n < 3; ++n)
+                reinterpret_cast<void* (*)(void*, void*, long, long, long, long, float, float, float, float, float, float, float, float, void*, void*, void*, void*, void*, void*)>(at)(
+                    object, object, 1, 0, 0, 0, 1, 1, 10, 1, 1, 1, 1, 1, object, object, object, object, object, object);
+            ++asked;
+        }
+        fprintf(stderr, "[game] hooks of mods: %d\n", asked);
+    }
     fprintf(stderr, "[game] add-ons: %d functions, TV screen %d\n", addons, 1 - game[0x5F89A7 + 14 + 0x100]);
     int hooked = 0, called = 0;
     static void* object[8192];  // Every part of it points to itself.
@@ -383,7 +444,7 @@ int main(int argc, char** argv) {
             ++hooked, called += *calls() == before + 1;
         }
     fprintf(stderr, "[game] mods: %d functions, %d of them reached\n", hooked, called);
-    fprintf(stderr, "[system] stop: %d\n", int(start(base + d[DT_FINI])));
+    fprintf(stderr, "[system] stop: %d\n", int(start(base + plugin.d.at(DT_FINI))));
     memcpy(after, game + 0x986e00, 1);
     wrong += check(after[0] == 0x55 && game[BsdAdditive::kFromResultRva] == 0x55, "the game's code is not restored");
     wrong += check(!locks, "a lock is still taken");

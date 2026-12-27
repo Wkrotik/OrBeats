@@ -112,7 +112,7 @@ static bool checkCommon(const std::string& name, const std::string& key, const V
         if (!value.array() || value.items().size() > 1000) throw Refuse("invalid descriptive message list: " + key);
         for (const Value& v : value.items()) checkText(key, v);
     } else if (name == "customEnvironment" || name == "customEnvironmentHash") {
-        if (!value.is("")) refuseCustom(key);
+        checkText(key, value);  // A stage from CustomPlatforms. See map_stages.h.
     } else if (name == "editorOffset" || name == "editorOldOffset") {
         if (!value.finite()) refuseCustom(key);
     } else {

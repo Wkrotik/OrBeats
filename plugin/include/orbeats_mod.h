@@ -1,0 +1,69 @@
+// Everything a mod for OrBeats needs. A mod is a small GoldHEN plugin that exports one `struct orb_mod`. OrBeats finds it, starts it on the game's
+// thread before the first menu, and gives it the functions below, so a mod has no code of its own for names, hooks, files or menus.
+//
+//     static void (*o_explosion)(void *self, struct vec3 at, const void *method);
+//     static void hk_explosion(void *self, struct vec3 at, const void *method) { if (!orb_on(&bombs)) o_explosion(self, at, method); }
+//
+//     ORB_SWITCH(bombs, "Hide bomb explosions", true)
+//     static bool start(void) { return orb->hook("BombExplosionEffect", "SpawnExplosion", 1, (void *)hk_explosion, (void **)&o_explosion); }
+//     ORB_MOD("Example", start, &bombs)
+//
+// Rules: a mod does nothing outside start() and its hooks. start() returns false when something is missing; then none of its hooks are written.
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+// ---- What OrBeats offers. New functions are only ever added at the end, and `size` tells which ones are there.
+struct orb_api {
+    uint32_t size;
+    void (*log)(const char *id, const char *line);                 // Use orb_log().
+    void *(*class_named)(const char *path);                        // "Namespace.Class", or "Namespace.Class/Nested". NULL when missing, as below.
+    int (*field)(const char *cls, const char *name);               // The offset of a field in an object, or -1.
+    const void *(*method)(const char *cls, const char *name, unsigned arguments);  // The only method with this name and number of arguments.
+    // Calls of a game method go to `hook` instead: (self, arguments..., method), without self for a static one. *original is the game's own code, or
+    // the hook of another mod. Only in start().
+    bool (*hook)(const char *cls, const char *name, unsigned arguments, void *hook, void **original);
+    void *(*runtime)(const char *name);                            // A function of the IL2CPP runtime, such as "il2cpp_string_new".
+};
+
+// ---- Options. OrBeats shows them on its Mods page in the game and saves them. A change counts at once.
+struct orb_option {
+    const char *key, *name;
+    const char *const *values;  // NULL for a switch.
+    int count;                  // Of the values; 2 for a switch.
+    int now;                    // The default, then what the player chose: a number of a value, or 0 and 1.
+};
+#define ORB_SWITCH(id, label, normal) static struct orb_option id = { #id, label, NULL, 2, normal };
+#define ORB_CHOICE(id, label, normal, ...) \
+    static const char *const id##_values[] = { __VA_ARGS__ }; \
+    static struct orb_option id = { #id, label, id##_values, sizeof(id##_values) / sizeof(*id##_values), normal };
+
+// ---- The mod
+#define ORB_MOD_MARK "orbeats-mod-1"
+#define ORB_MOD_SYMBOL "orbeats_mod_v1"
+enum { ORB_MOST_OPTIONS = 7 };
+struct orb_mod {
+    char mark[16];
+    const char *id, *name, *version;
+    bool (*start)(void);
+    const struct orb_api **api;                     // OrBeats fills it in before start().
+    struct orb_option *option[ORB_MOST_OPTIONS + 1];  // NULL after the last one.
+};
+#define ORB_MOD(name_, start_, ...) \
+    __attribute__((visibility("default"))) int module_start(size_t size, const void *args) { (void)size, (void)args; return 0; }  /* The system wants to call these. */ \
+    __attribute__((visibility("default"))) int module_stop(size_t size, const void *args) { (void)size, (void)args; return 0; } \
+    __attribute__((visibility("default"))) const struct orb_mod orbeats_mod_v1 = { ORB_MOD_MARK, MOD_ID, name_, MOD_VERSION, start_, &orb, { __VA_ARGS__ } };
+#ifdef MOD_ID  // Set by the build of a mod, together with MOD_VERSION.
+static const struct orb_api *orb;
+static inline void orb_log(const char *line) { orb->log(MOD_ID, line); }  // To /data/orbeats/logs/game.txt.
+static inline bool orb_on(const struct orb_option *o) { return o->now != 0; }
+#endif
+
+// ---- Shorthands for hooks
+#define ORB_FIELD(type, obj, offset) (*(type *)((char *)(obj) + (offset)))
+#define ORB_CODE(m, ret, ...) ((ret (*)(__VA_ARGS__, const void *))*(void *const *)(m))  // To call a method: ORB_CODE(m, void, void *, float)(self, 1.0f, m)
+struct vec3 { float x, y, z; };
+struct quat { float x, y, z, w; };

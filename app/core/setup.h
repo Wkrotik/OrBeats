@@ -33,8 +33,6 @@ void fetchLatest(Http& http, SetupState& state);    // Reads the newest release'
 
 // Exposed for tests.
 std::string pluginVersion(const Bytes& file);
-Bytes enablePlugin(const Bytes& ini);   // Both keep every other byte.
-Bytes disablePlugin(const Bytes& ini);
 bool isNewer(const std::string& a, const std::string& b);
 
 }  // namespace orb

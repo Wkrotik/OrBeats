@@ -32,7 +32,7 @@
 #define LOG_PATH ORB_LOGS "/game.txt"
 
 // The app looks for these marks to see what a plugin file can do.
-extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1 ORB_SONGS_500 ORB_ADDONS_V1 ORB_HOME_V1";
+extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1 ORB_SONGS_500 ORB_ADDONS_V1 ORB_HOME_V1 ORB_MODS_V1";
 
 static OrBeatsSettings g_settings;
 
@@ -552,7 +552,10 @@ static bool prepare_media(BsdAdditive::Diagnostic* diagnostic) {
 
 // ---- The add-ons ----
 static bool g_songs_ready = false;
-static bool wants_addons() { return g_settings.mods_page || g_settings.custom_models || g_settings.replays || g_settings.camera; }
+static bool wants_addons() {
+    static const bool mods = addons_mods();
+    return mods || g_settings.mods_page || g_settings.custom_models || g_settings.replays || g_settings.camera;
+}
 // On the game's thread, once, when its classes exist and none of the code that gets hooks has run.
 static void start_addons() {
     static bool started = false;

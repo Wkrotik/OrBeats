@@ -23,7 +23,7 @@ static mbedtls_time_t now(mbedtls_time_t* out) {
 // Only the services this app needs, so no reply can send it anywhere else.
 static bool allowed(const std::string& host) {
     return endsWith(host, ".beatsaver.com") || host == "api.github.com" || host == "github.com" || host == "release-assets.githubusercontent.com" ||
-           host == "objects.githubusercontent.com" || host == "beatmods.com";
+           host == "objects.githubusercontent.com" || host == "beatmods.com" || host == "raw.githubusercontent.com";
 }
 
 struct Http::Tls {

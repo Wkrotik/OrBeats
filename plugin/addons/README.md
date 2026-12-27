@@ -1,7 +1,7 @@
 # Add-ons inside the game
 
 A **Mods page** next to the main menu, as on PC and Quest, and what is set there: **custom sabers, stages and characters**, a **camera for the TV**
-and **replays**. The page and the app's Mods section show the same mods with the same names (`include/mod_list.h`). All of them change only what you see: scores and charts stay as they are.
+and **replays**. The names are those of the app's Mods section (`include/mod_list.h`). All of them change only what you see: scores and charts stay as they are.
 
 HyperNfs made them as four separate plugins. Since 0.8.0 they are part of the OrBeats plugin.
 
@@ -11,6 +11,7 @@ HyperNfs made them as four separate plugins. Since 0.8.0 they are part of the Or
 | `base.c`, `base.h` | Starts the add-ons, finds the game's classes, fields and methods by name, hooks methods |
 | `relocate.h` | Moves the start of a game function, so that a hook can still call it |
 | `files.c`, `settings.h` | Choices and small files, and how an add-on offers settings to the Mods page |
+| `installed.c`, `mods.h` | Separate mods from the mod repository: finds and starts them and keeps their options (`include/orbeats_mod.h`) |
 | `page.c` | The Mods page, made of copies of the game's own window, buttons and rows |
 | `models.c`, `bsm.h`, `fx.h`, `body.h` | Custom models: their files, trails and sparks, and a body that follows the head and two hands |
 | `camera.c`, `camera.h`, `json.h` | The camera for the TV |
@@ -31,6 +32,9 @@ Everything is in `/data/orbeats`. Changes on the Mods page are saved at once.
 `.vrm` and ReeSabers presets (`.json`, `.reesaber`), and says what it had to leave out: Unity's particles, animations, swinging hair, moving fingers.
 Trails, motion blur and sparks of ReeSabers presets are close to the original, not the same. The files are in `models/sabers`, `models/stages` and
 `models/characters`, and a new choice shows at once. Models are other people's work, so none are included.
+
+**Stages** follow CustomPlatforms: a stage that the map asks for comes first, then the choice for songs or for 90 and 360 degree songs. The menu has its own.
+Only one stage is in memory, so another one in the menu means a short load after each song.
 
 **Camera.** Off by default, because the second view takes graphics time. Turn on **TV camera** and start the game again. Then
 choose one camera for the menu and one for songs, or **Headset view**. A camera is a file in `camera/` in Camera2's format; `First person` and

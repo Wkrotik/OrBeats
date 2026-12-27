@@ -9,13 +9,13 @@
 </div>
 
 OrBeats is a PS4 app. It finds maps on [BeatSaver](https://beatsaver.com) and models on [BeatMods](https://beatmods.com), converts them and adds them to Beat Saber.
-It also has mods for the game, such as ScoreSaber scores, replays and a camera for the TV.
+It also has mods for the game, from ScoreSaber scores and replays to a mod for a steadier frame rate.
 You don't need a computer, and the game's own songs and DLC stay as they are.
 
 <table>
 <tr>
 <td width="50%"><img src="docs/images/maps.png" alt="Installed songs"><br><sub>Maps, with invented sample songs</sub></td>
-<td width="50%"><img src="docs/images/mods.png" alt="The Mods section with its switches"><br><sub>Mods</sub></td>
+<td width="50%"><img src="docs/images/mods.png" alt="The Mods section"><br><sub>Mods</sub></td>
 </tr>
 </table>
 
@@ -55,9 +55,13 @@ L1 and R1 change the section. The row at the top of a section has its views: pre
 what is missing. Files of your own (`.saber`, `.plat`, `.avatar`, `.vrm`, ReeSabers presets) can be copied to `/data/orbeats/models` over FTP; then open
 them under **Installed** and choose **Convert for the PS4**. Models that are not verified or marked as adult are not shown.
 
-**Mods** has a switch and the options for everything that the plugin does in the game. The **Mods** page left of the game's main menu has the same ones.
+If a map asks for a stage of its own, OrBeats gets it from BeatMods together with the map. In the game, **Mods → Custom models** has separate stages for songs,
+for the menu and for 90 and 360 degree songs, and **(Random)**.
 
-| Mod | What it does |
+**Mods** installs mods for the game from the [mod repository](https://github.com/Wkrotik/orbeats-mods). **Installed** also has the ones that are part of
+OrBeats. You set the options of all of them in the headset, on the **Mods** page left of the game's main menu.
+
+| Part of OrBeats | What it does |
 |---|---|
 | Custom songs | Your songs, in a tab of their own or as a pack next to the game's packs |
 | ScoreSaber | The world's best scores for your songs |
@@ -66,6 +70,7 @@ them under **Installed** and choose **Convert for the PS4**. Models that are not
 | TV camera | A smooth or third-person view for the TV. Off at first, because it can lower the frame rate. |
 | Maps with mods | Plays maps made for Noodle Extensions, Mapping Extensions or Chroma. Off at first: heavy maps can run slowly or crash the game. |
 | Menus | Skips the health warning and hides the shop banner |
+| Mods page | The page in the game with the options |
 
 **PS Move:** hold the Move button and turn your wrist to browse, and pull the trigger to select. Select and Start change the section.
 

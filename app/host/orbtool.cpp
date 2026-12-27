@@ -13,9 +13,12 @@
 #include "check.h"
 #include "image.h"
 #include "library.h"
+#include "map_stages.h"
 #include "models.h"
 #include "model.h"
-#include "pack_cover.h"
+#include "mods.h"
+#include "game_files.h"
+#include "pictures.h"
 #include "platform.h"
 #include "setup.h"
 
@@ -223,7 +226,7 @@ static bool appCommand(const std::vector<std::string>& a) {
     } else if (verb == "remove" && a.size() >= 2) {
         printf("%zu\n", removeSongs({a.begin() + 1, a.end()}));
     } else if (verb == "packs" && a.size() == 1) {
-        updatePacks();
+        updateGame();
         const std::vector<Installed> songs = loadInstalled();
         for (const Pack& p : choosePacks(songs, loadPlaylists(), loadSettings().automaticPacks)) {
             printf("%s | %s |", p.id.c_str(), p.name.c_str());
@@ -244,6 +247,29 @@ static bool appCommand(const std::vector<std::string>& a) {
             if (verb == "remove-models") removeModel(m);
             if (verb == "models") printf("%s\n", writeJson(Object{{"kind", m.kind}, {"file", m.file}, {"name", m.name}, {"author", m.author}, {"id", m.id}, {"converted", m.original.empty()}, {"bytes", int64_t(m.bytes)}, {"missing", texts(m.missing)}}).c_str());
         }
+    } else if (verb == "get-stage" && a.size() == 2) {
+        printf("%d\n", getStage(http, a[1]));
+    } else if (verb == "mods" && a.size() == 1) {
+        for (const ModCard& m : loadMods()) printf("%s | %s | %s\n", m.id.c_str(), m.name.c_str(), m.version.c_str());
+    } else if (verb == "find-mods" && a.size() == 1) {
+        for (const ModCard& m : fetchMods(http)) printf("%s | %s | %s | %d\n", m.id.c_str(), m.name.c_str(), m.version.c_str(), canRun(m));
+    } else if (verb == "add-mod" && a.size() == 2) {
+        for (const ModCard& m : fetchMods(http))
+            if (m.id == a[1]) installMod(http, m, {});
+    } else if (verb == "remove-mod" && a.size() == 2) {
+        removeMod(a[1]);
+    } else if (verb == "picture" && a.size() == 4) {  // Address, size, file: as the app shows it.
+        const int size = std::stoi(a[2]);
+        auto image = keptPicture(a[1], size);
+        printf(image ? "kept\n" : "loaded\n");
+        if (!image) keepPicture(a[1], size, *(image = squareImage(decodeImage(fetchPicture(http, a[1])), size)));
+        writeLocal(a[3], encodePng(*image));
+    } else if (verb == "first-gif" && a.size() == 3) {  // Every shorter start of it has to say that it is not enough.
+        const Bytes file = readLocal(a[1]);
+        const Bytes first = firstGifPicture(file).value();
+        for (size_t n = 0; n + 1 < first.size(); ++n)
+            if (firstGifPicture(std::string_view(file).substr(0, n))) throw Refuse("a cut off picture was taken");
+        writeLocal(a[2], encodePng(decodeImage(first)));
     } else if (verb == "recode" && a.size() == 2) {
         fwrite("same\n", 1, encodeLibrary(decodeLibrary(readLocal(a[1]))) == readLocal(a[1]) ? 5 : 0, stdout);
     } else {
@@ -308,6 +334,7 @@ static void playApp(const std::vector<std::string>& steps) {
 
 int main(int argc, char** argv) {
     std::vector<std::string> a(argv + 1, argv + argc);
+    if (const char* source = getenv("ORBEATS_MOD_SOURCE")) MOD_SOURCE = source;  // A folder with a slash at its end.
     try {
         if (a.size() >= 3 && a[0] == "convert")
             for (size_t i = 2; i < a.size(); ++i) convert(a[i], a[1] == "-" ? "" : a[1]);

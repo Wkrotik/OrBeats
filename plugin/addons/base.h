@@ -67,6 +67,9 @@ BsMethod *bs_method(const char *cls, const char *name, unsigned argc);
 // Sends calls of a game method to `hook`; *original then calls the game's own code. Signature: (self, arguments..., const BsMethod *method); a static
 // method has no self. Only prepares it: the game's code is changed after ..._start() has said true.
 bool bs_hook(const char *cls, const char *name, unsigned argc, void *hook, void **original);
+// The same for mods, which may share a method: when it is hooked already, *original is that other hook.
+bool bs_hook_after_others(const char *cls, const char *name, unsigned argc, void *hook, void **original);
+void *bs_runtime(const char *name);  // An il2cpp_... function by its name.
 
 // Code address of a method, to call it: BS_CODE(m, void, void *, float)(self, 1.0f, m)
 #define BS_CODE(m, ret, ...) ((ret (*)(__VA_ARGS__, const BsMethod *))*(void *const *)(m))

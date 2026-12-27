@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "audio.h"
+#include "pictures.h"
 
 namespace orb {
 
@@ -76,10 +77,12 @@ void Worker::loop() {
 
 // ---- Covers ------------------------------------------------------------------------------------
 
-Covers::Covers() { thread = platform::startThread("orbeats-covers", start, this); }
+Covers::Covers() {
+    for (const char* name : {"orbeats-cover1", "orbeats-cover2", "orbeats-cover3", "orbeats-cover4"}) threads.push_back(platform::startThread(name, start, this));
+}
 Covers::~Covers() {
     stop = true;
-    platform::waitForThread(thread);
+    for (void* thread : threads) platform::waitForThread(thread);
 }
 void* Covers::start(void* self) {
     static_cast<Covers*>(self)->loop();
@@ -110,8 +113,9 @@ void Covers::loop() {
         {
             Locked lock(mutex);
             for (const Key& k : wanted)
-                if (!pictures.count(k)) {
+                if (!pictures.count(k) && !contains(loadingNow, k)) {
                     next = k;
+                    loadingNow.push_back(k);
                     break;
                 }
         }
@@ -121,12 +125,20 @@ void Covers::loop() {
         }
         std::shared_ptr<const Picture> picture;
         try {
-            Bytes file = startsWith(next.first, "https://") ? http.get(next.first, 12 << 20) : platform::readFile(next.first, 12 << 20).value_or("");
-            picture = std::make_shared<Picture>(toPicture(squareImage(decodeImage(file), next.second)));
+            const bool remote = startsWith(next.first, "https://");
+            std::optional<Image> image = remote ? keptPicture(next.first, next.second) : std::nullopt;
+            if (!image) {
+                image = squareImage(decodeImage(remote ? fetchPicture(http, next.first) : platform::readFile(next.first, 12 << 20).value_or("")), next.second);
+                if (remote) keepPicture(next.first, next.second, *image);
+            }
+            picture = std::make_shared<Picture>(toPicture(*image));
+        } catch (const Cancelled&) {
+            return;
         } catch (const std::exception& e) {
             platform::log("no cover for " + next.first + ": " + e.what());
         }
         Locked lock(mutex);
+        loadingNow.erase(std::find(loadingNow.begin(), loadingNow.end(), next));
         pictures[next] = std::move(picture);
         order.push_back(next);
         for (size_t left = order.size(); order.size() > 90 && left--;) {  // About 25 MB.

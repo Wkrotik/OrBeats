@@ -44,6 +44,7 @@ struct Installed {
     std::string mapId, mapHash;        // Empty for songs that did not come from BeatSaver.
     std::string mapper;
     std::vector<std::string> changes;  // What was changed to install it.
+    std::string stage;                 // The name of the custom stage that the map asks for, or empty.
     std::vector<std::string> tags;     // BeatSaver's, such as "rock".
     MapCard card;                      // For the app's pages, with the files on this PS4. Has no `details`.
 };

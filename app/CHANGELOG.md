@@ -1,5 +1,13 @@
 # App changes
 
+## 0.10.0
+
+- **Mods** works like Maps and Models: **Browse** has mods from the mod repository to install, update and remove, and **Installed** what you have. The parts of OrBeats
+  are there, too, and can be turned on and off. Their options are now only on the Mods page in the game.
+- **Pictures** load several at once, animated ones only as far as their first picture, and a small copy stays on the PS4 for the next time.
+- **Maps with a stage of their own** can be installed. OrBeats gets the stage from BeatMods, too.
+- Needs plugin 0.10.0: choose **Update the plugin** when the app asks. Your songs, models and settings stay.
+
 ## 0.9.0
 
 - **New layout** with four sections: Maps, Models, Mods and Settings. Each has its views in one row at the top; press Up to reach it.

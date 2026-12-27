@@ -5,7 +5,7 @@
 
 #include "image.h"
 #include "library.h"
-#include "mod_options.h"
+#include "chosen_models.h"
 #include "platform.h"
 
 namespace orb {
@@ -133,8 +133,8 @@ void removeModel(const OwnModel& model) {
     }
     if (!removeFile(pathOf(model.kind, model.file, ".bsm"))) throw Refuse("The PS4 could not delete " + model.file + ".");
     for (const char* ending : {".info", ".png"}) removeFile(pathOf(model.kind, model.file, ending));
-    ModOptions options = loadModOptions();
-    if (std::string& chosen = options.model(model.kind); chosen == model.file) chosen.clear(), saveModOptions(options);
+    ChosenModels options = loadChosenModels();
+    if (std::string& chosen = options.of(model.kind); chosen == model.file) chosen.clear(), saveChosenModels(options);
 }
 
 }  // namespace orb
