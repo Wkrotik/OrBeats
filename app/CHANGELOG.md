@@ -1,5 +1,11 @@
 # App changes
 
+## 0.13.0
+
+- Update the plugin independently of Manager. Check mod requirements against the installed plugin, not the app.
+- Keep the amber badge and changes list without a second single-map prompt. Only the game chooses active models.
+- Reconvert or reinstall notes and sabers to keep more of their original shading, glow and colour mixes.
+
 ## 0.12.0
 
 - Press Options to select songs, models or mods. Map checks, downloads and conversions can run in parallel.

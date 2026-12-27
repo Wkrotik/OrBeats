@@ -17,14 +17,14 @@ make -C app pkg           # plugin and app -> app/build/OrBeats-<version>.pkg
 make -C app host          # app/build/host/orbtool, with memory checks
 ```
 
-`make pkg` also writes `release-manifest.json`. A release needs three files under the tag `v<version>`: the package, `orbeats.prx` and this
+`make pkg` also writes `release-manifest.json`. A [combined release](independent-updates.md) needs three files under the tag `v<version>`: the package, `orbeats.prx` and this
 manifest. The app looks for newer versions there and checks the plugin's checksum before it installs it.
 
 The pictures come from `icon.svg`: run `app/assets/generate.py` and `plugin/generate_logo.py` after changing it.
 
 ## Test
 
-The tests need `pytest`; `compare_media.py` also needs Pillow, NumPy and FFmpeg.
+Clone [orbeats-mods](https://github.com/Wkrotik/orbeats-mods) beside this checkout for the plugin simulation and map engine tests. Build the host app before running them. The tests need `pytest`; `compare_media.py` also needs Pillow, NumPy and FFmpeg.
 
 | Command | What it checks |
 |---|---|

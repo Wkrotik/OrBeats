@@ -31,7 +31,8 @@ You don't need a computer, and the game's own songs and DLC stay as they are.
 2. Open OrBeats and choose **Install the plugin**.
 3. Pick a map and install it. The next time you start Beat Saber, the song selection has a tab for your songs.
 
-Updating? Install the package, open OrBeats and choose **Update the plugin**. Your songs, models, replays and settings stay.
+Updating from an older Manager? Install the new package, open OrBeats and choose **Update the plugin**. Your songs, models, replays and settings stay.
+Starting with Manager 0.13.0, check **Settings → Updates** for [plugin-only updates](docs/independent-updates.md). For mods, open **Mods → Installed → Update**. Close Beat Saber before making changes.
 
 ## Use
 
@@ -44,7 +45,7 @@ Press **Options** on a song, model or mod list to select several items. Cross to
 | Badge | Meaning |
 |---|---|
 | Green check | **Plays fully.** The map is converted 1:1. |
-| Amber i | **Plays with changes.** Something is left out, for example custom light effects. OrBeats lists every change and asks before it installs the map. |
+| Amber i | **Plays with changes.** Something is left out, for example custom light effects. Check the changes on the map page. Install proceeds without another prompt. |
 | Grey bar | **Not supported.** The map needs mods that you don't have or that the PS4 can't run. These maps are hidden unless you show them in Settings. |
 
 - **Browse** searches BeatSaver by song, artist, mapper or ID. On a map's page, Triangle plays a few seconds of the song.
@@ -52,12 +53,12 @@ Press **Options** on a song, model or mod list to select several items. Cross to
 - **Installed** has your songs, with room for 500. Press Options to select several or all of them, then add them to a playlist or remove them. In the
   game, their tab has one pack with all of them, one for each of your playlists, and automatic ones for new songs and music styles.
 
-**Models** has sabers, stages, characters and notes. Install one and choose **Use in Beat Saber**. Animations and particles come along, but the PS4 can't show everything
+**Models** has sabers, stages, characters and notes. Install one, then choose it in **Beat Saber → Mods → Custom models** for your profile. Animations and particles come along, but the PS4 can't show everything
 that a PC can, and OrBeats says what is missing. Files of your own (`.saber`, `.plat`, `.avatar`, `.vrm`, ReeSabers presets) can be copied to `/data/orbeats/models` over FTP; then open
 them under **Installed** and choose **Convert for the PS4**. Models that are not verified or marked as adult are not shown.
 
 For note blocks, choose **Models → Notes** or copy a `.bloq` file to `/data/orbeats/models/notes` and convert it under **Installed**.
-The choice takes effect in the next song. Notes don’t play animations or particles. Ghost Notes and Disappearing Arrows use the game’s own blocks.
+Reinstall or reconvert older note and saber files for the improved shading and colour mixes in 0.13.0. The choice takes effect in the next song. Notes don’t play animations or particles. Ghost Notes and Disappearing Arrows use the game’s own blocks.
 
 If a map asks for a stage of its own, OrBeats gets it from BeatMods together with the map. In the game, **Mods → Custom models** has separate stages for songs,
 for the menu and for 90 and 360 degree songs, and **(Random)**.
@@ -67,6 +68,8 @@ Mapping Extensions and Chroma for maps that need them, and more. An installed mo
 on the **Mods** page left of the game's main menu. **Installed** also has the three parts of OrBeats itself: custom songs, custom models and the Mods page.
 
 Model choices and mod options follow the PS4 profile that started the game. Installed songs, models and mods are shared. If the profile has no choice yet, OrBeats uses the old shared setting. **Reset to defaults** appears for mods that declare their defaults.
+
+**Replay video (experimental):** update Replays to 1.1.0 or later. In the game, enable **Mods → Replays → Save replays to the Capture Gallery**, then press **Replay** beside Play on a recorded song. Watch to the end and wait for export. This records the TV view during playback; it does not convert old files in the background. [Troubleshooting](https://github.com/Wkrotik/orbeats-mods#replay-video-experimental).
 
 **PS Move:** point at something and pull the trigger. Select and Start change the section.
 

@@ -17,13 +17,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Map engine and simulated game fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Wkrotik/orbeats-mods
+          ref: a5fc4e3e97a719434db7c85e0079d7569c05edc5
+          path: .ci-mods
+          persist-credentials: false
       - name: Tools
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm zstd python3-pytest
           ./setup-tools.sh
       - name: Plugin
-        run: make -C plugin -j4 && make -C plugin check
+        env:
+          ORBEATS_MODS: ${{ github.workspace }}/.ci-mods
+          ORBEATS_SDK: ${{ github.workspace }}/.tools/openorbis/OpenOrbis/PS4Toolchain
+        run: make -C plugin -j4 && make -C app -j4 host && make -C plugin check
       - name: App, and its tests without game files
         run: |
           make -s -C app -j4 host pkg build/run_ps4_program

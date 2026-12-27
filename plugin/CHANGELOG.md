@@ -2,6 +2,10 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.13.0
+
+- Preserve authored accents when applying hand colours. Limit overbright note tints without shifting hue, and keep faint glow separate from surface shading.
+
 ## 0.12.0 — note blocks and profile settings
 
 - Custom models can replace arrows, dots, chains and bombs without changing hitboxes. Restore the original meshes for Ghost Notes and Disappearing Arrows.
