@@ -37,6 +37,8 @@ Updating? Install the package, open OrBeats and choose **Update the plugin**. Yo
 
 L1 and R1 change the section, L2 and R2 its views, for example **Browse** and **Installed**. Circle goes back.
 
+Press **Options** on a song, model or mod list to select several items. Cross toggles one item, Triangle selects or clears all eligible items, and Square opens the action. Circle cancels selection.
+
 **Maps**
 
 | Badge | Meaning |
@@ -47,7 +49,7 @@ L1 and R1 change the section, L2 and R2 its views, for example **Browse** and **
 
 - **Browse** searches BeatSaver by song, artist, mapper or ID. On a map's page, Triangle plays a few seconds of the song.
 - **Playlists** are BeatSaver's: open one and press Square to install all its maps.
-- **Installed** has your songs, with room for 500. Press Square to select several or all of them, then add them to a playlist or remove them. In the
+- **Installed** has your songs, with room for 500. Press Options to select several or all of them, then add them to a playlist or remove them. In the
   game, their tab has one pack with all of them, one for each of your playlists, and automatic ones for new songs and music styles.
 
 **Models** has sabers, stages, characters and notes. Install one and choose **Use in Beat Saber**. Animations and particles come along, but the PS4 can't show everything
@@ -63,6 +65,8 @@ for the menu and for 90 and 360 degree songs, and **(Random)**.
 **Mods** installs mods for the game from the [mod repository](https://github.com/Wkrotik/orbeats-mods): leaderboards, replays, a camera for the TV, Noodle Extensions,
 Mapping Extensions and Chroma for maps that need them, and more. An installed mod is on, and removing it turns it off. You set their options in the headset,
 on the **Mods** page left of the game's main menu. **Installed** also has the three parts of OrBeats itself: custom songs, custom models and the Mods page.
+
+Model choices and mod options follow the PS4 profile that started the game. Installed songs, models and mods are shared. If the profile has no choice yet, OrBeats uses the old shared setting. **Reset to defaults** appears for mods that declare their defaults.
 
 **PS Move:** point at something and pull the trigger. Select and Start change the section.
 

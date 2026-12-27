@@ -1,5 +1,11 @@
 # App changes
 
+## 0.12.0
+
+- Press Options to select songs, models or mods. Map checks, downloads and conversions can run in parallel.
+- Browse, convert and choose `.bloq` note blocks. Model choices follow the PS4 profile; installed files stay shared.
+- Preserve more detail in large meshes and improve texture selection, diffuse colours, cut-outs and particles. Reinstall or reconvert existing models to see the changes.
+
 ## 0.11.0
 
 - The app is called **OrBeats Manager**.

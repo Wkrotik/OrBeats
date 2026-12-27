@@ -2,6 +2,12 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.12.0 — note blocks and profile settings
+
+- Custom models can replace arrows, dots, chains and bombs without changing hitboxes. Restore the original meshes for Ghost Notes and Disappearing Arrows.
+- Keep model choices and mod options per PS4 profile, falling back to shared settings. Reset supported settings from the Mods page.
+- Improve texture filtering on angled surfaces.
+
 ## 0.11.0 — only what OrBeats needs, and models that move
 
 - The leaderboards, replays, TV camera, menu switches and the support for maps with mods are separate mods now, in the mod repository. The plugin keeps your songs, custom
