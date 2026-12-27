@@ -9,7 +9,7 @@
 using namespace BsdAdditive;
 // The game opens a song only when size and checksum are the ones in the list.
 static void check_file(const char* folder,const char* path,size_t bytes,uint64_t fnv){
- char name[600];const char* start=strstr(path,"/additive/");assert(start);snprintf(name,sizeof(name),"%s/%s",folder,start+10);
+ char name[600];const char* start=strstr(path,"/songs/");assert(start);snprintf(name,sizeof(name),"%s/%s",folder,start+7);
  FILE* f=fopen(name,"rb");assert(f);uint64_t hash=UINT64_C(14695981039346656037);size_t all=0;
  static unsigned char part[65536];for(size_t n;(n=fread(part,1,sizeof(part),f));all+=n)hash=probe_fnv_update(hash,part,n);
  fclose(f);assert(all==bytes&&hash==fnv);

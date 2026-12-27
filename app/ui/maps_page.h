@@ -1,0 +1,134 @@
+// Maps: BeatSaver's maps, playlists that people made there, and the installed songs.
+#pragma once
+#include <set>
+
+#include "beatsaver.h"
+#include "kit.h"
+#include "library.h"
+#include "playlists.h"
+
+namespace orb {
+
+inline size_t songBytes(const Entry& e) { return size_t(e.bundle.bytes) + e.cover.bytes + e.preview.bytes; }
+
+class MapsPage : public Page {
+public:
+    explicit MapsPage(Kit& kit);
+    void start();  // Once, when everything is ready to work.
+    void press(uint32_t button) override;
+    void draw(Canvas& c) override;
+    void update(double seconds) override;
+    void left() override;
+    void reload() override;
+    bool holds() const override { return step != Step::None; }
+    bool loading() override;
+    std::string status() const override { return format("%zu of %d songs", songs.size(), int(MAX_SONGS)); }
+
+private:
+    enum View { BROWSE, LISTS, INSTALLED };
+    enum class Step { None, Downloading, Converting, Saving, Removing, Batch };
+    struct Pending {  // A converted map that waits for the player's agreement or for saving.
+        MapCard card;
+        Files files;
+        Converted made;
+        std::string replaces;
+    };
+    struct Results {
+        std::vector<MapCard> found;
+        std::vector<size_t> shown;    // The ones on the page: without maps that are hidden.
+        std::vector<ListCard> lists;  // Instead of maps, when playlists are searched.
+        int nextPage = 0;
+        bool loading = false, ended = false;
+        std::string error;
+        Grid grid;
+    };
+    struct Finder {  // A search on BeatSaver, for maps or for playlists.
+        Search query;
+        Results results, behind;
+        std::optional<ListCard> openList;  // A playlist from BeatSaver. Its maps are the results; the lists wait behind it.
+        std::atomic<int> number{0};        // Of the search. Replies to an older one are not wanted.
+    };
+    struct Batch {  // All maps of a playlist.
+        std::string name, title;                  // Of the playlist, and of the song it is at.
+        size_t at = 0, total = 0, full = 0, changed = 0, beyond = 0;  // `beyond`: there was no room for these.
+        std::vector<std::string> maps, left;      // Everything in the playlist, and what was not installed: "title: reason".
+        std::string stopped;                      // Why it ended early.
+        bool cancelled = false;
+    };
+    struct Shown {
+        std::string name;
+        std::vector<size_t> songs;
+        bool own = false;
+    };
+
+    // maps_page.cpp: moving around, searching, and the page of one map
+    void openView(View next);
+    std::vector<BarItem> bar();
+    void pressFinder(uint32_t button);
+    void pressMap(uint32_t button);
+    Finder& finder() { return finders[view == LISTS]; }
+    bool showsLists() { return view == LISTS && !finder().openList; }
+    int resultCount() { return int(showsLists() ? finder().results.lists.size() : finder().results.shown.size()); }
+    void openMap(const MapCard& card, bool fromLibrary);
+    void openPlaylist(const ListCard& card);
+    void closePlaylist();
+    void startSearch(Finder& f);
+    void loadMore(Finder& f);
+    void refreshShown(Finder& f);
+    void changed(bool Settings::*field);
+    bool playable(const MapCard& card) const;
+    Verdict verdictOf(const MapCard& card);
+    std::vector<Action> mapActions();
+    void drawFinder(Canvas& c);
+    void drawMap(Canvas& c);
+    void drawLegend(Canvas& c);
+    void drawPreview(Canvas& c, int x, int y, int width);
+
+    // maps_install.cpp: installing and removing
+    std::shared_ptr<Pending> prepare(Http& http, const MapCard& card, bool mods);  // On the worker's thread.
+    void install(const MapCard& card);
+    void askInstallAll();
+    void installAll(bool onlyFull);
+    void finishBatch(const Batch& batch);
+    void save(std::shared_ptr<Pending> pending);
+    void remove(const std::vector<Installed>& chosen);
+
+    // maps_installed.cpp: the installed songs and the player's playlists
+    void pressInstalled(uint32_t button);
+    void drawInstalled(Canvas& c);
+    void showPack(int number);
+    void songMenu();
+    void choosePlaylist(const std::vector<std::string>& maps);
+    void nameKeyboard(const std::string& title, const std::string& text, std::function<void(const std::string&)> named);
+    void forget(const std::vector<std::string>& maps);
+    void changePlaylists(std::vector<Playlist> lists, const std::string& show);
+    const Installed* installedMap(const std::string& mapId) const;
+    std::vector<size_t>& listed() { return packs[size_t(packShown)].songs; }
+    const Installed* focusedSong() { return size_t(shelf.focus) < listed().size() ? &songs[listed()[size_t(shelf.focus)]] : nullptr; }
+
+    View view = BROWSE;
+    Bar top;
+    Checks checks;
+    Player player;
+    Finder finders[2];  // Maps, playlists.
+
+    std::vector<Installed> songs;
+    std::map<std::string, size_t> songOfMap;
+    std::string libraryError;
+    Grid shelf;
+    bool selecting = false;
+    std::set<std::string> marked;  // Ids of the selected songs.
+    std::vector<Playlist> playlists;
+    std::vector<Shown> packs{{"All songs", {}, false}};  // As in the game. The first one has all songs.
+    int packShown = 0;
+    size_t removing = 0;
+
+    std::optional<MapCard> map;  // The open map page.
+    bool mapFromLibrary = false, mapJustInstalled = false;
+    std::string newerHash;       // BeatSaver has another version of the open, installed map.
+    int mapFocus = 0;
+    Step step = Step::None;
+    Batch batch;
+};
+
+}  // namespace orb

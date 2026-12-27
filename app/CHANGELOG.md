@@ -1,5 +1,16 @@
 # App changes
 
+## 0.9.0
+
+- **New layout** with four sections: Maps, Models, Mods and Settings. Each has its views in one row at the top; press Up to reach it.
+- **Models:** find sabers, stages and characters on BeatMods, install them and choose them, all on the PS4. The app converts PC files itself, also your
+  own ones (`.saber`, `.plat`, `.avatar`, `.vrm`, ReeSabers presets). Adult and unverified models are not shown.
+- **Mods:** every switch for the game is here now, with its options below it. The Mods page in the game has the same names, order and choices.
+- **One folder:** everything is in `/data/orbeats`. Updating the plugin moves your songs, models, replays and settings there.
+- **Remove OrBeats** in Settings deletes this folder and the line in GoldHEN's list of plugins.
+- Animated covers (GIF) show their first picture.
+- Needs plugin 0.9.0: choose **Update the plugin** when the app opens.
+
 ## 0.8.0
 
 - Four new switches in Settings for the add-ons inside the game: the Mods page, custom sabers, stages and characters, replays, and a camera for the TV.

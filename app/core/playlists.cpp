@@ -9,7 +9,7 @@ namespace orb {
 
 using namespace platform;
 
-static const std::string LISTS = "/data/orbeats/playlists.json", FOLDER = BASE + "/packs", PICTURES = "/data/orbeats/pack-pictures.json";
+static const std::string LISTS = HOME + "/playlists.json", FOLDER = BASE + "/packs", PICTURES = HOME + "/pack-pictures.json";
 constexpr size_t RECENT = 10, MOST_STYLES = 8;
 
 std::string playlistName(const std::string& typed) {
@@ -42,7 +42,7 @@ std::vector<Playlist> loadPlaylists() {
 void savePlaylists(const std::vector<Playlist>& lists) {
     Array rows;
     for (const Playlist& list : lists) rows.push_back(Object{{"name", list.name}, {"maps", Array(list.maps.begin(), list.maps.end())}});
-    makeFolder("/data/orbeats");
+    makeFolder(HOME);
     replaceFile(LISTS, writeJson(Object{{"playlists", std::move(rows)}}));
 }
 
@@ -105,7 +105,7 @@ std::vector<Pack> choosePacks(const std::vector<Installed>& songs, const std::ve
 // ---- For the plugin ----------------------------------------------------------------------------
 
 void writePacks(const std::vector<Pack>& packs, const std::function<Bytes(const Pack&)>& draw) {
-    if (!makeFolder(GAME) || !makeFolder(BASE) || !makeFolder(FOLDER)) throw Refuse("The PS4 could not create a folder for the playlists.");
+    if (!makeFolder(HOME) || !makeFolder(BASE) || !makeFolder(FOLDER)) throw Refuse("The PS4 could not create a folder for the playlists.");
     Value known(Object{});
     try {
         if (auto raw = readFile(PICTURES, 65536)) known = parseJson(*raw);
@@ -142,7 +142,7 @@ void writePacks(const std::vector<Pack>& packs, const std::function<Bytes(const 
     putLe(file, uint32_t(body.size())), putLe(file, fnv1a(body));
     file += body;
     if (auto old = readFile(BASE + "/packs.bin", 1 << 20); !old || *old != file) replaceFile(BASE + "/packs.bin", file);
-    makeFolder("/data/orbeats");
+    makeFolder(HOME);
     if (const Bytes list = writeJson(drawn); list != readFile(PICTURES, 65536).value_or("")) replaceFile(PICTURES, list);
     for (const std::string& name : listFolder(FOLDER))
         if (!keep.count(name)) removeFile(FOLDER + "/" + name);

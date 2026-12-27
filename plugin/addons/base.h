@@ -10,10 +10,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../include/folders.h"
+#include "../include/mod_list.h"
 #include "settings.h"
 
 #define BS_FIELD(type, obj, offset) (*(type *)((char *)(obj) + (offset)))
-#define BS_DATA "/data/bsmods"  // Models, camera files, replays and what is chosen on the Mods page.
 
 typedef void BsClass, BsMethod;
 

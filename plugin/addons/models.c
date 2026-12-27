@@ -1,14 +1,13 @@
 // Custom Models: your own sabers, stages and character in songs and in the menu, picked in the Mods page. Visual only.
-// Files come from tools/convert-model.py: /data/bsmods/sabers/*.bsm, /data/bsmods/platforms/*.bsm
-// and /data/bsmods/characters/*.bsm
+// The app converts models for the PC to .bsm files and puts them into the folders of folders.h.
 // What a stage hides, and how sabers are coloured, follows the PC mods CustomPlatforms and CustomSabersLite.
 // SPDX-License-Identifier: GPL-3.0-only
 #define ADDON "MODELS"
 #include "base.h"
 #include "body.h"
 
-#define CHOICE BS_DATA "/custom-models.txt"
-#define CHOICE_BODY BS_DATA "/character.txt"
+#define CHOICE ORB_CHOSEN "/models.txt"
+#define CHOICE_BODY ORB_CHOSEN "/character.txt"
 enum { SABER, STAGE, CHARACTER };
 enum { LAYER_SABER = 12, LAYER_STAGE = 14 };  // the layers of the game's own sabers and stages
 enum { LAYER_AVATAR = 10, LAYER_OUTSIDE = 3 };  // the headset sees the first. The second is free in the game and seen by no camera
@@ -135,9 +134,9 @@ static void *component_children(void *component, BsClass *k) {
 // ---------------------------------------------------------------- files and what is chosen
 
 static struct bs_pick g_pick[3] = {
-    { .folder = BS_DATA "/sabers", .ending = ".bsm", .none = "Default" },
-    { .folder = BS_DATA "/platforms", .ending = ".bsm", .none = "Default" },
-    { .folder = BS_DATA "/characters", .ending = ".bsm", .none = "None" },
+    { .folder = ORB_SABERS, .ending = ".bsm", .none = ORB_DEFAULT },
+    { .folder = ORB_STAGES, .ending = ".bsm", .none = ORB_DEFAULT },
+    { .folder = ORB_CHARACTERS, .ending = ".bsm", .none = ORB_NO_CHARACTER },
 };
 static struct bs_pick g_unseen;  // not a file: "hidden" when the headset does not show the character
 
@@ -164,8 +163,8 @@ static void seen_step(int direction) {
     strcpy(g_unseen.now, g_unseen.now[0] ? "" : "hidden");
     character_step(0);
 }
-BS_SETTINGS(models_settings, "Custom Models", { "Sabers", saber_value, saber_step, false }, { "Stage", stage_value, stage_step, false },
-            { "Character", character_value, character_step, false }, { "See your body", seen_value, seen_step, true });
+BS_SETTINGS(models_settings, ORB_MOD_MODELS, { ORB_SABERS_ROW, saber_value, saber_step, false }, { ORB_STAGE_ROW, stage_value, stage_step, false },
+            { ORB_CHARACTER_ROW, character_value, character_step, false }, { ORB_BODY_ROW, seen_value, seen_step, true });
 
 // ---------------------------------------------------------------- models
 

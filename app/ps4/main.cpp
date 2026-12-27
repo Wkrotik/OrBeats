@@ -213,7 +213,7 @@ public:
         }
     }
     bool isOpen() const { return open; }
-    void show(int32_t user, const App::Keyboard& request) {
+    void show(int32_t user, const Kit::Keyboard& request) {
         if (!problem.empty()) throw Refuse(problem);
         memset(text, 0, sizeof text), memset(title, 0, sizeof title);
         toUtf16(request.text, text, LIMIT), toUtf16(request.title, title, 63);
@@ -307,11 +307,11 @@ private:
         before = now;
         uint32_t pad = controller.held(), move = moves.held(seconds);
         if (pad || move) app.useMove(!pad);
-        app.update(app.keyboard ? 0 : pad | move, seconds);
-        if (app.keyboard) {
+        app.update(app.keyboard() ? 0 : pad | move, seconds);
+        if (app.keyboard()) {
             std::optional<std::string> text;
             try {
-                if (!keyboard.isOpen()) keyboard.show(controller.user, *app.keyboard);
+                if (!keyboard.isOpen()) keyboard.show(controller.user, *app.keyboard());
                 else if (keyboard.finished(text)) app.typed(text);
             } catch (const Refuse& e) {
                 app.typed(std::nullopt);

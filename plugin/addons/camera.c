@@ -6,8 +6,8 @@
 #include "base.h"
 #include "camera.h"
 
-#define FOLDER BS_DATA "/camera"
-#define CHOICE BS_DATA "/camera.txt"
+#define FOLDER ORB_CAMERA
+#define CHOICE ORB_CHOSEN "/camera.txt"
 enum { MENU, SONG };
 
 #define METHODS(X) \
@@ -44,7 +44,7 @@ static struct cam_config g_config[2];
 static struct cam_script g_script[2];
 static bool g_on[2], g_has_script[2];
 static struct bs_pick g_pick[2] = {  // the camera file for each; none: the TV shows the headset
-    { .folder = FOLDER, .ending = ".json", .none = "Headset view" }, { .folder = FOLDER, .ending = ".json", .none = "Headset view" },
+    { .folder = FOLDER, .ending = ".json", .none = ORB_HEADSET }, { .folder = FOLDER, .ending = ".json", .none = ORB_HEADSET },
 };
 static void *g_self, *g_song;       // the camera of the last frame; the clock of the last song started
 static int g_scene;
@@ -228,7 +228,7 @@ static void menu_step(int direction) {
     if (bs_alive(g_menu)) apply(g_menu, MENU);
 }
 static void song_step(int direction) { bs_pick_step(&g_pick[SONG], direction); bs_picks_save(CHOICE, &g_pick[MENU], &g_pick[SONG]); }
-BS_SETTINGS(camera_settings, "Camera", { "TV in the menu", menu_value, menu_step, false }, { "TV in songs", song_value, song_step, false },
+BS_SETTINGS(camera_settings, ORB_MOD_CAMERA, { ORB_CAMERA_MENU_ROW, menu_value, menu_step, false }, { ORB_CAMERA_SONG_ROW, song_value, song_step, false },
             { .name = "TV now", .value = menu_value, .picture = screen_fill, .is_picture = true });
 
 // Takes the place of the game's own following, which has no offset, limits or scripts.
@@ -268,7 +268,7 @@ static void hk_song(void *self, float offset, const BsMethod *method) {
 
 bool camera_start(void) {
     if (!g_open_at_start) { bs_log("the TV setting was not changed at the start"); return false; }
-    if (!bs_picks_load(CHOICE, &g_pick[MENU], &g_pick[SONG])) for (int i = 0; i < 2; i++) strcpy(g_pick[i].now, "First person");
+    if (!bs_picks_load(CHOICE, &g_pick[MENU], &g_pick[SONG])) for (int i = 0; i < 2; i++) strcpy(g_pick[i].now, ORB_FIRST_PERSON);
     bool ok = true;
 #define X(id, cls, name, argc) ok &= (m_##id = bs_method(cls, name, argc)) != NULL;
     METHODS(X)
@@ -279,8 +279,8 @@ bool camera_start(void) {
     if (!ok) return false;
     if (bs_folder(FOLDER)) {  // first time: files to start from
         bs_folder(FOLDER "/MovementScripts");
-        bs_write_text(FOLDER "/First person.json", cam_default);
-        bs_write_text(FOLDER "/Third person.json", cam_default_third);
+        bs_write_text(FOLDER "/" ORB_FIRST_PERSON ".json", cam_default);
+        bs_write_text(FOLDER "/" ORB_THIRD_PERSON ".json", cam_default_third);
     }
     return bs_hook("AudioTimeSyncController", "StartSong", 1, (void *)hk_song, (void **)&o_song) &&
            bs_hook("SmoothCamera", "LateUpdate", 0, (void *)hk_late, (void **)&o_late) &&

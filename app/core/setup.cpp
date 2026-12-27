@@ -1,5 +1,8 @@
 #include "setup.h"
 
+#include <algorithm>
+
+#include "home.h"
 #include "library.h"
 #include "platform.h"
 #include "settings.h"
@@ -8,11 +11,11 @@ namespace orb {
 
 using namespace platform;
 
-static const std::string INI = "/data/GoldHEN/plugins.ini", PLUGINS = "/data/GoldHEN/plugins/", PLUGIN = PLUGINS + "orbeats.prx";
+static const std::string INI = "/data/GoldHEN/plugins.ini", PLUGINS = "/data/GoldHEN/plugins/", PLUGIN = ORB_PLUGIN;
 static const char* const SECTION = "CUSA12878";
 static const char* const RELEASES = "https://github.com/Wkrotik/OrBeats/releases/";
 // Earlier names and parts of the plugin. Beat Saber must not load them next to the current one.
-static const std::string FORMER[] = {PLUGINS + "beat_saber_deluxe.prx", PLUGINS + "orbeats_extras.prx"};
+static const std::string FORMER[] = {PLUGINS + "beat_saber_deluxe.prx", PLUGINS + "orbeats_extras.prx", PLUGINS + "orbeats.prx"};
 
 // "0.5.0" as numbers; nothing when it is not a version. Up to 0.8084 the plugin had versions of its own with two parts: all of them are older.
 static std::vector<int> versionParts(const std::string& text) {
@@ -81,7 +84,7 @@ std::string pluginVersion(const Bytes& file) {
 static bool fitsThisApp(const Bytes& file) {
     Bytes elf = plainElf(file);
     return elf.find("ORB_MODES_V1") != elf.npos && elf.find("ORB_NATIVE_MAPS_V1") != elf.npos && elf.find("ORB_SETTINGS_V1") != elf.npos &&
-           elf.find("ORB_SONGS_500") != elf.npos && elf.find("ORB_ADDONS_V1") != elf.npos;
+           elf.find("ORB_SONGS_500") != elf.npos && elf.find("ORB_ADDONS_V1") != elf.npos && elf.find("ORB_HOME_V1") != elf.npos;
 }
 
 // ---- plugins.ini -------------------------------------------------------------------------------
@@ -105,7 +108,7 @@ static std::vector<IniLine> readIni(const Bytes& ini) {
     }
     return out;
 }
-static bool isFormer(const std::string& path) { return path == FORMER[0] || path == FORMER[1]; }
+static bool isFormer(const std::string& path) { return std::find(std::begin(FORMER), std::end(FORMER), path) != std::end(FORMER); }
 static bool isEnabled(const Bytes& ini) {
     bool on = false;
     for (const IniLine& line : readIni(ini)) {
@@ -147,6 +150,17 @@ Bytes enablePlugin(const Bytes& ini) {
     return out + (out.empty() ? "" : newline) + "[" + SECTION + "]" + newline + PLUGIN + newline;
 }
 
+Bytes disablePlugin(const Bytes& ini) {
+    const std::vector<IniLine> lines = readIni(ini);
+    Bytes out;
+    for (const IniLine& line : lines) {
+        if (line.path == PLUGIN || isFormer(line.path)) continue;
+        const size_t start = &line == &lines[0] ? 0 : line.from;  // Keeps a byte order mark.
+        out += ini.substr(start, std::min(line.to + 1, ini.size()) - start);
+    }
+    return out;
+}
+
 // ---- State -------------------------------------------------------------------------------------
 
 std::string PluginState::offer() const {
@@ -162,6 +176,9 @@ SetupState checkSetup() {
         p.installed = pluginVersion(*file);
         if (p.installed.empty()) state.problem = "An unknown file is in place of the OrBeats plugin: " + PLUGIN;
         else p.fits = fitsThisApp(*file);
+    } else if (auto former = readFile(FORMER[2], 2'000'000)) {  // Up to 0.8 it was in GoldHEN's folder.
+        p.installed = pluginVersion(*former);
+        if (p.installed.empty()) state.problem = "An unknown file is in place of the OrBeats plugin: " + FORMER[2];
     }
     try {
         auto ini = readFile(INI, 1 << 20);
@@ -172,10 +189,10 @@ SetupState checkSetup() {
     return state;
 }
 
+// ---- Installing --------------------------------------------------------------------------------
+
 void installPlugin(Http* http, SetupState& state) {
-    for (const char* folder : {"/data/GoldHEN", "/data/GoldHEN/plugins", "/data/GoldHEN/AFR"}) makeFolder(folder);
-    if (!makeFolder(GAME) || !makeFolder(BASE)) throw Refuse("The PS4 could not create the OrBeats folder in /data/GoldHEN.");
-    std::vector<Entry> songs = loadLibrary();  // Stops here when the existing list is damaged.
+    if (!makeFolder("/data/GoldHEN")) throw Refuse("The PS4 could not create the folder /data/GoldHEN.");
     const PluginState& p = state.plugin;
     Bytes file;
     if (std::string wanted = p.offer(); !wanted.empty() || !p.fits) {
@@ -192,11 +209,12 @@ void installPlugin(Http* http, SetupState& state) {
             throw Refuse("The plugin file has an unexpected version. Nothing was changed.");
     }
     Bytes oldIni = readFile(INI, 1 << 20).value_or(""), ini = enablePlugin(oldIni);  // Also stops before anything is written.
+    moveIntoOneFolder();
+    std::vector<Entry> songs = loadLibrary();
     if (!file.empty()) {
-        if (auto old = readFile(PLUGIN, 2'000'000)) {  // The way back if the new one does not work.
-            makeFolder("/data/orbeats");
-            replaceFile("/data/orbeats/previous-orbeats.prx", *old);
-        }
+        auto old = readFile(PLUGIN, 2'000'000);
+        if (!old) old = readFile(FORMER[2], 2'000'000);
+        if (old) replaceFile(HOME + "/previous-orbeats.prx", *old);  // The way back if the new one does not work.
         replaceFile(PLUGIN, file);
     }
     if (!exists(BASE + "/library.bin")) replaceFile(BASE + "/library.bin", encodeLibrary(songs));
@@ -208,11 +226,14 @@ void installPlugin(Http* http, SetupState& state) {
         settings.skipHealthWarning = false;
         saveSettings(settings);
     }
-    for (const std::string& path : {FORMER[0], FORMER[1], health, PLUGINS + "orbeats-extras.log", GAME + "/bs_log.txt", BASE + "/companion-protocol.json",
-                                    GAME + "/game_data_requests.txt", GAME + "/game_data_status.txt",
-                                    // Up to 0.8081 songs were built from a copy of one of the game's own.
-                                    GAME + "/template-request.txt", GAME + "/template-source.bundle", BASE + "/template.bundle"})
-        removeFile(path);
+    for (const std::string& path : {FORMER[0], FORMER[1], FORMER[2], health, PLUGINS + "orbeats-extras.log", PLUGINS + "orbeats-logo.png"}) removeFile(path);
+    removeFormerFiles();
+}
+
+void removeEverything() {
+    if (auto old = readFile(INI, 1 << 20))  // First, so that GoldHEN never looks for a file that is gone.
+        if (const Bytes ini = disablePlugin(*old); ini != *old) replaceFile(INI, ini);
+    removeOneFolder();
 }
 
 void fetchLatest(Http& http, SetupState& state) {
@@ -222,7 +243,7 @@ void fetchLatest(Http& http, SetupState& state) {
     state.latestApp = manifest.at("app").at("version").str(), state.plugin.latest = manifest.at("plugin").at("version").str();
 }
 
-static const std::string NEWS = "/data/orbeats/updates.json";
+static const std::string NEWS = HOME + "/updates.json";
 News loadNews() {
     News out;
     try {
@@ -237,7 +258,7 @@ News loadNews() {
     return out;
 }
 void saveNews(const News& news) {
-    makeFolder("/data/orbeats");
+    makeFolder(HOME);
     replaceFile(NEWS, writeJson(Object{{"checked", news.checked}, {"app", news.app}, {"told", news.told}}));
 }
 

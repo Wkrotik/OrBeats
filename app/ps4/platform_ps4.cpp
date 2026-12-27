@@ -6,6 +6,8 @@
 #include <orbis/AudioOut.h>
 #include <orbis/Net.h>
 
+#include <include/folders.h>
+
 #include "platform.h"
 #include "system.h"
 #include "util.h"
@@ -18,7 +20,7 @@ using namespace ps4;
 
 static constexpr int READ = 0, WRITE = 1, CREATE = 0x200, TRUNCATE = 0x400, FOLDER = 0x20000;
 static constexpr int32_t MISSING = int32_t(0x80020002), NOT_A_FOLDER = int32_t(0x80020014), ALREADY_THERE = int32_t(0x80020011);
-static const char* const HOME = "/data/orbeats";
+static const char* const HOME = ORB_HOME;
 
 static Refuse failure(const char* what, const std::string& path, int code) {
     platform::log(format("%s %s: 0x%08x", what, path.c_str(), unsigned(code)));
@@ -30,8 +32,9 @@ static Refuse failure(const char* what, const std::string& path, int code) {
 static int logFile = -1;
 
 void ps4::startLog() {
-    std::string path = std::string(HOME) + "/log.txt";
-    sceKernelRename(path.c_str(), (std::string(HOME) + "/log-previous.txt").c_str());
+    platform::makeFolder(ORB_LOGS);
+    std::string path = ORB_LOGS "/app.txt";
+    sceKernelRename(path.c_str(), ORB_LOGS "/app-previous.txt");
     logFile = sceKernelOpen(path.c_str(), WRITE | CREATE | TRUNCATE, 0666);
     platform::log("OrBeats for PS4 " APP_VERSION);
 }
@@ -61,6 +64,17 @@ std::optional<Bytes> platform::readFile(const std::string& path, size_t limit) {
     if (out.size() > limit) throw Refuse(path + " is larger than expected.");
     return out;
 }
+std::optional<Bytes> platform::readStart(const std::string& path, size_t bytes, size_t& size) {
+    int file = sceKernelOpen(path.c_str(), READ, 0);
+    if (file < 0) return std::nullopt;
+    const int64_t end = int64_t(sceKernelLseek(file, 0, 2)), start = int64_t(sceKernelLseek(file, 0, 0));  // From the end, from the start.
+    Bytes out(end > 0 && !start ? size_t(std::min<int64_t>(end, int64_t(bytes))) : 0, '\0');
+    int64_t code = out.empty() ? 0 : int64_t(sceKernelRead(file, out.data(), out.size()));
+    sceKernelClose(file);
+    if (end < 0 || start || code < 0) return std::nullopt;
+    size = size_t(end), out.resize(size_t(code));
+    return out;
+}
 void platform::writeFile(const std::string& path, const Bytes& data) {
     int file = sceKernelOpen(path.c_str(), WRITE | CREATE | TRUNCATE, 0777);
     if (file < 0) throw failure("write", path, file);
@@ -83,6 +97,7 @@ bool platform::removeFile(const std::string& path) { return sceKernelUnlink(path
 bool platform::removeFolder(const std::string& path) { return sceKernelRmdir(path.c_str()) >= 0; }
 bool platform::makeFolder(const std::string& path) {
     int code = sceKernelMkdir(path.c_str(), 0777);
+    if (code >= 0) sceKernelChmod(path.c_str(), 0777);  // The game writes to these folders, too.
     return code >= 0 || code == ALREADY_THERE;
 }
 bool platform::exists(const std::string& path) {

@@ -23,16 +23,16 @@
 #include "orbeats_branding.h"
 #include "../addons/addons.h"
 #include "../mods/mods.h"
+#include "folders.h"
 #include "playlists.h"
 #include "settings.h"
 #include "song_tab.h"
 #include "verified_files.h"
 
-#define FOLDER "/data/GoldHEN/AFR/CUSA12878"
-#define LOG_PATH FOLDER "/log.txt"
+#define LOG_PATH ORB_LOGS "/game.txt"
 
 // The app looks for these marks to see what a plugin file can do.
-extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1 ORB_SONGS_500 ORB_ADDONS_V1";
+extern "C" __attribute__((used)) const char orbeats_features[] = "ORB_MODES_V1 ORB_NATIVE_MAPS_V1 ORB_SETTINGS_V1 ORB_SONGS_500 ORB_ADDONS_V1 ORB_HOME_V1";
 
 static OrBeatsSettings g_settings;
 
@@ -47,6 +47,43 @@ static void log_write(const char* message) {
     sceKernelWrite(fd, message, strlen(message));
     sceKernelWrite(fd, "\n", 1);
     sceKernelClose(fd);
+}
+
+// ---- Settings ----------------------------------------------------------------------------------
+
+static char g_settings_text[4096];  // settings.json, with what the player changed on the Mods page. It counts from the next start on.
+static void read_settings() {
+    size_t size = 0;
+    int fd = sceKernelOpen(ORB_SETTINGS, O_RDONLY, 0);
+    if (fd >= 0) {
+        int64_t n;
+        while (size < sizeof g_settings_text - 1 && (n = (int64_t)sceKernelRead(fd, g_settings_text + size, sizeof g_settings_text - 1 - size)) > 0) size += (size_t)n;
+        sceKernelClose(fd);
+    }
+    g_settings_text[size] = 0;
+    g_settings = parse_settings(g_settings_text);
+}
+static bool setting_is_on(const char* key) {
+    const OrBeatsSettings now = parse_settings(g_settings_text);
+    const struct { const char* key; bool on; } all[] = {{"songs", now.songs}, {"own_tab", now.own_tab}, {"scoresaber", now.scoresaber}, {"custom_models", now.custom_models},
+        {"replays", now.replays}, {"camera", now.camera}, {"mods", now.mods}, {"skip_health_warning", now.skip_health_warning}, {"hide_promotion", now.hide_promotion}};
+    for (const auto& one : all) if (!strcmp(one.key, key)) return one.on;
+    return false;
+}
+static void turn_setting(const char* key, bool on) {
+    static char text[sizeof g_settings_text];
+    memcpy(text, g_settings_text, sizeof text);
+    if (!change_setting(text, sizeof text, key, on)) return log_write("a setting could not be changed");
+    int fd = sceKernelOpen(ORB_SETTINGS ".new", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) return log_write("the settings could not be written");
+    sceKernelFchmod(fd, 0666);
+    const size_t size = strlen(text);
+    const bool written = (int64_t)sceKernelWrite(fd, text, size) == (int64_t)size;
+    if (sceKernelClose(fd) < 0 || !written || sceKernelRename(ORB_SETTINGS ".new", ORB_SETTINGS) < 0) {
+        sceKernelUnlink(ORB_SETTINGS ".new");
+        return log_write("the settings could not be written");
+    }
+    memcpy(g_settings_text, text, sizeof text);
 }
 
 // ---- How long the start takes -------------------------------------------------------------------
@@ -70,7 +107,7 @@ static void save_opened(bool last) {
     g_opened_saved = last;
     int size = g_opened_size;
     if (size > (int)sizeof g_opened) size = (int)sizeof g_opened;
-    int fd = sceKernelOpen(FOLDER "/start-times.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = sceKernelOpen(ORB_LOGS "/start-times.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return;
     sceKernelFchmod(fd, 0644);
     sceKernelWrite(fd, g_opened, (size_t)size);
@@ -173,8 +210,8 @@ static int additive_read_menu(const BsdAdditive::MenuFileSpec& spec,BsdAdditive:
 }
 // The shell needs a file URI. Failure only loses the toast icon, never song loading.
 static bool prepare_notification_icon(void) {
-    const char* path="/data/GoldHEN/plugins/orbeats-logo.png";
-    const char* temp="/data/GoldHEN/plugins/orbeats-logo.png.new";
+    const char* path=ORB_ICON;
+    const char* temp=ORB_ICON ".new";
     uint64_t hash=UINT64_C(14695981039346656037);
     for(size_t i=0;i<OrBeatsBrand::kLogoBytes;++i){hash^=OrBeatsBrand::kLogoPng[i];hash*=UINT64_C(1099511628211);}
     BsdAdditive::MenuFileDiagnostic diagnostic;
@@ -201,7 +238,7 @@ static void additive_free_menu_pair(void){
     free((void*)g_menu_song.data);g_menu_song={};
     free((void*)g_menu_preview.data);g_menu_preview={};
 }
-static const char kVerifiedPath[] = FOLDER "/additive/verified.bin";
+static const char kVerifiedPath[] = ORB_SONGS "/verified.bin";
 // Size and times of a file. False when it is missing or has another size than the song list says.
 static bool file_stamp(const char* path, size_t bytes, uint64_t fnv, BsdAdditive::FileStamp* out) {
     int64_t info[32] = {};
@@ -521,7 +558,7 @@ static void start_addons() {
     static bool started = false;
     if (started || !wants_addons()) return;
     started = true;
-    const addons_wanted wanted = {g_settings.mods_page, g_settings.custom_models, g_settings.camera, g_settings.replays};
+    const addons_wanted wanted = {g_settings.mods_page, g_settings.custom_models, g_settings.camera, g_settings.replays, setting_is_on, turn_setting};
     const OrbisKernelModuleSegmentInfo& code = g_additive_module_info.segmentInfo[0];
     addons_start(&wanted, (uint64_t)code.address, code.size, additive_resolve, log_write, [](const char* message) { notify(message, false); });
 }
@@ -724,28 +761,16 @@ static void notify(const char* message, bool logo) {
     snprintf(request.message, sizeof request.message, "%s", message);
     if (logo && prepare_notification_icon()) {
         request.useIconImageUri = 1;
-        snprintf(request.iconUri, sizeof request.iconUri, "file:///data/GoldHEN/plugins/orbeats-logo.png");
+        snprintf(request.iconUri, sizeof request.iconUri, "file://" ORB_ICON);
     }
     sceKernelSendNotificationRequest(0, &request, sizeof request, 0);
 }
 
-static void read_settings() {
-    char text[4097];
-    size_t size = 0;
-    int fd = sceKernelOpen(FOLDER "/settings.json", O_RDONLY, 0);
-    if (fd >= 0) {
-        int64_t n;
-        while (size < sizeof text - 1 && (n = (int64_t)sceKernelRead(fd, text + size, sizeof text - 1 - size)) > 0) size += (size_t)n;
-        sceKernelClose(fd);
-    }
-    text[size] = 0;
-    g_settings = parse_settings(text);
-}
-
 extern "C" int module_start(size_t, const void*) {
-    sceKernelMkdir("/data/GoldHEN/AFR", 0777);
-    sceKernelMkdir(FOLDER, 0777);
-    sceKernelRename(LOG_PATH, FOLDER "/log-previous.txt");  // One log per start, and the one before it.
+    static const char* const folders[] = {ORB_HOME, ORB_LOGS};
+    for (const char* folder : folders)
+        if (sceKernelMkdir(folder, 0777) >= 0) sceKernelChmod(folder, 0777);  // The app writes there, too.
+    sceKernelRename(LOG_PATH, ORB_LOGS "/game-previous.txt");  // One log per start, and the one before it.
     log_write("=== OrBeats " PLUGIN_VERSION " started ===");
     read_settings();
     char line[256];

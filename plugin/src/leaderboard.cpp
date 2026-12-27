@@ -45,7 +45,7 @@ static const char* identity(void* self,ScoreKey& key) {
     const BsdAdditive::ReviewedSong* song=NULL;
     for(size_t i=0;i<library->count;++i)if(!strcmp(library->songs[i].id,id)){song=&library->songs[i];break;}
     if(!song || !(song->difficulty_mask&(1u<<selected.difficulty)))return "ScoreSaber: this difficulty is not in the OrBeats song list";
-    char path[256];snprintf(path,sizeof(path),"/data/GoldHEN/AFR/CUSA12878/additive/%s-score-source.bin",id);
+    char path[256];snprintf(path,sizeof(path),ORB_SONGS "/%s-score-source.bin",id);
     unsigned char raw[kSourceIdentityBytes+1];size_t size=0;
     if(!read_file(path,raw,sizeof(raw),size) || !source_identity(raw,size,id,song->sha256,song->difficulty_mask,key.hash))return "ScoreSaber: install this map again in the OrBeats app to see its scores";
     key.difficulty=1+2*selected.difficulty;return NULL;

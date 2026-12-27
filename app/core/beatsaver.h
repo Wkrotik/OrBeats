@@ -26,8 +26,8 @@ struct Search {
 struct SortName {
     const char *label, *key;
 };
-inline constexpr SortName SORTS[] = {{"Top rated", "Rating"}, {"Latest", "Latest"}, {"Curated", "Curated"}, {"Best match", "Relevance"}, {"Playlists", ""}};
-inline constexpr int BEST_MATCH = 3, PLAYLISTS = 4;  // Best match needs words. Playlists are searched with searchLists().
+inline constexpr SortName SORTS[] = {{"Top rated", "Rating"}, {"Latest", "Latest"}, {"Curated", "Curated"}, {"Best match", "Relevance"}};
+inline constexpr int BEST_MATCH = 3;  // Needs words.
 
 std::vector<MapCard> search(Http& http, const Search& query, int page);  // Empty after the last page. Unplayable maps are included.
 std::optional<MapCard> mapByKey(Http& http, const std::string& text);  // When the text is a BeatSaver key such as "1a0ba".

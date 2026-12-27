@@ -57,11 +57,13 @@ static int k_open(const char* path, int flags, int mode) {
 static long k_read(int f, void* p, size_t n) { return sce(read(f, p, n)); }
 static long k_write(int f, const void* p, size_t n) { return sce(write(f, p, n)); }
 static int k_close(int f) { return sce(close(f)); }
+static long k_lseek(int f, long to, int from) { return sce(lseek(f, to, from)); }
 static int k_fsync(int f) { return sce(fsync(f)); }
 static int k_rename(const char* a, const char* b) { return sce(rename(at(a).c_str(), at(b).c_str())); }
 static int k_unlink(const char* p) { return sce(unlink(at(p).c_str())); }
 static int k_rmdir(const char* p) { return sce(rmdir(at(p).c_str())); }
 static int k_mkdir(const char* p, int mode) { return sce(mkdir(at(p).c_str(), mode_t(mode))); }
+static int k_chmod(const char* p, int mode) { return sce(chmod(at(p).c_str(), mode_t(mode))); }
 static int k_getdents(int f, char* out, int size) {
     static std::map<int, bool> done;
     if (done[f]) return done.erase(f), 0;
@@ -286,7 +288,7 @@ static int m_find(int, const char* symbol, void** out);
 #define F(name, function) {name, reinterpret_cast<void*>(function)}
 static const std::map<string, void*> SYSTEM{
     F("sceKernelOpen", k_open), F("sceKernelRead", k_read), F("sceKernelWrite", k_write), F("sceKernelClose", k_close), F("sceKernelFsync", k_fsync), F("sceKernelRename", k_rename),
-    F("sceKernelUnlink", k_unlink), F("sceKernelRmdir", k_rmdir), F("sceKernelMkdir", k_mkdir), F("sceKernelGetdents", k_getdents), F("sceKernelDebugOutText", k_text),
+    F("sceKernelUnlink", k_unlink), F("sceKernelRmdir", k_rmdir), F("sceKernelMkdir", k_mkdir), F("sceKernelChmod", k_chmod), F("sceKernelLseek", k_lseek), F("sceKernelGetdents", k_getdents), F("sceKernelDebugOutText", k_text),
     F("sceKernelGetProcessTime", k_time), F("sceKernelGettimeofday", k_timeofday), F("sceKernelUsleep", k_usleep), F("sceKernelGetDirectMemorySize", k_memorySize),
     F("sceKernelAllocateDirectMemory", k_allocate), F("sceKernelMapDirectMemory", k_map), F("sceKernelSendNotificationRequest", k_notify), F("sysctl", k_sysctl),
     F("sceKernelGetModuleList", m_list), F("sceKernelGetModuleInfo", m_info), F("sceKernelDlsym", m_find), F("sceSysmoduleLoadModule", m_load), F("sceSysmoduleLoadModuleInternal", m_load),

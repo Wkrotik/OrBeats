@@ -6,7 +6,12 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-struct addons_wanted { bool page, models, camera, replays; };
+struct addons_wanted {
+    bool page, models, camera, replays;
+    // The switches in settings.json by their names there, as they will be at the next start. For the Mods page.
+    bool (*is_on)(const char *key);
+    void (*turn)(const char *key, bool on);
+};
 
 // For the camera: the engine makes a picture for the TV only when that is switched on while it starts. Call it on a helper thread as soon as the
 // game's code is loaded, and then addons_early_done() every millisecond until it says true: a part of the change must be gone before VR starts.

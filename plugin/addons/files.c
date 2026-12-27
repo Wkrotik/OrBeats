@@ -35,7 +35,7 @@ void bs_write_text(const char *path, const char *text) {
     sceKernelClose(fd);
 }
 
-// shortcut: 128 files per folder and names up to 63 characters, the rest is left out; raise when someone has more
+// shortcut: 512 files per folder and names up to 63 characters, the rest is left out; raise when someone has more
 static void list(struct bs_pick *p) {
     p->count = 0;
     int fd = sceKernelOpen(p->folder, 0x20000, 0);  // read a directory

@@ -1,4 +1,4 @@
-// Reads the .bsm model files written by tools/convert-model.py. Plain C, so it can be tested without a PS4.
+// Reads the .bsm model files that the app writes (app/core/model.h). Plain C that C++ accepts too: the plugin, the app and the tests use it.
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <math.h>
@@ -7,7 +7,7 @@
 #include <string.h>
 
 enum { BSM_MATTE, BSM_GLOW, BSM_ADD, BSM_BLEND };
-enum { BSM_TEX = 64, BSM_MAT = 256, BSM_MESH = 512 };  // tools/convert-model.py refuses to write more
+enum { BSM_TEX = 64, BSM_MAT = 256, BSM_MESH = 512 };  // the app refuses to write more
 
 struct bsm_tex { const uint8_t *png; uint32_t size; };
 struct bsm_mat { uint32_t kind; int32_t tex; uint32_t custom, light; float glow, color[4]; };  // as in the file
@@ -59,7 +59,7 @@ static const void *bsm_take(const uint8_t *data, size_t len, size_t *at, size_t 
 // Fills `b` with pointers into `data` (4-byte aligned). Returns what is wrong with the file, or NULL.
 static const char *bsm_read(struct bsm *b, const uint8_t *data, size_t len) {
     size_t at = 0;
-    const uint32_t *h = bsm_take(data, len, &at, 1, 28 + 128);  // the two names are only for people
+    const uint32_t *h = (const uint32_t *)bsm_take(data, len, &at, 1, 28 + 128);  // the two names are only for people
     if (!h || memcmp(h, "BSM2", 4)) return "not a .bsm file";
     float trail;
     memcpy(&trail, h + 6, 4);
@@ -67,10 +67,10 @@ static const char *bsm_read(struct bsm *b, const uint8_t *data, size_t len) {
     b->kind = h[1]; b->hide = h[2]; b->ntex = h[3]; b->nmat = h[4]; b->nmesh = h[5];
     if (b->kind > 2 || b->ntex > BSM_TEX || b->nmat > BSM_MAT || b->nmesh > BSM_MESH || !(trail >= -1 && trail <= 5)) return "made by another version of the converter";
     for (uint32_t i = 0; i < b->ntex; i++) {
-        const uint32_t *size = bsm_take(data, len, &at, 1, 4);
+        const uint32_t *size = (const uint32_t *)bsm_take(data, len, &at, 1, 4);
         if (!size || *size > len) return "cut off in a texture";
         b->tex[i].size = *size;
-        if (!(b->tex[i].png = bsm_take(data, len, &at, (*size + 3) / 4, 4))) return "cut off in a texture";
+        if (!(b->tex[i].png = (const uint8_t *)bsm_take(data, len, &at, (*size + 3) / 4, 4))) return "cut off in a texture";
     }
     const void *mats = bsm_take(data, len, &at, b->nmat, sizeof(struct bsm_mat));
     if (!mats) return "cut off in the materials";
@@ -81,16 +81,16 @@ static const char *bsm_read(struct bsm *b, const uint8_t *data, size_t len) {
     }
     for (uint32_t i = 0; i < b->nmesh; i++) {
         struct bsm_mesh *m = &b->mesh[i];
-        const uint32_t *n = bsm_take(data, len, &at, 4, 4);
+        const uint32_t *n = (const uint32_t *)bsm_take(data, len, &at, 4, 4);
         if (!n) return "cut off in a mesh";
         memcpy(m, n, 16);
         if (m->hand > 2 || m->mat >= b->nmat || m->nvert > 65535 || m->nidx % 3) return "a wrong mesh";
-        m->pos = bsm_take(data, len, &at, m->nvert, 12);
-        m->uv = m->pos ? bsm_take(data, len, &at, m->nvert, 8) : NULL;
-        m->color = m->uv ? bsm_take(data, len, &at, m->nvert, 4) : NULL;
-        m->idx = m->color ? bsm_take(data, len, &at, m->nidx, 4) : NULL;
+        m->pos = (const float *)bsm_take(data, len, &at, m->nvert, 12);
+        m->uv = m->pos ? (const float *)bsm_take(data, len, &at, m->nvert, 8) : NULL;
+        m->color = m->uv ? (const uint8_t *)bsm_take(data, len, &at, m->nvert, 4) : NULL;
+        m->idx = m->color ? (const int32_t *)bsm_take(data, len, &at, m->nidx, 4) : NULL;
         if (!m->idx) return "cut off in a mesh";
-        m->skin = b->kind == 2 ? bsm_take(data, len, &at, m->nvert, 8) : NULL;
+        m->skin = b->kind == 2 ? (const uint8_t (*)[8])bsm_take(data, len, &at, m->nvert, 8) : NULL;
         if (b->kind == 2 && !m->skin) return "cut off in a mesh";
         for (uint32_t j = 0; m->skin && j < m->nvert * 4; j++) if (m->skin[j / 4][j % 4] >= BSM_BONES) return "a wrong bone";
         for (uint32_t j = 0; j < m->nidx; j++) if ((uint32_t)m->idx[j] >= m->nvert) return "a wrong triangle";
@@ -109,7 +109,7 @@ static const char *bsm_read(struct bsm *b, const uint8_t *data, size_t len) {
         return b->body.at[0].p[1] > 0.05f ? NULL : "a wrong body";
     }
     if (at == len) return NULL;
-    const uint32_t *nfx = bsm_take(data, len, &at, 1, 4);
+    const uint32_t *nfx = (const uint32_t *)bsm_take(data, len, &at, 1, 4);
     if (!nfx || *nfx > BSM_FX) return "wrong effects";
     const void *fx = bsm_take(data, len, &at, *nfx, sizeof(struct bsm_fx));
     if (!fx || at != len) return "wrong effects";

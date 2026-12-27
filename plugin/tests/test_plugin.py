@@ -32,7 +32,7 @@ def test_a_pack_must_be_published_as_an_object_and_not_as_a_pointer_to_it(tmp_pa
         text = header.read_text()
         assert header.name != "additive_song_packs.h" or text.count(good) == 1
         (tmp_path / header.name).write_text(text.replace(good, good.replace("prepared", "&prepared")))
-    subprocess.run(["clang++", "-std=c++17", "-I" + str(tmp_path), "-I" + str(NATIVE), NATIVE / "additive_song_packs_test.cpp", "-o", tmp_path / "test"], check=True)
+    subprocess.run(["clang++", "-std=c++17", "-I" + str(tmp_path), "-I" + str(PLUGIN / "include"), "-I" + str(NATIVE), NATIVE / "additive_song_packs_test.cpp", "-o", tmp_path / "test"], check=True)
     result = subprocess.run(["sh", "-c", "ulimit -c 0; exec ./test"], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode and "reference field requires managed object" in result.stderr
 
@@ -87,30 +87,30 @@ def test_finished_plugin(tmp_path, tmp_path_factory, songs, stack):
     if not plugin.exists() or songs and not tool.exists():
         pytest.skip("not built")
     program = plugin_runner(tmp_path_factory)
-    (tmp_path / "data/GoldHEN/AFR/CUSA12878/additive").mkdir(parents=True)  # The app's setup creates it.
+    (tmp_path / "data/orbeats/songs").mkdir(parents=True)  # The app's setup creates it.
     if songs:
         subprocess.run([tool, "install", PLUGIN.parent / "app/tests/sample-map"], check=True, capture_output=True, env={**os.environ, "ORBEATS_ROOT": str(tmp_path)})
     done = subprocess.run([program, plugin, tmp_path, stack], capture_output=True, text=True, timeout=30)
     assert done.returncode == 0, done.stderr
     if songs:
-        log = (tmp_path / "data/GoldHEN/AFR/CUSA12878/log.txt").read_text()
+        log = (tmp_path / "data/orbeats/logs/game.txt").read_text()
         assert "post-LoadAll hook armed" in log, log
     assert done.stderr.count(" hooked") == (4 if songs else 1) and "no stand-in" not in done.stderr, done.stderr
-    game = tmp_path / "data/GoldHEN/AFR/CUSA12878"
+    game = tmp_path / "data/orbeats"
     if songs:  # Every song file is read once. After that, only the ones that changed.
         assert "[game] song files read: 1\n" in done.stderr
         reads = lambda: re.search(r"song files read: (\d+)", subprocess.run([program, plugin, tmp_path, stack], capture_output=True, text=True, timeout=30, check=True).stderr)[1]
         assert reads() == "0"
-        bundle = next((game / "additive").glob("*.bundle"))
+        bundle = next((game / "songs").glob("*.bundle"))
         os.utime(bundle)
         assert reads() == "1" and reads() == "0"
-        (game / "additive/verified.bin").write_bytes(b"ORBSEEN1 damaged")
+        (game / "songs/verified.bin").write_bytes(b"ORBSEEN1 damaged")
         assert reads() == "1"
         bundle.write_bytes(bundle.read_bytes()[:-1] + b"x")
         refused = subprocess.run([program, plugin, tmp_path, stack], capture_output=True, text=True, timeout=30)
-        assert "is damaged and left out" in refused.stderr and "is damaged and left out" in (game / "log.txt").read_text() and refused.stderr.count(" hooked") == 1  # For the add-ons.
+        assert "is damaged and left out" in refused.stderr and "is damaged and left out" in (game / "logs/game.txt").read_text() and refused.stderr.count(" hooked") == 1  # For the add-ons.
         return
-    log = (game / "log.txt").read_text()
+    log = (game / "logs/game.txt").read_text()
     assert "no songs installed" in log and "[TAB]" not in log
 
 
@@ -131,7 +131,7 @@ def song_list(folder, count):
 
 def test_finished_plugin_with_a_full_library(tmp_path, tmp_path_factory):
     """As many and as large entries as the format allows. Then one song is damaged and one is missing."""
-    plugin, game = PLUGIN / "build/orbeats.elf", tmp_path / "data/GoldHEN/AFR/CUSA12878"
+    plugin, game = PLUGIN / "build/orbeats.elf", tmp_path / "data/orbeats"
     if not plugin.exists():
         pytest.skip("not built")
 
@@ -140,16 +140,16 @@ def test_finished_plugin_with_a_full_library(tmp_path, tmp_path_factory):
         assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr
         return int(re.search(r"song files read: (\d+)", done.stderr)[1]), done.stderr.count(" hooked"), done.stderr
 
-    song_list(game / "additive", 500)
+    song_list(game / "songs", 500)
     assert start()[:2] == (500, 4)
     assert start()[:2] == (0, 4)
-    (game / f"additive/bsd_additive_{7:024x}.bundle").write_bytes(b"x")
-    (game / f"additive/bsd_additive_{499:024x}.bundle").unlink()
+    (game / f"songs/bsd_additive_{7:024x}.bundle").write_bytes(b"x")
+    (game / f"songs/bsd_additive_{499:024x}.bundle").unlink()
     read, hooked, said = start()
     assert (read, hooked) == (2, 4) and "2 songs are damaged and left out" in said
-    shutil.rmtree(game / "additive")
-    song_list(game / "additive", 501)  # No app writes that.
-    assert start()[:2] == (0, 1) and "invalid/unreadable manifest" in (game / "log.txt").read_text()
+    shutil.rmtree(game / "songs")
+    song_list(game / "songs", 501)  # No app writes that.
+    assert start()[:2] == (0, 1) and "invalid/unreadable manifest" in (game / "logs/game.txt").read_text()
 
 
 # ---- Mods -----------------------------------------------------------------------------------------------
@@ -169,8 +169,8 @@ def test_finished_plugin_with_mods(tmp_path, tmp_path_factory, case, stack):
     plugin, tool = PLUGIN / "build/orbeats.elf", PLUGIN.parent / "app/build/host/orbtool"
     if not plugin.exists() or not tool.exists():
         pytest.skip("not built")
-    game = tmp_path / "data/GoldHEN/AFR/CUSA12878"
-    (game / "additive").mkdir(parents=True)
+    game = tmp_path / "data/orbeats"
+    (game / "songs").mkdir(parents=True)
     (game / "settings.json").write_text(json.dumps({"mods": case != "off"}))
     maps = [PLUGIN.parent / "app/tests/sample-map"] + ([modded_map(tmp_path / "modded")] if case != "no songs that need them" else [])
     subprocess.run([tool, "install", *maps], check=True, capture_output=True, env={**os.environ, "ORBEATS_ROOT": str(tmp_path), "ORBEATS_MODS": "1"})
@@ -181,12 +181,12 @@ def test_finished_plugin_with_mods(tmp_path, tmp_path_factory, case, stack):
         known[-1] = (known[-1][0], known[-1][1].replace("\\x55", "\\x54", 1))
     (tmp_path / "functions").write_text("".join(f"{rva} {code.replace(chr(92) + 'x', '')}\n" for rva, code in known))
     done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, stack, tmp_path / "functions"], capture_output=True, text=True, timeout=30)
-    log = (game / "log.txt").read_text()
+    log = (game / "logs/game.txt").read_text()
     assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr
     hooks = 41 if case == "on" else 0
     assert f"mods: {hooks} functions, {hooks} of them reached" in done.stderr, done.stderr
     assert "post-LoadAll hook armed" in log and done.stderr.count(" hooked") == 4, log
-    assert (game / "mods-log.txt").exists() == (case in ("on", "other game"))
+    assert (game / "logs/mods.txt").exists() == (case in ("on", "other game"))
     assert ("41 functions hooked" in log) == (case == "on") and ("1 song needs mods and was left out" in done.stderr) == (case in ("off", "other game")), done.stderr
 
 
@@ -217,8 +217,8 @@ def test_finished_plugin_with_addons(tmp_path, tmp_path_factory, case, stack):
     plugin, tool = PLUGIN / "build/orbeats.elf", PLUGIN.parent / "app/build/host/orbtool"
     if not plugin.exists() or not tool.exists():
         pytest.skip("not built")
-    game = tmp_path / "data/GoldHEN/AFR/CUSA12878"
-    (game / "additive").mkdir(parents=True)
+    game = tmp_path / "data/orbeats"
+    (game / "songs").mkdir(parents=True)
     switches = {"songs off": {"songs": False}, "camera": {"camera": True, "songs": False, "mods_page": False}, "all off": {"mods_page": False, "custom_models": False, "replays": False}}
     (game / "settings.json").write_text(json.dumps(switches.get(case, {})))
     if case.startswith("songs"):
@@ -228,21 +228,19 @@ def test_finished_plugin_with_addons(tmp_path, tmp_path_factory, case, stack):
     if case == "other game":  # Only what the add-on for replays needs is missing.
         names.write_text(names.read_text().replace("SaberManager Update 0\n", ""))
     done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, stack, tmp_path / "functions", names], capture_output=True, text=True, timeout=30)
-    log = (game / "log.txt").read_text()
+    log = (game / "logs/game.txt").read_text()
     assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr + log
     hooks, screen = {"camera": (13, 1), "all off": (0, 0), "other game": (8, 0)}.get(case, (14, 0))
     assert f"add-ons: {hooks} functions, TV screen {screen}\n" in done.stderr, done.stderr + log
-    assert ("Turned off: Replays." in done.stderr) == (case == "other game") and (tmp_path / "data/bsmods/replays").exists() == (case != "all off")
+    assert ("Turned off: Replays." in done.stderr) == (case == "other game") and (tmp_path / "data/orbeats/replays").exists() == (case != "all off")
 
 
 # ---- Add-ons inside the game ------------------------------------------------------------------------------
 @pytest.fixture(scope="session")
 def models(tmp_path_factory):
-    """A stage, a saber with effects and a character, from the converter's own code. It checks itself, too."""
+    """A small stage, a saber with effects and a character."""
     folder = tmp_path_factory.mktemp("models")
-    files = [folder / f"{name}.bsm" for name in ("test", "test-fx", "test-body")]  # A stage, a saber, a character.
-    subprocess.run([sys.executable, "-B", PLUGIN / "tests/convert_model.py", *files], check=True)
-    return files
+    return [Path(shutil.copy(DATA / f"models/{kind}.bsm", folder / f"{name}.bsm")) for kind, name in (("stage", "test"), ("saber", "test-fx"), ("character", "test-body"))]
 
 
 @pytest.mark.parametrize("name", ["camera", "replay", "fx"])
@@ -261,18 +259,18 @@ def test_models(run, models):
 
 @pytest.mark.parametrize("case", ["1500 7", "1500 8", "1500 9", "other-game", "taken"])
 def test_addons_in_the_game(run, models, tmp_path, case):
-    for file, folder in zip(models, ("platforms", "sabers", "characters")):
-        (tmp_path / "data/bsmods" / folder).mkdir(parents=True)
-        shutil.copy(file, tmp_path / "data/bsmods" / folder)
+    for file, folder in zip(models, ("stages", "sabers", "characters")):
+        (tmp_path / "data/orbeats/models" / folder).mkdir(parents=True)
+        shutil.copy(file, tmp_path / "data/orbeats/models" / folder)
     assert b"pass" in run("addons_game", tmp_path, *case.split(), leaks=False).stdout
 
 
 def test_addons_with_damaged_files(run, models, tmp_path):
     """Models, replays, camera files and choices that a crash or a bad copy left behind."""
     good = tmp_path / "good"
-    for file, folder in zip(models, ("platforms", "sabers", "characters")):
-        (good / "data/bsmods" / folder).mkdir(parents=True)
-        shutil.copy(file, good / "data/bsmods" / folder)
+    for file, folder in zip(models, ("stages", "sabers", "characters")):
+        (good / "data/orbeats/models" / folder).mkdir(parents=True)
+        shutil.copy(file, good / "data/orbeats/models" / folder)
     run("addons_game", good, "300", "3", leaks=False)  # Writes the others.
     assert len([p for p in good.rglob("*") if p.is_file()]) > 10
     for seed in range(8):

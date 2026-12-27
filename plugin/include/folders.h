@@ -1,0 +1,15 @@
+// Where OrBeats keeps its files on the PS4. The app and the plugin both use this list, so everything stays in one folder.
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#define ORB_HOME "/data/orbeats"
+#define ORB_PLUGIN ORB_HOME "/orbeats.prx"
+#define ORB_ICON ORB_HOME "/icon.png"
+#define ORB_SETTINGS ORB_HOME "/settings.json"  // The app's and the plugin's.
+#define ORB_SONGS ORB_HOME "/songs"
+#define ORB_SABERS ORB_HOME "/models/sabers"
+#define ORB_STAGES ORB_HOME "/models/stages"
+#define ORB_CHARACTERS ORB_HOME "/models/characters"
+#define ORB_CAMERA ORB_HOME "/camera"
+#define ORB_REPLAYS ORB_HOME "/replays"
+#define ORB_CHOSEN ORB_HOME "/chosen"  // What the options of the mods are set to: small text files.
+#define ORB_LOGS ORB_HOME "/logs"

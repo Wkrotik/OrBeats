@@ -161,6 +161,15 @@ bool startsWith(std::string_view text, std::string_view with) { return text.subs
 bool endsWith(std::string_view text, std::string_view with) {
     return text.size() >= with.size() && text.substr(text.size() - with.size()) == with;
 }
+std::string withoutTags(const std::string& text) {
+    std::string out;
+    for (size_t at = 0; at < text.size(); ++at) {
+        const size_t end = text[at] == '<' && at + 1 < text.size() && (isalpha(uint8_t(text[at + 1])) || strchr("/#", text[at + 1])) ? text.find('>', at) : text.npos;
+        if (end != text.npos && end - at < 60) at = end;
+        else out += text[at];
+    }
+    return out;
+}
 std::string join(const std::vector<std::string>& parts, const char* between) {
     std::string out;
     for (size_t i = 0; i < parts.size(); ++i) out += (i ? between : "") + parts[i];

@@ -52,6 +52,7 @@ std::string lower(std::string text);  // ASCII only.
 std::string trim(const std::string& text);
 bool startsWith(std::string_view text, std::string_view with);
 bool endsWith(std::string_view text, std::string_view with);
+std::string withoutTags(const std::string& text);  // "<color=#fff>Name</color>" is "Name".
 std::string join(const std::vector<std::string>& parts, const char* between);
 size_t codepoints(std::string_view text);
 std::string clip(const std::string& text, size_t characters);  // Never splits a character.

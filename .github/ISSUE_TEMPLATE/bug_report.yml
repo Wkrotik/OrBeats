@@ -49,7 +49,7 @@ body:
     id: evidence
     attributes:
       label: Sanitized error messages, logs or screenshots
-      description: The app writes /data/orbeats/log.txt, the plugin /data/GoldHEN/AFR/CUSA12878/log.txt. Review/redact before attaching; do not attach complete backups, game data or credentials.
+      description: The app writes /data/orbeats/logs/app.txt, the plugin /data/orbeats/logs/game.txt. Review/redact before attaching; do not attach complete backups, game data or credentials.
   - type: checkboxes
     id: privacy
     attributes:

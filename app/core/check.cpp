@@ -1,5 +1,7 @@
 #include "check.h"
 
+#include <include/folders.h>
+
 #include <algorithm>
 
 #include "importer.h"
@@ -132,7 +134,7 @@ std::optional<Verdict> checkMap(Http& http, const MapCard& map, bool mods) {
 
 // ---- Known results -----------------------------------------------------------------------------------
 
-static const std::string STORE = "/data/orbeats/checked-maps.json";
+static const std::string STORE = ORB_HOME "/checked-maps.json";
 
 void Verdicts::load() {
     try {
@@ -157,7 +159,7 @@ void Verdicts::save() const {
         if (!v.notes.empty()) row.set("notes", Array(v.notes.begin(), v.notes.end()));
         maps.push_back(std::move(row));
     }
-    platform::makeFolder("/data/orbeats");
+    platform::makeFolder(ORB_HOME);
     try {
         platform::writeFile(STORE, writeJson(Object{{"app", APP_VERSION}, {"mods", mods}, {"maps", std::move(maps)}}));
     } catch (const Refuse& e) {

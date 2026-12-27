@@ -8,18 +8,22 @@ from pathlib import Path
 
 import pytest
 
+import bsm
+
 APP = Path(__file__).resolve().parents[1]
 PLUGIN = APP.parent / "plugin"
-LINE = b"/data/GoldHEN/plugins/orbeats.prx"
+LINE = b"/data/orbeats/orbeats.prx"
+FORMER = b"/data/GoldHEN/plugins/orbeats.prx"
 online = pytest.mark.skipif(not os.environ.get("ORBEATS_ONLINE"), reason="set ORBEATS_ONLINE=1 to use the network")
 
 
 class Console:
     def __init__(self, root):
         self.root = root
-        self.goldhen, self.game = root / "data/GoldHEN", root / "data/GoldHEN/AFR/CUSA12878"
-        self.additive, self.own = self.game / "additive", root / "data/orbeats"
-        self.ini, self.plugin = self.goldhen / "plugins.ini", self.goldhen / "plugins/orbeats.prx"
+        self.goldhen, self.own = root / "data/GoldHEN", root / "data/orbeats"
+        self.songs, self.ini, self.plugin = self.own / "songs", self.goldhen / "plugins.ini", self.own / "orbeats.prx"
+        # Where the files were up to 0.8.
+        self.former_game, self.former_mods, self.former_plugin = self.goldhen / "AFR/CUSA12878", root / "data/bsmods", self.goldhen / "plugins/orbeats.prx"
         (root / "data").mkdir()
 
     def run(self, *args, fails=None, mods=False):
@@ -52,7 +56,7 @@ def reader(tmp_path_factory):
 
     def read(console, raw=False):
         """The song ids, their score identities and the switches, as Beat Saber would see them."""
-        lines = subprocess.run([out, console.additive / "library.bin", "1", console.additive], capture_output=True, text=True, check=True).stdout.splitlines()
+        lines = subprocess.run([out, console.songs / "library.bin", "1", console.songs], capture_output=True, text=True, check=True).stdout.splitlines()
         if raw:
             return lines
         return ([l.split()[0] for l in lines if l.startswith("bsd_additive_")], [l[6:] for l in lines if l.startswith("score=")],
@@ -64,13 +68,13 @@ def reader(tmp_path_factory):
 def test_first_setup(console, reader):
     state = console.setup()
     assert not state["ready"] and not state["installed"] and state["offer"] == state["bundled"] and state["bundled"]
-    console.additive.mkdir(parents=True)
-    old = [console.game / "template-request.txt", console.game / "template-source.bundle", console.additive / "template.bundle"]
+    (console.former_game / "additive").mkdir(parents=True)
+    old = [console.former_game / "template-request.txt", console.former_game / "template-source.bundle", console.former_game / "additive/template.bundle"]
     for path in old:
         path.write_bytes(b"copy\n")  # Up to 0.2.0 songs were built from a copy of one of the game's.
     state = console.setup("plugin")
     assert state["ready"] and state["fits"] and state["enabled"] and state["installed"] == state["bundled"] and not state["offer"] and not state["problem"]
-    assert not [p for p in old if p.exists()]
+    assert not [p for p in old if p.exists()] and not console.former_game.exists()
     assert console.ini.read_bytes() == b"[CUSA12878]\n" + LINE + b"\n"
     assert reader(console) == ([], [], None, [])
     before = console.files()
@@ -117,7 +121,9 @@ def test_from_two_plugins(console, reader):
     console.plugin.write_bytes(older)
     console.ini.write_bytes(b"[CUSA12878]\n" + LINE + b"\n/data/GoldHEN/plugins/orbeats_extras.prx\n")
     gone = [console.goldhen / "plugins/orbeats_extras.prx", console.goldhen / "plugins/orbeats-extras.log", console.goldhen / "plugins/orbeats-extras-health.txt",
-            console.game / "bs_log.txt", console.additive / "companion-protocol.json", console.game / "game_data_requests.txt"]
+            console.former_game / "bs_log.txt", console.former_game / "additive/companion-protocol.json", console.former_game / "game_data_requests.txt"]
+    (console.goldhen / "plugins").mkdir()
+    (console.former_game / "additive").mkdir(parents=True)
     for path in gone:
         path.write_bytes(b"off\n")
     other = console.goldhen / "plugins/unrelated.prx"
@@ -144,6 +150,77 @@ def test_update_from(console, reader, maps, before, new):
     state = console.setup()
     assert not state["ready"] and not state["fits"] and state["installed"] == before and state["offer"] == version.decode()
     assert console.setup("plugin")["ready"] and console.plugin.read_bytes() == current and reader(console)[0] == [song]
+
+
+def age(console):
+    """Puts everything where 0.8 had it."""
+    (console.goldhen / "plugins").mkdir(exist_ok=True)
+    console.former_game.mkdir(parents=True)
+    console.former_mods.mkdir()
+    old = console.plugin.read_bytes().replace(b" ORB_HOME_V1", b"\0" * 12)
+    console.former_plugin.write_bytes(old)
+    console.plugin.unlink()
+    console.ini.write_bytes(b"[CUSA12878]\n" + FORMER + b"\n/data/GoldHEN/plugins/vivify-test.prx\n")
+    console.songs.rename(console.former_game / "additive")
+    shutil.rmtree(console.own / "models", ignore_errors=True)
+    shutil.rmtree(console.own / "chosen", ignore_errors=True)
+    for name in ("sabers", "platforms", "characters", "camera/MovementScripts", "replays"):
+        (console.former_mods / name).mkdir(parents=True)
+    kept = {"sabers/Blade.bsm": "models/sabers/Blade.bsm", "platforms/SimplePlat.plat": "models/stages/SimplePlat.plat", "characters/Me.bsm": "models/characters/Me.bsm",
+            "camera/First person.json": "camera/First person.json", "camera/MovementScripts/turn.json": "camera/MovementScripts/turn.json", "replays/one.bsr": "replays/one.bsr",
+            "custom-models.txt": "chosen/models.txt", "character.txt": "chosen/character.txt", "camera.txt": "chosen/camera.txt", "replay.txt": "chosen/replay.txt"}
+    for name in kept:
+        (console.former_mods / name).write_text(f"{name}\n\n")
+    (console.own / "settings.json").write_text('{"hide_unsupported":false,"automatic_packs":false}')
+    (console.former_game / "settings.json").write_text('{"songs":true,"scoresaber":false,"camera":true}')
+    (console.goldhen / "plugins/orbeats-logo.png").write_bytes(b"logo")
+    (console.former_game / "log.txt").write_text("log")
+    return kept
+
+
+def test_one_folder(console, reader, maps):
+    """Up to 0.8 the files were in four places. All of them move, whatever is not OrBeats' stays, and a move that was interrupted goes on."""
+    console.setup("plugin")
+    songs = [console.run("install", m).split()[0] for m in maps[:2]]
+    kept = age(console)
+    (console.former_mods / "vivify").mkdir()
+    (console.former_mods / "vivify/test.log").write_text("mine")
+    state = console.setup()
+    assert not state["ready"] and state["installed"] and not state["problem"]
+    # Interrupted after the first files: some models are in the new place already, one of them with the name of another.
+    (console.own / "models/sabers").mkdir(parents=True)
+    (console.own / "models/sabers/Blade.bsm").write_text("newer")
+    assert console.setup("plugin")["ready"]
+    assert reader(console)[0] == songs and console.ini.read_bytes() == b"[CUSA12878]\n" + LINE + b"\n/data/GoldHEN/plugins/vivify-test.prx\n"
+    for old, new in kept.items():
+        assert (console.own / new).read_text() == ("newer" if "Blade" in new else f"{old}\n\n")
+    left = {name for name in console.files() if not name.startswith("data/orbeats/")}
+    assert left == {"data/GoldHEN/plugins.ini", "data/bsmods/vivify/test.log", "data/bsmods/sabers/Blade.bsm"}
+    settings = json.loads((console.own / "settings.json").read_text())
+    assert not settings["hide_unsupported"] and not settings["automatic_packs"] and not settings["scoresaber"] and settings["camera"] and settings["replays"]
+
+
+def test_damaged_list_is_not_moved(console, maps):
+    console.setup("plugin")
+    console.run("install", maps[0])
+    age(console)
+    library = console.former_game / "additive/library.bin"
+    library.write_bytes(library.read_bytes()[:-1])
+    before = {k: v for k, v in console.files().items()}
+    console.run("setup", "plugin", fails="damaged")
+    assert console.files() == before
+
+
+def test_remove_everything(console, maps):
+    console.goldhen.mkdir()
+    console.ini.write_bytes(OTHER)
+    console.setup("plugin")
+    console.run("install", maps[0])
+    (console.own / "models/sabers/deep/er").mkdir(parents=True)
+    (console.own / "models/sabers/deep/er/file").write_text("x")
+    assert not console.setup("remove")["ready"]
+    assert console.files() == {"data/GoldHEN/plugins.ini": OTHER + b"\r\n[CUSA12878]\r\n"} and not console.own.exists()
+    assert console.setup("plugin")["ready"]  # And from the start again.
 
 
 def test_unknown_file_in_place_of_the_plugin(console):
@@ -195,9 +272,9 @@ def test_songs(console, reader, maps):
     for folder in maps:
         name, changes = console.run("install", folder).split(" ", 1)
         ids.append(name)
-        with wave.open(str(console.additive / f"{name}-media/preview.wav")) as clip:
+        with wave.open(str(console.songs / f"{name}-media/preview.wav")) as clip:
             assert (clip.getframerate(), clip.getnchannels(), clip.getsampwidth()) == (44100, 2, 2) and 1 <= clip.getnframes() / 44100 <= 30.01
-        details = json.loads((console.additive / f"{name}-media/map-info.json").read_text())
+        details = json.loads((console.songs / f"{name}-media/map-info.json").read_text())
         assert details["id"] == folder.name and details.get("orbeatsChanges", []) == json.loads(changes)
         assert bool(json.loads(changes)) == (folder.name == "1c")
     # Reading also compares every file with the size and checksum in the list.
@@ -205,10 +282,10 @@ def test_songs(console, reader, maps):
     before = console.files()
     console.run("install", maps[-1])  # Again: replaced in place, never listed twice.
     assert console.files() == before
-    assert console.run("recode", console.additive / "library.bin") == "same\n"
+    assert console.run("recode", console.songs / "library.bin") == "same\n"
 
     # A damaged or missing list stops everything instead of losing songs.
-    library = console.additive / "library.bin"
+    library = console.songs / "library.bin"
     good = library.read_bytes()
     library.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
     console.run("remove", ids[0], fails="damaged")
@@ -221,9 +298,9 @@ def test_songs(console, reader, maps):
     assert reader(console)[0] == ids
     console.run("remove", ids[0], ids[2])
     assert reader(console)[0] == [i for i in ids if i not in (ids[0], ids[2])]
-    assert not [p for i in (ids[0], ids[2]) for p in console.additive.glob(i + "*")]
+    assert not [p for i in (ids[0], ids[2]) for p in console.songs.glob(i + "*")]
     console.run("remove", *[i for i in ids if i not in (ids[0], ids[2])])
-    assert reader(console)[0] == [] and sorted(p.name for p in console.additive.iterdir()) == ["library.bin"]
+    assert reader(console)[0] == [] and sorted(p.name for p in console.songs.iterdir()) == ["library.bin"]
     console.run("install", maps[0])
     assert reader(console)[0] == [ids[0]] and not [p for p in console.files() if ".orbeats-new" in p]
 
@@ -237,23 +314,23 @@ def fnv1a(data):
 
 def fill(console, count):
     """Turns a library with one song into one with `count`, all alike except for their ids."""
-    library = console.additive / "library.bin"
+    library = console.songs / "library.bin"
     data = library.read_bytes()
     first = data[28:65].decode()
     assert struct.unpack_from("<I", data, 20)[0] == 1 and first.startswith("bsd_additive_")
     names = [first] + [f"bsd_additive_{n:024x}" for n in range(1, count)]
     body = struct.pack("<I", count) + b"".join(data[24:28] + name.encode() + data[65:] for name in names)
     library.write_bytes(data[:8] + struct.pack("<IQ", len(body), fnv1a(body)) + body)
-    details = json.loads((console.additive / f"{first}-media/map-info.json").read_text())
-    score = (console.additive / f"{first}-score-source.bin").read_bytes()
+    details = json.loads((console.songs / f"{first}-media/map-info.json").read_text())
+    score = (console.songs / f"{first}-score-source.bin").read_bytes()
     for number, name in enumerate(names[1:], 1):
         own = score[:8] + name.encode() + score[45:-8]
-        (console.additive / f"{name}-score-source.bin").write_bytes(own + struct.pack("<Q", fnv1a(own)))
-        shutil.copytree(console.additive / f"{first}-media", console.additive / f"{name}-media", copy_function=os.link)
-        info = console.additive / f"{name}-media/map-info.json"
+        (console.songs / f"{name}-score-source.bin").write_bytes(own + struct.pack("<Q", fnv1a(own)))
+        shutil.copytree(console.songs / f"{first}-media", console.songs / f"{name}-media", copy_function=os.link)
+        info = console.songs / f"{name}-media/map-info.json"
         info.unlink()
         info.write_text(json.dumps(details | {"id": f"f{number:04x}"}))
-        os.link(console.additive / f"{first}.bundle", console.additive / f"{name}.bundle")
+        os.link(console.songs / f"{first}.bundle", console.songs / f"{name}.bundle")
     return names
 
 
@@ -263,11 +340,11 @@ def test_full_library(console, reader, maps):
     names = fill(console, 500)
     assert reader(console)[0] == names
     assert [line.split()[0] for line in console.run("library").splitlines()] == names
-    assert console.run("recode", console.additive / "library.bin") == "same\n"
-    before = (console.additive / "library.bin").read_bytes()
+    assert console.run("recode", console.songs / "library.bin") == "same\n"
+    before = (console.songs / "library.bin").read_bytes()
     console.run("install", maps[1], fails="can hold 500 songs")
-    assert (console.additive / "library.bin").read_bytes() == before
-    assert not [p for p in console.additive.iterdir() if p.name.split(".")[0].removesuffix("-media").removesuffix("-score-source") not in names + ["library"]]
+    assert (console.songs / "library.bin").read_bytes() == before
+    assert not [p for p in console.songs.iterdir() if p.name.split(".")[0].removesuffix("-media").removesuffix("-score-source") not in names + ["library"]]
     console.own.mkdir(exist_ok=True)
     (console.own / "playlists.json").write_text(json.dumps({"playlists": [{"name": f"List {i}", "maps": [f"f{n:04x}" for n in range(1, 500)]} for i in range(12)]}))
     console.run("packs")
@@ -291,7 +368,7 @@ def test_clips(console, maps, tmp_path):
     assert 1.5 <= len(tone) / 48000 < 1.6 and abs(ups - 500) <= 1 and 3000 < max(middle) < 6000
     console.setup("plugin")
     song = console.run("install", maps[0]).split()[0]
-    path = console.additive / f"{song}-media/preview.wav"
+    path = console.songs / f"{song}-media/preview.wav"
     console.run("clip", path, tmp_path / "out")
     with wave.open(str(path)) as clip:
         assert abs((tmp_path / "out").stat().st_size / 4 / 48000 - clip.getnframes() / 44100) < 0.001
@@ -334,20 +411,20 @@ def test_mods(console, reader, maps, tmp_path):
 
     # In the list the plugin finds which song needs what. Without such songs the list stays as it was before there were mods.
     plain = console.run("install", maps[0]).split()[0]
-    before = (console.additive / "library.bin").read_bytes()
+    before = (console.songs / "library.bin").read_bytes()
     entry["_customData"] = {"_requirements": ["Mapping Extensions"], "_suggestions": ["Chroma"]}
     (folder / "Info.dat").write_text(json.dumps(info))
     modded = console.run("install", folder, mods=True).split()[0]
-    assert before[:8] == b"BSDALIB4" and (console.additive / "library.bin").read_bytes()[:8] == b"BSDALIB5"
+    assert before[:8] == b"BSDALIB4" and (console.songs / "library.bin").read_bytes()[:8] == b"BSDALIB5"
     lines = reader(console, raw=True)
     assert [l for l in lines if l.startswith("mods=")] == ["mods=6"] and lines.index("mods=6") > next(i for i, l in enumerate(lines) if l.startswith(modded))
-    assert console.run("recode", console.additive / "library.bin") == "same\n"
+    assert console.run("recode", console.songs / "library.bin") == "same\n"
     console.run("remove", modded)
-    assert (console.additive / "library.bin").read_bytes() == before and reader(console)[0] == [plain]
+    assert (console.songs / "library.bin").read_bytes() == before and reader(console)[0] == [plain]
 
 
 def tag(console, name, *tags):
-    path = console.additive / f"{name}-media/map-info.json"
+    path = console.songs / f"{name}-media/map-info.json"
     path.write_text(json.dumps(json.loads(path.read_text()) | {"tags": list(tags) or None}))
 
 
@@ -370,19 +447,22 @@ def test_packs(console, reader, maps):
     own.write_text(json.dumps({"playlists": [{"name": "  Für Partys 🎵\n", "maps": ["1d", "gone", "1a", "1d"]}, {"name": "Empty", "maps": ["gone"]}, {"name": "Rock", "maps": ["1e"]}]}))
     assert packs() == [("Für Partys 🎵", ["1d ", "1a"]), ("Rock", ["1e"]), ("K-Pop", ["1b ", "1c"]), ("Rock", ["1a ", "1b"])]
     ids = [row[0] for row in reader(console)[3]]
-    assert len(set(ids)) == 4 and sorted(p.stem for p in (console.additive / "packs").iterdir()) == sorted(ids)
+    assert len(set(ids)) == 4 and sorted(p.stem for p in (console.songs / "packs").iterdir()) == sorted(ids)
     own.write_text("{damaged")
     (console.own / "settings.json").write_text('{"automatic_packs": false}')
-    assert packs() == [] and not list((console.additive / "packs").iterdir())
+    assert packs() == [] and not list((console.songs / "packs").iterdir())
     (console.own / "settings.json").unlink()
     (console.own / "pack-pictures.json").write_text("[1]")
     assert len(packs()) == 2
-    for path in (console.additive / "packs").iterdir():
+    for path in (console.songs / "packs").iterdir():
         path.unlink()
     assert len(packs()) == 2  # The pictures are back.
 
 
 # ---- The screens ----------------------------------------------------------------------------------------
+INSTALLED = ["ui", "done", "up", "right", "right", "cross", "down", "done"]  # The third view of Maps.
+
+
 @online
 def test_selection(console, reader, maps):
     console.run("ui", "done", "cross", "done")  # A new console opens on Setup, where one press does everything.
@@ -390,24 +470,81 @@ def test_selection(console, reader, maps):
     for folder in maps[:4]:
         console.run("install", folder)
     ids = reader(console)[0]
-    console.run("ui", "done", "r1", "done", "square", "right", "cross", "square", "down", "cross", "cross", "done")
+    console.run(*INSTALLED, "square", "right", "cross", "square", "down", "cross", "cross", "done")
     assert reader(console)[0] == ids[:2]  # The newest songs come first in the library.
-    console.run("ui", "done", "r1", "done", "square", "triangle", "square", "down", "cross", "right", "cross", "done")  # Cancel.
+    console.run(*INSTALLED, "square", "triangle", "square", "down", "cross", "right", "cross", "done")  # Cancel.
     assert reader(console)[0] == ids[:2]
-    console.run("ui", "done", "r1", "done", "square", "triangle", "square", "down", "cross", "cross", "done")
+    console.run(*INSTALLED, "square", "triangle", "square", "down", "cross", "cross", "done")
     assert reader(console)[0] == []
+
+
+# ---- Models ---------------------------------------------------------------------------------------------
+MODELS = APP / "tests/models"
+
+
+@pytest.mark.parametrize("original, expected", [("clone.reesaber", "clone"), ("effects.json", "effects"), ("body.vrm", "body")])
+def test_convert_models(console, tmp_path, original, expected):
+    """The expected files come from the former converter in Python, which the first models in the game were made with."""
+    report = json.loads(console.run("bsm", tmp_path, MODELS / original))
+    assert "error" not in report and bsm.differences(bsm.read(tmp_path / f"{original}.bsm"), bsm.read(MODELS / f"{expected}.bsm")) == []
+
+
+def test_damaged_models(console):
+    """Thousands of kinds of damage: a file is refused or converted, and what comes out is always something that the plugin loads."""
+    assert "tried" in console.run("damage-models", 7, 1500, *(MODELS / name for name in ("clone.reesaber", "effects.json", "body.vrm")))
+
+
+def test_model_library(console):
+    console.setup("plugin")
+    models = lambda: {m["file"]: m for m in map(json.loads, console.run("models").splitlines())}
+    add = lambda number, name: console.run("add-model", MODELS / "effects.json", number, name).strip()
+    assert [add(1, "<b>Glow</b>: A/B"), add(2, "glow  A B"), add(1, "Another name"), add(3, "x" * 200), add(4, "..")] == ["b Glow  b   A B", "glow  A B", "b Glow  b   A B", "x" * 60, "Model"]
+    assert add(5, "x" * 199) == "x" * 58 + " 2" and add(6, "剣" * 40) == "剣" * 20
+    (console.own / "models/characters/Hand made.vrm").write_bytes((MODELS / "body.vrm").read_bytes())  # Copied over FTP.
+    (console.own / "models/stages/broken.bsm").write_bytes(b"BSM2")
+    found = models()
+    assert len(found) == 8 and not found["Hand made"]["converted"] and found["Model"]["id"] == "4" and found["Model"]["author"] == "Someone"
+    console.run("convert-models")
+    found = models()
+    assert len(found) == 8 and found["Hand made"]["converted"] and found["Hand made"]["kind"] == 2 and (console.own / "models/characters/Hand made.vrm").exists()
+    # A chosen model that is removed is not chosen any more.
+    (console.own / "chosen").mkdir(exist_ok=True)
+    (console.own / "chosen/models.txt").write_text("Model\nSomething\n")
+    console.run("remove-models")
+    assert (console.own / "chosen/models.txt").read_text() == "\nSomething\n"
+    assert [p.name for p in (console.own / "models").rglob("*") if p.is_file()] == ["Hand made.vrm"]
+
+
+@online
+def test_beatmods(console, tmp_path):
+    """Finds a saber, installs and uses it, and removes it again, with the buttons."""
+    console.setup("plugin")
+    assert "8195 | Netline | Filletus" in console.run("find-models", 0, "Netline", 0) and "last 1" in console.run("find-models", 0, "Netline", 0)
+    page = ["ui", "done", "r1", "done", "triangle", "type:Netline", "done", "cross"]
+    console.run(*page, "cross", "done", "cross", "done")
+    assert (console.own / "chosen/models.txt").read_text() == "Netline\n\n"
+    assert sorted(p.name for p in (console.own / "models").rglob("*") if p.is_file()) == ["Netline.bsm", "Netline.info", "Netline.png"]
+    assert [json.loads(line)["name"] for line in console.run("models").splitlines()] == ["Netline"]
+    console.run(*page, "right", "cross", "cross", "done")
+    assert (console.own / "chosen/models.txt").read_text() == "\n\n" and console.run("models") == ""
 
 
 @online
 def test_settings(console, reader):
     console.setup("plugin")
-    # Hide maps (off), your songs, their tab (off), packs by style (off), ScoreSaber, health warning (off), shop banner, maps with mods (on), Mods page,
-    # models (off), replays, camera (on)
-    steps = ["ui", "done", "r1", "r1", "cross", "down", "down", "cross", "down", "cross", "down", "down", "cross", "down", "down", "cross", "down", "down", "cross", "down", "down", "cross"]
-    console.run(*steps)
-    assert reader(console)[2] == "1010111011" and json.loads((console.own / "settings.json").read_text()) == {"hide_unsupported": False, "automatic_packs": False}
-    console.run(*steps)
-    assert reader(console)[2] == "1111101110" and json.loads((console.own / "settings.json").read_text()) == {"hide_unsupported": True, "automatic_packs": True}
+    switches = lambda: {k for k, v in json.loads((console.own / "settings.json").read_text()).items() if v}
+    down = lambda n: ["down"] * n
+    # Mods: the tab for songs (off), ScoreSaber (off), See your body (off), replays seen in third person, the TV camera (on), maps with mods (on), the shop banner (off).
+    mods = ["r1", "r1", "down", "cross", "down", "cross", *down(5), "cross", *down(2), "right", "down", "cross", *down(3), "cross", *down(2), "cross"]
+    # Settings: hide maps (off), packs by style (off).
+    console.run("ui", "done", *mods, "r1", "cross", "down", "cross")
+    assert switches() == {"songs", "skip_health_warning", "mods", "mods_page", "custom_models", "replays", "camera"} and reader(console)[2] == "1001011111"
+    chosen = {p.name: p.read_text() for p in (console.own / "chosen").iterdir()}
+    assert chosen == {"character.txt": "\nhidden\n", "replay.txt": "third\n"} or chosen == {"models.txt": "\n\n", "camera.txt": "First person\nFirst person\n", "character.txt": "\nhidden\n", "replay.txt": "third\n"}
+    # A stage that is there can be chosen, and the camera for the menus.
+    shutil.copy(MODELS / "effects.bsm", console.own / "models/stages/Hall.bsm")
+    console.run("ui", "done", "r1", "r1", *down(5), "left", *down(6), "left", "left")
+    assert (console.own / "chosen/models.txt").read_text() == "\nHall\n" and (console.own / "chosen/camera.txt").read_text() == "Third person\nFirst person\n"
 
 
 @online
@@ -419,7 +556,7 @@ def test_playlists(console, reader, maps):
     def packs():
         return [(name, songs.split("Sample ")[1:]) for _, name, songs in reader(console)[3]]
 
-    library = ["ui", "done", "r1", "done"]
+    library = INSTALLED
     # The first playlist asks for its name, then its songs are shown. The newest song comes first in the library.
     console.run(*library, "square", "right", "cross", "square", "cross", "type: Party ", "done")
     assert packs() == [("Party", ["1e ", "1d"])]
@@ -427,13 +564,13 @@ def test_playlists(console, reader, maps):
     assert packs() == [("Party", ["1e ", "1d ", "1c"])]
     console.run(*library, "square", "square", "cross", "down", "cross", "type:Calm", "done")
     assert packs() == [("Party", ["1e ", "1d ", "1c"]), ("Calm", ["1e"])]
-    console.run(*library, "triangle", "square", "square", "down", "cross", "done")  # Take the first song out of it.
+    console.run(*library, "triangle", "down", "cross", "square", "square", "down", "cross", "done")  # Take the first song out of it.
     assert packs() == [("Party", ["1d ", "1c"]), ("Calm", ["1e"])]
-    console.run(*library, "triangle", "square", "square", "down", "down", "cross", "type:Loud", "done")
+    console.run(*library, "triangle", "down", "cross", "square", "square", "down", "down", "cross", "type:Loud", "done")
     assert packs() == [("Loud", ["1d ", "1c"]), ("Calm", ["1e"])]
-    console.run(*library, "square", "square", "circle", "circle", "triangle", "triangle", "square", "square", "down", "down", "down", "cross", "done")
+    console.run(*library, "square", "square", "circle", "circle", "triangle", "down", "down", "cross", "square", "square", "down", "down", "down", "cross", "done")
     assert packs() == [("Loud", ["1d ", "1c"])] and len(reader(console)[0]) == 5  # The playlist is gone, not its song.
-    console.run(*library, "triangle", "square", "triangle", "square", "down", "down", "down", "down", "cross", "cross", "done")  # Remove its songs.
+    console.run(*library, "triangle", "down", "cross", "square", "triangle", "square", "down", "down", "down", "down", "cross", "cross", "done")  # Remove its songs.
     assert packs() == [] and len(reader(console)[0]) == 3 and json.loads((console.own / "playlists.json").read_text()) == {"playlists": []}
 
 
@@ -443,7 +580,7 @@ def test_beatsaver_playlists(console, reader):
     # Curated playlists, a long one, "Install all", and stopped after a while.
     lists = [line.rsplit(" | ", 1) for line in console.run("lists", "", 0).splitlines()[:-1]]
     long = next(i for i, (_, maps) in enumerate(lists) if int(maps.split()[0]) > 25)
-    page = ["ui", "done", "square", "square", "square", "done", *["down"] * (long // 6), *["right"] * (long % 6), "cross", "done"]
+    page = ["ui", "done", "up", "right", "cross", "done", "down", *["down"] * (long // 6), *["right"] * (long % 6), "cross", "done"]
     kept = []
     for _ in range(2):  # The second time goes on with what is missing.
         console.run(*page, "square", "cross", "frames:900", "circle", "done", "cross", "done")

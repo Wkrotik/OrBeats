@@ -20,6 +20,8 @@ struct SetupState {
 
 SetupState checkSetup();
 void installPlugin(Http* http, SetupState& state);  // The bundled file, or a newer one from GitHub when `latest` is known.
+void removeEverything();  // The line in plugins.ini, then OrBeats' folder. The app itself is deleted from the PS4's home screen.
+
 // What is known about newer versions of the app, kept between starts.
 struct News {
     int64_t checked = 0;    // When it last asked, in seconds since 1970.
@@ -31,7 +33,8 @@ void fetchLatest(Http& http, SetupState& state);    // Reads the newest release'
 
 // Exposed for tests.
 std::string pluginVersion(const Bytes& file);
-Bytes enablePlugin(const Bytes& ini);  // Keeps every other byte.
+Bytes enablePlugin(const Bytes& ini);   // Both keep every other byte.
+Bytes disablePlugin(const Bytes& ini);
 bool isNewer(const std::string& a, const std::string& b);
 
 }  // namespace orb

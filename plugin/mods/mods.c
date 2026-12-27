@@ -12,9 +12,9 @@
 #include <GoldHEN/GoldHEN.h>
 #include <GoldHEN/HDE64.h>
 
+#include "../include/folders.h"
 #include "mods.h"
 
-#define FOLDER "/data/GoldHEN/AFR/CUSA12878"
 #define LEVEL_PREFIX "bsd_additive_"  // Of every song that OrBeats installs.
 
 // ---------------------------------------------------------------- log
@@ -889,7 +889,7 @@ bool mods_install(uint64_t base, uint64_t size, void *(*symbol)(const char *name
 #undef HOOK
     };
     g_base = base, g_text_size = size;
-    if (scePthreadMutexInit(&g_logmtx, NULL, "orbeats_mods") >= 0) g_logfd = sceKernelOpen(FOLDER "/mods-log.txt", 0x1 | 0x200 | 0x400, 0666);
+    if (scePthreadMutexInit(&g_logmtx, NULL, "orbeats_mods") >= 0) g_logfd = sceKernelOpen(ORB_LOGS "/mods.txt", 0x1 | 0x200 | 0x400, 0666);
     for (size_t i = 0; i < N_API; i++)
         if (!(*g_api[i].fn = symbol(g_api[i].name))) {
             log("[MODS] off: a function of the game's runtime is missing");

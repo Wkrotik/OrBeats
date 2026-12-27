@@ -3,6 +3,7 @@
 #include <sys/stat.h>
 
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 
@@ -12,6 +13,8 @@
 #include "check.h"
 #include "image.h"
 #include "library.h"
+#include "models.h"
+#include "model.h"
 #include "pack_cover.h"
 #include "platform.h"
 #include "setup.h"
@@ -93,6 +96,45 @@ static void convert(const std::string& path, const std::string& outFolder) {
     fflush(stdout);
 }
 
+// Turns PC models into .bsm files. Prints one JSON line for each.
+static void models(const std::string& path, const std::string& outFolder) {
+    std::string name = path.substr(path.find_last_of('/') + 1);
+    Value report(Object{{"file", name}});
+    try {
+        ModelFile m = convertModel(name, readLocal(path));
+        report.set("kind", m.kind), report.set("name", m.name), report.set("author", m.author), report.set("missing", texts(m.missing));
+        report.set("vertices", m.vertices), report.set("triangles", m.triangles), report.set("before", m.before), report.set("bytes", int64_t(m.data.size()));
+        if (!outFolder.empty()) writeLocal(outFolder + "/" + name + ".bsm", m.data);
+    } catch (const Refuse& e) {
+        report.set("error", e.what());
+    }
+    printf("%s\n", writeJson(report).c_str());
+    fflush(stdout);
+}
+
+// Converts damaged copies of the files. The converter checks every result with the plugin's own code; anything but a refusal ends the program.
+static void damageModels(unsigned seed, int count, const std::vector<std::string>& paths) {
+    srand(seed);
+    int good = 0;
+    std::vector<Bytes> files;
+    for (const std::string& path : paths) files.push_back(readLocal(path));
+    for (int i = 0; i < count; ++i) {
+        const size_t which = size_t(rand()) % files.size();
+        Bytes data = files[which];
+        for (int n = rand() % 6 + 1; n--;) {
+            const size_t at = size_t(rand()) % (rand() % 3 ? data.size() : std::min<size_t>(data.size(), 3000));
+            if (rand() % 12 == 0) data.resize(at + 1);
+            else if (rand() % 4 == 0 && at + 4 < data.size()) memset(&data[at], rand() % 2 ? 0xFF : 0, 4);
+            else data[at] = char(rand());
+        }
+        try {
+            convertModel(paths[which].substr(paths[which].find_last_of('/') + 1), data), ++good;
+        } catch (const Refuse&) {
+        }
+    }
+    printf("tried %d, converted %d\n", count, good);
+}
+
 static Value verdictOf(const Verdict& v) {
     static const char* const FITS[] = {"unknown", "exact", "changed", "refused"};
     return Object{{"fit", FITS[int(v.fit)]}, {"notes", texts(v.notes)}};
@@ -127,6 +169,7 @@ static bool appCommand(const std::vector<std::string>& a) {
         for (size_t i = 1; i < a.size(); ++i) {
             if (a[i] == "latest") fetchLatest(http, state);
             else if (a[i] == "plugin") installPlugin(&http, state), state = checkSetup();
+            else if (a[i] == "remove") removeEverything(), state = checkSetup();
             else return false;
         }
         showSetup(state);
@@ -187,6 +230,20 @@ static bool appCommand(const std::vector<std::string>& a) {
             for (const Installed* s : p.songs) printf(" %s", s->mapId.c_str());
             printf("\n");
         }
+    } else if (verb == "find-models" && a.size() == 4) {  // Kind, words, page.
+        bool last = false;
+        for (const ModelCard& m : searchModels(http, std::stoi(a[1]), a[2], std::stoi(a[3]), last)) printf("%s | %s | %s | %s\n", m.id.c_str(), m.name.c_str(), m.author.c_str(), m.fileUrl.c_str());
+        printf("last %d\n", last);
+    } else if (verb == "add-model" && a.size() == 4) {  // A file, as if it came from BeatMods with this id and name.
+        ModelCard card;
+        card.id = a[2], card.name = a[3], card.author = "Someone";
+        printf("%s\n", installModel(card, convertModel(a[1].substr(a[1].find_last_of('/') + 1), readLocal(a[1])), "").c_str());
+    } else if (verb == "models" || verb == "convert-models" || verb == "remove-models") {
+        for (const OwnModel& m : loadModels()) {
+            if (verb == "convert-models" && !m.original.empty()) convertOwnModel(m);
+            if (verb == "remove-models") removeModel(m);
+            if (verb == "models") printf("%s\n", writeJson(Object{{"kind", m.kind}, {"file", m.file}, {"name", m.name}, {"author", m.author}, {"id", m.id}, {"converted", m.original.empty()}, {"bytes", int64_t(m.bytes)}, {"missing", texts(m.missing)}}).c_str());
+        }
     } else if (verb == "recode" && a.size() == 2) {
         fwrite("same\n", 1, encodeLibrary(decodeLibrary(readLocal(a[1]))) == readLocal(a[1]) ? 5 : 0, stdout);
     } else {
@@ -218,7 +275,7 @@ static void playApp(const std::vector<std::string>& steps) {
         } else if (startsWith(step, "frames:")) {
             for (int i = 0; i < std::stoi(value); ++i) frame(0), platform::sleepMs(5);
         } else if (startsWith(step, "type:")) {
-            if (!app.keyboard) throw Refuse("the keyboard is not open");
+            if (!app.keyboard()) throw Refuse("the keyboard is not open");
             app.typed(value);
             frame(0);
         } else if (startsWith(step, "mash:")) {  // Random buttons for a number of seconds: "mash:7,30".
@@ -230,7 +287,7 @@ static void playApp(const std::vector<std::string>& steps) {
                 for (int n = rand() % 12; n-- >= 0;) frame(pressed), platform::sleepMs(2);
                 for (int n = rand() % 40; n-- >= 0;) frame(0), platform::sleepMs(4);
                 static const char* const WORDS[] = {"queen", "夜", "", "zzzzqqq", "imagine dragons"};
-                if (app.keyboard) app.typed(rand() % 5 ? std::optional<std::string>(WORDS[rand() % 5]) : std::nullopt);
+                if (app.keyboard()) app.typed(rand() % 5 ? std::optional<std::string>(WORDS[rand() % 5]) : std::nullopt);
             }
             printf("%d presses\n", presses);
         } else if (startsWith(step, "shot:")) {
@@ -254,6 +311,9 @@ int main(int argc, char** argv) {
     try {
         if (a.size() >= 3 && a[0] == "convert")
             for (size_t i = 2; i < a.size(); ++i) convert(a[i], a[1] == "-" ? "" : a[1]);
+        else if (a.size() >= 3 && a[0] == "bsm")
+            for (size_t i = 2; i < a.size(); ++i) models(a[i], a[1] == "-" ? "" : a[1]);
+        else if (a.size() >= 4 && a[0] == "damage-models") damageModels(unsigned(std::stoi(a[1])), std::stoi(a[2]), {a.begin() + 3, a.end()});
         else if (a.size() == 3 && a[0] == "check-files") check(a[1], std::stoi(a[2]));
         else if (a.size() == 3 && a[0] == "cover") writeLocal(a[2], encodePng(squareImage(decodeImage(readLocal(a[1])), 512)));
         else if (a.size() == 5 && a[0] == "preview") writeLocal(a[4], previewWav(readLocal(a[1]), std::stod(a[2]), std::stod(a[3])));
@@ -262,7 +322,7 @@ int main(int argc, char** argv) {
             writeLocal(a[2], Bytes(reinterpret_cast<const char*>(clip.data()), clip.size() * 2));
         } else if (!a.empty() && a[0] == "ui") playApp({a.begin() + 1, a.end()});
         else if (!a.empty() && appCommand(a)) return 0;
-        else return fprintf(stderr, "usage: orbtool convert <out folder|-> <map>... | cover <in> <out> | preview <ogg> <start> <seconds> <out> | clip <mp3 or wav> <out>\n"), 2;
+        else return fprintf(stderr, "usage: orbtool convert <out folder|-> <map>... | bsm <out folder|-> <model>... | cover <in> <out> | preview <ogg> <start> <seconds> <out> | clip <mp3 or wav> <out>\n"), 2;
     } catch (const std::exception& e) {
         fprintf(stderr, "%s\n", e.what());
         return 1;

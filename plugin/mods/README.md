@@ -30,7 +30,7 @@ The code is from [Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) 2.
 - Numbers from charts are limited, because many become integers and too large ones have no defined result.
 - Left out: loading songs, reading Info.dat and its colours (the app stores colours in the song), mirrored charts, arcs and chains in Mapping
   Extensions, and test aids that are switched on by files.
-- The log is `/data/GoldHEN/AFR/CUSA12878/mods-log.txt`, 4 MB at most. Cut and missed notes are only logged when they have mod data.
+- The log is `/data/orbeats/logs/mods.txt`, 4 MB at most. Cut and missed notes are only logged when they have mod data.
 
 ## Tests
 

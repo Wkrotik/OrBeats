@@ -28,6 +28,7 @@ int sceKernelClose(int) { return 0; }
 int sceKernelMmap(void*, size_t n, int, int, int, int64_t, void** out) { return *out = malloc(n), 0; }
 int sceKernelMunmap(void* p, size_t) { return free(p), 0; }
 int sceKernelFchmod(int, int) { return 0; }
+int sceKernelChmod(const char*, int) { return 0; }
 int sceKernelStat(const char*, OrbisKernelStat*) { return -1; }
 uint64_t sceKernelGetProcessTime() { return 0; }
 bool mods_install(uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*)) { return false; }

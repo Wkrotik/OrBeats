@@ -2,6 +2,15 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.9.0 — one folder, one list of mods
+
+- All files are in `/data/orbeats`, and so is the plugin itself. `include/folders.h` has every path. The plugin reads nothing from the old places: the app
+  moves the files when it updates the plugin.
+- The app and the plugin share one `settings.json`.
+- The Mods page in the game shows everything that the plugin does, with the names and the order of the app (`include/mod_list.h`). Switches can be changed
+  there, too, and work after a restart of the game.
+- Not tested on a PS4 yet.
+
 ## 0.8.0 — add-ons inside the game
 
 - New, made by HyperNfs as separate plugins and now part of this one (`addons/README.md`): the Mods page next to the main menu, custom sabers, stages

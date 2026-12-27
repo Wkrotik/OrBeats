@@ -6,8 +6,8 @@
 #include "base.h"
 #include "replay.h"
 
-#define FOLDER BS_DATA "/replays"
-#define CHOICE BS_DATA "/replay.txt"
+#define FOLDER ORB_REPLAYS
+#define CHOICE ORB_CHOSEN "/replay.txt"
 // shortcut: 131072 frames, 18 minutes at 120 a second, the rest of a longer song is not recorded; raise when someone plays one
 enum { MAX_FRAMES = 1 << 17, BUFFER = (MAX_FRAMES * sizeof(struct frame) + 0x3FFF) & ~0x3FFF, LAYER_AVATAR = 10, CUBE = 3 };
 enum { IDLE, RECORD, PLAY };
@@ -411,13 +411,13 @@ static void hk_sabers(void *self, const BsMethod *method) {
     o_sabers(self, method);
 }
 
-static void view_value(char *out, size_t size) { snprintf(out, size, g_third ? "Third person" : "First person"); }
+static void view_value(char *out, size_t size) { snprintf(out, size, g_third ? ORB_THIRD_PERSON : ORB_FIRST_PERSON); }
 static void view_step(int direction) {
     (void)direction;
     g_third = !g_third;
     bs_write_text(CHOICE, g_third ? "third\n" : "first\n");
 }
-BS_SETTINGS(replay_settings, "Replay", { "Watch replays in", view_value, view_step, false });
+BS_SETTINGS(replay_settings, ORB_MOD_REPLAYS, { ORB_REPLAY_ROW, view_value, view_step, false });
 
 bool replay_start(void) {
     char text[32];

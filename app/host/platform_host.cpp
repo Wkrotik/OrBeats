@@ -36,6 +36,20 @@ std::optional<Bytes> readFile(const std::string& path, size_t limit) {
     if (n < 0 || out.size() > limit) throw Refuse("cannot read " + path);
     return out;
 }
+std::optional<Bytes> readStart(const std::string& path, size_t bytes, size_t& size) {
+    int file = open(at(path).c_str(), O_RDONLY);
+    struct stat info;
+    if (file < 0 || fstat(file, &info) || !S_ISREG(info.st_mode)) {
+        if (file >= 0) close(file);
+        return std::nullopt;
+    }
+    size = size_t(info.st_size);
+    Bytes out(std::min(bytes, size), '\0');
+    ssize_t n = read(file, out.data(), out.size());
+    close(file);
+    out.resize(size_t(std::max<ssize_t>(n, 0)));
+    return out;
+}
 void writeFile(const std::string& path, const Bytes& data) {
     int file = open(at(path).c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
     bool ok = file >= 0;

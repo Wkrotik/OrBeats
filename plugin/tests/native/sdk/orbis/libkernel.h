@@ -29,7 +29,7 @@ int sceKernelRename(const char*,const char*);
 int sceKernelUnlink(const char*);
 int sceKernelQueryMemoryProtection(void*,void**,void**,int32_t*);
 int sceKernelSendNotificationRequest(int,struct OrbisNotificationRequest*,size_t,int);
-int sceKernelFchmod(int,int);
+int sceKernelFchmod(int,int);int sceKernelChmod(const char*,int);
 int sceKernelStat(const char*,OrbisKernelStat*);
 int sceKernelMmap(void*,size_t,int,int,int,int64_t,void**);
 int sceKernelMunmap(void*,size_t);

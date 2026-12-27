@@ -10,7 +10,7 @@
 
 namespace BsdAdditive {
 
-static const char kPacksPath[] = "/data/GoldHEN/AFR/CUSA12878/additive/packs.bin";
+static const char kPacksPath[] = ORB_SONGS "/packs.bin";
 static const size_t kPacksMaxBytes = 524288;
 
 struct Playlists {
@@ -37,7 +37,7 @@ inline bool decode_playlists(Playlists& out, const RuntimeLibrary& library, cons
         if (!r.text(out.ids[count], sizeof out.ids[count]) || !own_pack_id(out.ids[count]) || !r.text(out.names[count], sizeof out.names[count])) return false;
         for (size_t j = 0; j < count; ++j)
             if (!strcmp(out.ids[j], out.ids[count])) return false;
-        snprintf(out.paths[count], sizeof out.paths[count], "/data/GoldHEN/AFR/CUSA12878/additive/packs/%s.png", out.ids[count]);
+        snprintf(out.paths[count], sizeof out.paths[count], ORB_SONGS "/packs/%s.png", out.ids[count]);
         const uint32_t picture_bytes = r.u32();
         out.pictures[count] = {out.paths[count], picture_bytes, r.u64()};
         pack = {out.ids[count], out.names[count], NULL, out.songs[count], 0};

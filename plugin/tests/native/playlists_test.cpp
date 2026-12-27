@@ -35,7 +35,7 @@ int main() {
     assert(read(good) && lists.count == 2);  // One pack holds no installed song.
     assert(!strcmp(lists.packs[0].name, "Für Partys 🎵") && lists.packs[0].count == 2 && lists.packs[0].songs[0] == 3 && lists.packs[0].songs[1] == 0 && !lists.packs[0].sprite);
     assert(!strcmp(lists.packs[1].id, pack_id(3).c_str()) && lists.packs[1].count == 1 && lists.packs[1].songs[0] == 4);
-    assert(lists.pictures[1].bytes == 1000 && lists.pictures[1].fnv == 77 && std::string(lists.pictures[1].path) == "/data/GoldHEN/AFR/CUSA12878/additive/packs/" + pack_id(3) + ".png");
+    assert(lists.pictures[1].bytes == 1000 && lists.pictures[1].fnv == 77 && std::string(lists.pictures[1].path) == "/data/orbeats/songs/packs/" + pack_id(3) + ".png");
     assert(read(file({})) && !lists.count);
     for (size_t n = 0; n < good.size(); ++n) assert(!read(good.substr(0, n)) && !lists.count);
     for (size_t n = 0; n < good.size(); ++n) {

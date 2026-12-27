@@ -8,7 +8,7 @@ LEVEL   ?= -O1
 
 CORE    := $(wildcard core/*.cpp) $(wildcard ui/*.cpp)
 VENDOR  := third_party/build.c third_party/miniz.c $(wildcard $(MBEDTLS)/library/*.c)
-COMMON  := -Icore -Iui -isystem third_party -isystem $(MBEDTLS)/include -DMBEDTLS_CONFIG_FILE='"tls_config.h"' \
+COMMON  := -Icore -Iui -isystem third_party -isystem $(ROOT)/plugin -isystem $(MBEDTLS)/include -DMBEDTLS_CONFIG_FILE='"tls_config.h"' \
            -DAPP_VERSION='"$(VERSION)"' -DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -ffp-contract=off -MMD -MP
 WARN    := -Wall -Wextra -Wshadow -Wno-missing-field-initializers -Wno-missing-designated-field-initializers
 
@@ -28,7 +28,7 @@ $(HOST)/orbtool: $(HOSTOBJ)
 	clang++ $(CHECKS) -o $@ $^ -lpthread
 $(HOST)/%.cpp.o: %.cpp Makefile ../VERSION | $(HOST)
 	clang++ -std=c++17 -g $(LEVEL) $(CHECKS) $(COMMON) $(WARN) -c -o $@ $<
-$(HOST)/%.c.o: %.c Makefile | $(HOST)
+$(HOST)/%.c.o: %.c Makefile core/tls_config.h | $(HOST)
 	clang -g $(LEVEL) $(CHECKS) $(COMMON) -w -c -o $@ $<
 $(HOST):
 	mkdir -p $@

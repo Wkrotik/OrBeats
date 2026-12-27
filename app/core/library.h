@@ -2,11 +2,12 @@
 #pragma once
 #include "beatsaver.h"
 #include "bundle.h"
+#include "home.h"
 #include "importer.h"
 
 namespace orb {
 
-inline const std::string GAME = "/data/GoldHEN/AFR/CUSA12878", BASE = GAME + "/additive";
+inline const std::string BASE = ORB_SONGS;
 inline constexpr size_t MAX_SONGS = 500, MAX_LIST_BYTES = 1 << 20;  // As in the plugin.
 
 struct FileCheck {

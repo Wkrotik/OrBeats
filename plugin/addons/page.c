@@ -99,20 +99,20 @@ static bool is_named(void *obj, const char *want) {
 // shortcut: 18 mods and 7 settings per mod are shown, the rest is left out and logged; add scrolling when someone has more
 enum { MAX_MODS = 18, MAX_ROWS = 7 };
 static const struct bs_settings *g_mod[MAX_MODS];
-static int g_mods;
+static int g_mods, g_own;  // OrBeats' own come first
 
 static void add_mod(const struct bs_settings *mod) {
     for (int i = 0; i < g_mods; i++) if (g_mod[i] == mod) return;
     if (g_mods == MAX_MODS) { bs_log("NOT SHOWN %s: too many mods", mod->title); return; }
     int at = g_mods++;
-    for (; at > 0 && strcmp(g_mod[at - 1]->title, mod->title) > 0; at--) g_mod[at] = g_mod[at - 1];
+    for (; at > g_own && strcmp(g_mod[at - 1]->title, mod->title) > 0; at--) g_mod[at] = g_mod[at - 1];
     g_mod[at] = mod;
 }
 
 static void find_mods(void) {
     const struct bs_settings *mod;
-    g_mods = 0;
-    for (int i = 0; (mod = bs_own_settings(i)); i++) add_mod(mod);
+    g_mods = g_own = 0;
+    for (int i = 0; (mod = bs_own_settings(i)); i++) g_own = g_mods + 1, add_mod(mod);
     // Other plugins. The system's list of modules does not have them (2026-12-27), but their handles answer.
     for (int h = 0; h < 1024; h++)
         if (mod = NULL, sceKernelDlsym(h, BS_SETTINGS_NAME, (void **)&mod) == 0 && mod && bs_is_settings(mod)) add_mod(mod);
@@ -226,7 +226,9 @@ static void add_row(void *from, void *page_tr, int mod, const struct bs_setting 
     if ((old = inside(tr, k_stepper))) CALL(remove, void, (void *), old);
     if ((old = inside(tr, k_localized))) CALL(remove, void, (void *), old);
     void *name = CALL(tr_find, void *, (void *, void *), tr, str("NameText")), *tmp = name ? inside(name, k_tmp) : NULL;
-    if (tmp) { fit(tmp); set_text(tmp, setting->name); }
+    char label[96];
+    snprintf(label, sizeof(label), "%s%s", setting->name, setting->at_start ? " (after a restart)" : "");
+    if (tmp) { fit(tmp); set_text(tmp, label); }
     place(tr, 0, y, 106, 7);
     if (setting->is_switch) {
         r->view = inside(tr, k_switch);

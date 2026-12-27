@@ -29,6 +29,7 @@ int64_t sceKernelWrite(int fd, const void* data, size_t n) { return full && n > 
 int sceKernelClose(int fd) { return close(fd); }
 int sceKernelMmap(void*, size_t n, int, int, int, int64_t, void** out) { return *out = malloc(n), 0; }
 int sceKernelMunmap(void* p, size_t) { return free(p), 0; }
+int sceKernelChmod(const char*, int) { return 0; }
 int sceKernelFchmod(int fd, int mode) { return fchmod(fd, (mode_t)mode); }
 int sceKernelStat(const char* path, OrbisKernelStat* out) { return ps4_stat(at(path).c_str(), out); }
 uint64_t sceKernelGetProcessTime() { return 12345678; }
@@ -65,15 +66,24 @@ int main(int argc, char** argv) {
     assert(argc == 3);
     root = argv[2];
     const std::string scenario = argv[1];
-    std::filesystem::create_directories(root + "/data/GoldHEN/plugins");
+    std::filesystem::create_directories(root + "/data/orbeats/logs");
     if (scenario == "settings") {
         assert(parse_settings("").songs && parse_settings("not json").scoresaber && parse_settings("{}").own_tab && parse_settings("{\"songs\":true}").songs);
         assert(parse_settings("{}").mods_page && !parse_settings("{}").camera && parse_settings("{\"camera\": true}").camera && !parse_settings("{\"replays\": false}").replays);
-        put(FOLDER "/settings.json", "{\n  \"songs\": false,\n  \"own_tab\": false,\n  \"scoresaber\":false, \"mods\" : true, \"skip_health_warning\" : true, \"custom_models\": false\n}\n");
+        // Changed from the game: one switch, and everything else stays as it was.
+        char text[80] = "{\"hide_unsupported\":false,\"mods\":false,\"mods_page\":true}";
+        assert(change_setting(text, sizeof text, "mods", true) && !strcmp(text, "{\"hide_unsupported\":false,\"mods\":true,\"mods_page\":true}"));
+        assert(change_setting(text, sizeof text, "songs", false) && !strcmp(text, "{\"songs\": false, \"hide_unsupported\":false,\"mods\":true,\"mods_page\":true}"));
+        assert(!change_setting(text, 70, "camera", true) && parse_settings(text).mods && !parse_settings(text).songs);
+        for (const char* start : {"", "{ }", "damaged"}) {
+            strcpy(text, start);
+            assert(change_setting(text, sizeof text, "camera", true) && parse_settings(text).camera && change_setting(text, sizeof text, "camera", false) && !parse_settings(text).camera);
+        }
+        put(ORB_SETTINGS, "{\n  \"songs\": false,\n  \"own_tab\": false,\n  \"scoresaber\":false, \"mods\" : true, \"skip_health_warning\" : true, \"custom_models\": false\n}\n");
         put(LOG_PATH, "before\n");
         assert(module_start(0, nullptr) == 0);
         assert(!g_settings.songs && !g_settings.own_tab && !extras.scoresaber && extras.skip_health_warning && extras.hide_promotion);
-        assert(get(FOLDER "/log-previous.txt") == "before\n");
+        assert(get(ORB_LOGS "/game-previous.txt") == "before\n");
         assert(get(LOG_PATH) == "[  12.345] === OrBeats " PLUGIN_VERSION " started ===\n[  12.345] settings: songs=0 own_tab=0 scoresaber=0 skip_health_warning=1 hide_promotion=1 mods=1 mods_page=1 custom_models=0 replays=1 camera=0\n");
         assert(notices.size() == 1 && notices[0].find("turned off") != std::string::npos);
         assert(module_stop(0, nullptr) == 0);

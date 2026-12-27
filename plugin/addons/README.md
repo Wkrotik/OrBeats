@@ -1,7 +1,7 @@
 # Add-ons inside the game
 
 A **Mods page** next to the main menu, as on PC and Quest, and what is set there: **custom sabers, stages and characters**, a **camera for the TV**
-and **replays**. Each one has a switch in the app. All of them change only what you see: scores and charts stay as they are.
+and **replays**. The page and the app's Mods section show the same mods with the same names (`include/mod_list.h`). All of them change only what you see: scores and charts stay as they are.
 
 HyperNfs made them as four separate plugins. Since 0.8.0 they are part of the OrBeats plugin.
 
@@ -25,19 +25,14 @@ HyperNfs made them as four separate plugins. Since 0.8.0 they are part of the Or
 
 ## Use
 
-Everything is in `/data/bsmods`. Changes on the Mods page are saved at once.
+Everything is in `/data/orbeats`. Changes on the Mods page are saved at once.
 
-**Models.** The PS4 can't run the shaders of PC models, so `tools/convert-model.py` turns them into `.bsm` files on a computer:
+**Models.** The PS4 can't run the shaders of PC models, so the app turns them into `.bsm` files (`app/core/model.h`). It takes `.saber`, `.plat`, `.avatar`,
+`.vrm` and ReeSabers presets (`.json`, `.reesaber`), and says what it had to leave out: Unity's particles, animations, swinging hair, moving fingers.
+Trails, motion blur and sparks of ReeSabers presets are close to the original, not the same. The files are in `models/sabers`, `models/stages` and
+`models/characters`, and a new choice shows at once. Models are other people's work, so none are included.
 
-    pip install UnityPy
-    python tools/convert-model.py saber.saber stage.plat avatar.avatar -o out
-
-It takes `.saber`, `.plat`, `.avatar`, `.vrm` and ReeSabers presets (`.json`, `.reesaber`; these don't need UnityPy), and says what it had to leave
-out. Send the files to `sabers/`, `platforms/` or `characters/` over FTP, then choose them under **Custom Models**. A new choice shows at once, also
-for files that were sent while the game runs. Left out: Unity's particles, animations, swinging hair, moving fingers. Trails, motion blur and sparks
-of ReeSabers presets are close to the original, not the same. Models are other people's work, so none are included.
-
-**Camera.** Off by default, because the second view takes graphics time. Turn on **Camera for the TV** in the app and start the game again. Then
+**Camera.** Off by default, because the second view takes graphics time. Turn on **TV camera** and start the game again. Then
 choose one camera for the menu and one for songs, or **Headset view**. A camera is a file in `camera/` in Camera2's format; `First person` and
 `Third person` are made at the first start. Movement scripts go to `camera/MovementScripts/`. If the headset stutters, hide things from the TV or
 choose **Headset view** for songs.
@@ -54,6 +49,7 @@ is told that the result does not count.
   switched on by then.
 - All or nothing for each add-on: hooks are written when everything it needs was found. If another plugin has changed the same function, for example
   one of the four separate plugins, the add-on stays off and says so. The others are not affected.
+- The Mods page lists everything the plugin does, with a switch for each. A switch is saved in `settings.json` and works after a restart of the game.
 - The Mods page knows the add-ons directly. Other plugins can still have a button: they export a `struct bs_settings` (see `settings.h`).
 - Damaged files are refused more often: replays with modifiers, settings or rotations that the game can't use, and models with wrong material numbers,
   points or rotations.

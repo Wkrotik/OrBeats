@@ -659,22 +659,37 @@ static Object* replay_button() {
 static float apart(V3 a, V3 b) { return fabsf(a.x - b.x) + fabsf(a.y - b.y) + fabsf(a.z - b.z); }
 static void say(const char* line) { logText += line, logText += "\n"; }
 
+// The switches of settings.json, which count from the next start on.
+static std::map<string, bool> switches;
+static void check_switches() {
+    static const std::pair<const char*, std::vector<std::pair<const char*, const char*>>> MODS[] = {
+        {"Custom songs", {{"Turned on", "songs"}, {"Tab for your songs", "own_tab"}}}, {"ScoreSaber", {{"Turned on", "scoresaber"}}}, {"Custom models", {{"Turned on", "custom_models"}}},
+        {"Replays", {{"Turned on", "replays"}}}, {"TV camera", {{"Turned on", "camera"}}}, {"Maps with mods", {{"Turned on", "mods"}}},
+        {"Menus", {{"Skip the health warning", "skip_health_warning"}, {"Hide the shop banner", "hide_promotion"}}}};
+    for (const auto& [title, rows] : MODS) {
+        open_mod(title);
+        for (auto [name, key] : rows) need(flip(name + string(" (after a restart)")) && switches[key] && !flip(name + string(" (after a restart)")) && !switches[key]);
+        open_mod("Back");
+    }
+}
+
 static void one_evening(int level) {
+    check_switches();
     // Everything on the page.
-    open_mod("Custom Models");
+    open_mod("Custom models");
     need(step("Sabers") == "test-fx" && step("Stage") == "test" && step("Character") == "test-body" && step("Character") == "None" && step("Character", -1) == "test-body");
     need(!flip("See your body") && flip("See your body"));
-    need(file("/data/bsmods/custom-models.txt") == "test-fx\ntest\n" && file("/data/bsmods/character.txt") == "test-body\n\n");
+    need(file("/data/orbeats/chosen/models.txt") == "test-fx\ntest\n" && file("/data/orbeats/chosen/character.txt") == "test-body\n\n");
     for (int i = 0; i < 10; ++i) menu_frame();
     for (Object* hand : menu.hand) need(child(n(hand).go, "CustomModel") && !n(child(n(hand).go, "MenuHandle")).active);
     need(below(menu.root, "CustomModel") && below(child(child(menu.root, "MenuEnvironmentManager"), "DefaultMenuEnvironment"), "CustomModel"));
     auto character = [] { return std::any_of(objects.begin(), objects.end(), [](Object* o) { return o->native && n(o).name == "CustomCharacter"; }); };
     need(character());
-    open_mod("Back"), open_mod("Camera");
+    open_mod("Back"), open_mod("TV camera");
     need(step("TV in the menu") == "Third person" && !mirrored && screenMode == 1 && screenOpen);
     need(step("TV in the menu") == "Headset view" && mirrored && step("TV in the menu") == "First person" && step("TV in songs") == "Third person");
     for (int i = 0; i < 300; ++i) menu_frame();
-    open_mod("Back"), open_mod("Replay"), need(step("Watch replays in") == "Third person"), open_mod("Back");
+    open_mod("Back"), open_mod("Replays"), need(step("Watch replays in") == "Third person"), open_mod("Back");
 
     // A song, with a break. It is recorded, and the models are in it.
     open_level(level), need(!replay_button());
@@ -711,9 +726,9 @@ static void one_evening(int level) {
     for (int i = 0; i < 10; ++i) menu_frame();
 
     // Everything back to how the game has it.
-    open_mod("Custom Models"), need(step("Sabers") == "Default" && step("Stage") == "Default" && step("Character") == "None"), open_mod("Back");
-    open_mod("Camera"), need(step("TV in songs") == "Headset view" && step("TV in songs") == "First person"), open_mod("Back");
-    open_mod("Replay"), need(step("Watch replays in") == "First person"), open_mod("Back");
+    open_mod("Custom models"), need(step("Sabers") == "Default" && step("Stage") == "Default" && step("Character") == "None"), open_mod("Back");
+    open_mod("TV camera"), need(step("TV in songs") == "Headset view" && step("TV in songs") == "First person"), open_mod("Back");
+    open_mod("Replays"), need(step("Watch replays in") == "First person"), open_mod("Back");
     for (int i = 0; i < 10; ++i) menu_frame();
     for (Object* hand : menu.hand) need(n(child(n(hand).go, "MenuHandle")).active && !child(n(hand).go, "CustomModel"));
     need(!character());
@@ -741,18 +756,18 @@ int main(int argc, char** argv) {
 
     born(new_object(cls("UnityEngine.Material")), "UINoGlow"), born(new_object(cls("UnityEngine.Shader")), "Custom/CustomParticles");
     if (taken) memcpy(method("SaberManager", "Update")->code, "\xff\x25\0\0\0\0", 6), memcpy(code.data(), text, TEXT);
-    const addons_wanted wanted = {true, true, true, true};
+    const addons_wanted wanted = {true, true, true, true, [](const char* key) { return switches[key]; }, [](const char* key, bool on) { switches[key] = on; }};
     addons_start(&wanted, uint64_t(text), TEXT, symbol, say, [](const char* message) { told += message; });
     if (other || taken) {  // One of them stays off, and nothing of it is hooked. The others work.
-        need(told == (other ? "Turned off: The TV camera.\nThis version of the game is different." : "Turned off: Replays.\nAnother plugin already does the same."));
+        need(told == (other ? "Turned off: TV camera.\nThis version of the game is different." : "Turned off: Replays.\nAnother plugin already does the same."));
         const char* untouched = other ? "SmoothCamera" : "MenuTransitionsHelper";
         need(!memcmp(method(untouched, other ? "LateUpdate" : "HandleMainGameSceneDidFinish")->code, "\x55\x48", 2));
-        make_menu(), open_mod("Custom Models"), need(step("Sabers") == "test-fx");
+        make_menu(), open_mod("Custom models"), need(step("Sabers") == "test-fx");
     } else {
         need(told.empty());
         make_menu();
         if (argc <= 4) {  // With a fourth word, the files are damaged: then only the random part.
-            need(exists("/data/bsmods/camera/First person.json") && exists("/data/bsmods/replays"));
+            need(exists("/data/orbeats/camera/First person.json") && exists("/data/orbeats/replays"));
             size_t kept[6];
             for (int i = 0; i < 6; ++i) one_evening(10 * i), kept[i] = handles.size();
             need(kept[1] == kept[5] && originals > 0);  // Nothing is held longer with every song.
@@ -770,7 +785,7 @@ int main(int argc, char** argv) {
                 start_song(rand() % 4 ? number : rand() % 3, rand() % 5 == 0), inSong = true;
             } else if (what == 1 && rand() % 4 == 0) destroy(menu.root), make_menu();
             else if (what < 12) press(items(page_buttons())[3 + size_t(rand()) % (page_buttons()->length - 3)]);
-            else if (what < 14) open_mod("Custom Models"), flip("See your body");
+            else if (what < 14) open_mod("Custom models"), flip("See your body");
             else menu_frame();
         }
     }

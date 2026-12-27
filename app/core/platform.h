@@ -8,6 +8,7 @@ namespace orb::platform {
 
 // Files. Every path is absolute on the PS4.
 std::optional<Bytes> readFile(const std::string& path, size_t limit);  // Empty when missing; throws Refuse on failure.
+std::optional<Bytes> readStart(const std::string& path, size_t bytes, size_t& size);  // The first bytes, and the size of the whole file. Empty when missing.
 void writeFile(const std::string& path, const Bytes& data);            // Whole file, flushed to disk; throws Refuse.
 bool renameFile(const std::string& from, const std::string& to);       // Replaces the target.
 bool removeFile(const std::string& path);

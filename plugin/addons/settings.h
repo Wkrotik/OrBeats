@@ -15,24 +15,25 @@ struct bs_setting {
     };
     bool is_switch;                         // shown as a switch, not as < value >
     bool is_picture;                        // a 16:9 picture below the rows, the last in the list. Needs no value
+    bool at_start;                          // works from the next start of the game on. The page says so
 };
 struct bs_settings {
     char mark[16];                          // BS_SETTINGS_MARK
     const char *title;                      // the text on the mod's button
     struct bs_setting list[];
 };
-#define BS_SETTINGS_NAME "bsmod_settings_v2"
-#define BS_SETTINGS_MARK "bsmod-settings2"
+#define BS_SETTINGS_NAME "bsmod_settings_v3"
+#define BS_SETTINGS_MARK "bsmod-settings3"
 #define BS_SETTINGS(id, title, ...) const struct bs_settings id = { BS_SETTINGS_MARK, title, { __VA_ARGS__, { .name = NULL } } }
 
 static inline bool bs_is_settings(const struct bs_settings *mod) {
     return !memcmp(mod->mark, BS_SETTINGS_MARK, sizeof(mod->mark)) && mod->title && mod->list[0].name;
 }
-const struct bs_settings *bs_own_settings(int i);  // Of the add-ons that are running. NULL after the last one.
+const struct bs_settings *bs_own_settings(int i);  // Of OrBeats, in the order of the page. NULL after the last one.
 
 // ---- One file out of a folder, or none
 
-enum { BS_FILES = 128, BS_NAME = 64 };
+enum { BS_FILES = 512, BS_NAME = 64 };
 struct bs_pick {
     const char *folder, *ending, *none;   // none: how "no file" is called
     char now[BS_NAME];                    // file name without its ending; empty: none

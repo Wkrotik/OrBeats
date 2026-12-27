@@ -84,7 +84,7 @@ class Programs:
     def build(self, name, extra, extracted, include=()):
         folder = self.folder / (name + "-src")
         folder.mkdir()
-        (folder / "extracted.h").write_text(extracted.replace("/data/GoldHEN/plugins/orbeats-logo.png", str(self.folder / "logo.png")))
+        (folder / "extracted.h").write_text(extracted.replace("ORB_ICON", f'"{self.folder / "logo.png"}"'))
         source = NATIVE / (name + ("_test.cpp" if name != "read_library" else ".cpp"))
         extra = [self.folder / x if x == "json.o" else x for x in extra]
         subprocess.run(["clang++", "-std=c++17", *CHECKS, *["-I" + str(x) for x in (*include, folder, PLUGIN / "include", NATIVE, NATIVE / "sdk")],

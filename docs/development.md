@@ -2,9 +2,8 @@
 
 | Folder | Content |
 |---|---|
-| `app/` | The PS4 app: `core/` (converter, song list, setup, downloads), `ui/` (screens), `ps4/` (system and packaging), `host/` (the same app as a command-line tool), `tests/` |
-| `plugin/` | The GoldHEN plugin that Beat Saber loads: adds the songs and their tab, shows ScoreSaber scores, skips the health warning, hides the shop banner. `mods/` plays maps that need mods, and `addons/` has the Mods page, custom models, the camera for the TV and replays. |
-| `tools/` | `convert-model.py` turns PC sabers, stages and characters into files for the plugin |
+| `app/` | The PS4 app: `core/` (what it does, without screens), `ui/` (screens), `ps4/` (system and packaging), `host/` (the same app as a command-line tool), `tests/` |
+| `plugin/` | The GoldHEN plugin that Beat Saber loads: adds the songs and their tab, shows ScoreSaber scores, skips the health warning, hides the shop banner. `mods/` plays maps that need mods, and `addons/` has the Mods page, custom models, the TV camera and replays. |
 | `docs/` | [Map support](maps.md) and [notes about porting mods](mod-research.md) |
 
 ## Build
@@ -48,21 +47,40 @@ None of this proves that something works on a PS4. Say in a pull request what yo
 JSON, and one object of the game's type `BeatmapLevelDataSO` that connects them. The file also describes each of its types. Unity compares these
 descriptions with its own, so they are written out in the code exactly as Beat Saber 2.04 has them. A game update can change them.
 
+## How the app is divided
+
+`core/` knows nothing of `ui/`, and only `platform.h` knows the PS4. Each part has one job:
+
+| Files in `app/core/` | Job |
+|---|---|
+| `beatsaver`, `beatmods`, on top of `http` | What the websites offer |
+| `check`, `rules` | Whether a map plays fully, with changes or not at all |
+| `importer`, `charts`, `adapt`, `audio`, `clock`, `bundle` | Maps to song files |
+| `model`, `model_unity`, `model_vrm`, `model_preset`, `unity`, `image` | PC models to `.bsm` files |
+| `library`, `playlists`, `models` | What is installed |
+| `setup`, `home` | The plugin and its updates, and the one folder with everything in it |
+| `settings`, `mod_options` | Switches and choices |
+
+In `ui/`, `app` is only the shell with the four sections. Each section is a `Page` of its own, and `kit` has what they share: background work, pictures,
+messages, menus, grids and lists of options. A new section is a new `Page`. A new switch needs a line in `settings.h`, one in `plugin/include/settings.h`,
+and its texts in `plugin/include/mod_list.h`, which the app and the page in the game both use.
+
 ## On the console
 
-Close Beat Saber before you change any of its files.
+Close Beat Saber before you change any of its files. `plugin/include/folders.h` has all paths, for the plugin and the app.
 
-| Path | Content |
+| In `/data/orbeats/` | Content |
 |---|---|
-| `/data/GoldHEN/plugins/orbeats.prx` | The plugin, listed for `CUSA12878` in `/data/GoldHEN/plugins.ini` |
-| `/data/GoldHEN/AFR/CUSA12878/settings.json` | The switches the plugin reads when the game starts |
-| `…/CUSA12878/log.txt`, `log-previous.txt` | The plugin's log, one per start of the game |
-| `/data/bsmods/` | Models, camera files and replays, and what is chosen on the Mods page |
-| `…/CUSA12878/start-times.txt`, `mods-log.txt` | How long each start took, and the log of the mods |
-| `…/CUSA12878/additive/library.bin` | The song list, always written last. The game opens a song only if its size and checksum match the list. |
-| `…/CUSA12878/additive/packs.bin`, `packs/` | The packs next to "all songs", and their pictures |
-| `…/CUSA12878/additive/` | One bundle, cover, preview and ScoreSaber identity per song |
-| `/data/orbeats/` | The app's log, settings, playlists, badge results, what it knows about new versions, and the plugin before the last update |
+| `orbeats.prx` | The plugin, listed for `CUSA12878` in `/data/GoldHEN/plugins.ini`. `previous-orbeats.prx` is the one before the last update. |
+| `settings.json` | All switches of the app and the plugin |
+| `songs/`, `playlists.json` | Installed songs and their list, and your playlists |
+| `models/sabers`, `models/stages`, `models/characters` | `.bsm` files, each with a picture and an `.info` file when it comes from BeatMods |
+| `camera/`, `replays/` | Views for the TV, and recorded songs |
+| `chosen/` | The chosen models, cameras and view of replays |
+| `logs/` | `app.txt`, `game.txt`, `mods.txt`, `start-times.txt`, and the one before of the first two |
+| Other files | What the app remembers: badge results, pictures of packs, news about versions |
+
+Up to 0.8 these files were in `/data/GoldHEN/AFR/CUSA12878`, `/data/GoldHEN/plugins` and `/data/bsmods`. `home.cpp` moves them.
 
 ## Rules
 
