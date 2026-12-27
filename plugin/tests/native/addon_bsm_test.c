@@ -39,6 +39,18 @@ int main(int argc, char **argv) {
             assert(bsm_read(&b, bad, len) && !bsm_read(&b, data, len));
             free(bad);
         }
+        if (b.kind == 3 && b.nmesh) {
+            // Clone one mesh. A note with more than 16 copies is too expensive to put on every block.
+            size_t start = (const uint8_t *)b.mesh[0].pos - data - 16, size = 16 + b.mesh[0].nvert * 24 + b.mesh[0].nidx * 4;
+            uint8_t *many = malloc(start + 17 * size);
+            memcpy(many, data, start);
+            for (int j = 0; j < 17; j++) memcpy(many + start + j * size, data + start, size);
+            ((uint32_t *)many)[5] = 16;
+            assert(!bsm_read(&b, many, start + 16 * size));
+            ((uint32_t *)many)[5] = 17;
+            assert(bsm_read(&b, many, start + 17 * size) && !bsm_read(&b, data, len));
+            free(many);
+        }
         if (len < 20000) {  // each on its own allocation, so that reading one byte too far is caught
             for (size_t n = 0; n < len; n += n < len - 300 && len > 2000 ? 7 : 1) {
                 uint8_t *cut = malloc(n ? n : 1);

@@ -19,7 +19,7 @@ struct ModsPage::Included {
 };
 const std::vector<ModsPage::Included> ModsPage::INCLUDED{
     {":songs", ORB_MOD_SONGS, "Adds the songs you install to Beat Saber, in a tab of their own.", "songs.png", &Settings::songs},
-    {":models", ORB_MOD_MODELS, "Your own sabers, stages and character. Get them in Models.", "models.png", &Settings::customModels},
+    {":models", ORB_MOD_MODELS, "Your own sabers, stages, character and notes. Get them in Models.", "models.png", &Settings::customModels},
     {":page", "Mods page", "The page next to the main menu in Beat Saber, where you change the options of all your mods in the headset.", "page.png", &Settings::modsPage},
 };
 

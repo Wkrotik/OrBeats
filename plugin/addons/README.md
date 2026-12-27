@@ -13,7 +13,7 @@ HyperNfs made them as separate plugins. Since 0.8.0 they are part of the OrBeats
 | `files.c`, `settings.h` | Choices and small files, and how an add-on offers settings to the Mods page |
 | `installed.c`, `mods.h` | Separate mods from the mod repository: finds and starts them and keeps their options (`include/orbeats_mod.h`) |
 | `page.c` | The Mods page, made of copies of the game's own window, buttons and rows |
-| `models.c`, `bsm.h` | Custom models and their files |
+| `models.c`, `notes.h`, `bsm.h` | Custom models and their files |
 | `fx.h`, `body.h` | Trails and sparks, and a body that follows the head and two hands |
 | `motion.h`, `particles.h`, `moving.h` | Parts that move by themselves, particles, and how both get into the game |
 
@@ -27,12 +27,15 @@ HyperNfs made them as separate plugins. Since 0.8.0 they are part of the OrBeats
 
 Everything is in `/data/orbeats`. Changes on the Mods page are saved at once.
 
-**Models.** The PS4 can't run the shaders of PC models, so the app turns them into `.bsm` files (`app/core/model.h`). It takes `.saber`, `.plat`, `.avatar`,
+**Models.** The PS4 can't run the shaders of PC models, so the app turns them into `.bsm` files (`app/core/model.h`). It takes `.saber`, `.plat`, `.bloq`, `.avatar`,
 `.vrm` and ReeSabers presets (`.json`, `.reesaber`), and says what it had to leave out: figures that an animation bends, changing colours, swinging hair, moving fingers.
 Animations that run by themselves become keys for each part; those that wait for a cut or a miss are left out. Particles become emitters with the same settings, without
 collisions and with noise that only looks similar.
-Trails, motion blur and sparks of ReeSabers presets are close to the original, not the same. The files are in `models/sabers`, `models/stages` and
-`models/characters`, and a new choice shows at once. Models are other people's work, so none are included.
+Trails, motion blur and sparks of ReeSabers presets are close to the original, not the same. The files are in `models/sabers`, `models/stages`,
+`models/notes` and `models/characters`. Models are other people's work, so none are included.
+
+**Notes** change with the next song. `notes.h` swaps only the visible mesh, not the collider. It follows [CustomNotes](https://github.com/legoandmars/BeatSaberCustomNotes)
+for arrows, dots, chain heads and links, and bombs. Note models are static. Ghost Notes and Disappearing Arrows keep the game's own visuals.
 
 **Stages** follow CustomPlatforms: a stage that the map asks for comes first, then the choice for songs or for 90 and 360 degree songs. The menu has its own.
 Only one stage is in memory, so another one in the menu means a short load after each song.

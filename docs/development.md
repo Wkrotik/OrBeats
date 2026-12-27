@@ -92,7 +92,7 @@ Close Beat Saber before you change any of its files. `plugin/include/folders.h` 
 | `orbeats.prx` | The plugin, listed for `CUSA12878` in `/data/GoldHEN/plugins.ini`. `previous-orbeats.prx` is the one before the last update. |
 | `settings.json` | All switches of the app and the plugin |
 | `songs/`, `playlists.json` | Installed songs and their list, and your playlists |
-| `models/sabers`, `models/stages`, `models/characters` | `.bsm` files, each with a picture and an `.info` file when it comes from BeatMods |
+| `models/sabers`, `models/stages`, `models/characters`, `models/notes` | `.bsm` files, each with a picture and an `.info` file when it comes from BeatMods |
 | `mods/` | Separate mods: the plugin, its facts and its picture |
 | `camera/`, `replays/` | Views for the TV, and recorded songs |
 | `chosen/` | The chosen models, cameras and view of replays, and the options of separate mods |

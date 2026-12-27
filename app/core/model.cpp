@@ -385,7 +385,7 @@ void putName(Bytes& out, std::string text) {
 }
 
 void write(Model& model, ModelFile& out) {
-    static constexpr size_t LIMIT[] = {100000, 400000, 60000};
+    static constexpr size_t LIMIT[] = {100000, 400000, 60000, 40000};
     out.before = int(countOf(model.parts));
     if (!model.nodes.empty()) settle(model);
     shrink(model, LIMIT[model.kind]);
@@ -452,7 +452,7 @@ void write(Model& model, ModelFile& out) {
 
 bool isModel(const std::string& fileName) {
     std::string name = lower(fileName);
-    for (const char* end : {".saber", ".plat", ".avatar", ".vrm", ".json", ".reesaber"})
+    for (const char* end : {".saber", ".plat", ".avatar", ".bloq", ".vrm", ".json", ".reesaber"})
         if (endsWith(name, end)) return true;
     return false;
 }
@@ -475,7 +475,7 @@ ModelFile convertModel(const std::string& fileName, std::string_view data) {
 }
 
 ModelInfo readModel(std::string_view bsm) {
-    if (bsm.size() < 156 || !startsWith(bsm, "BSM2") || readLe<uint32_t>(bsm, 4) > CHARACTER) throw Refuse("not a model for OrBeats");
+    if (bsm.size() < 156 || !startsWith(bsm, "BSM2") || readLe<uint32_t>(bsm, 4) >= MODEL_KINDS) throw Refuse("not a model for OrBeats");
     auto text = [&](size_t at) { return std::string(bsm.substr(at, bsm.substr(at, 64).find('\0') == bsm.npos ? 64 : bsm.substr(at, 64).find('\0'))); };
     return {int(readLe<uint32_t>(bsm, 4)), text(28), text(92)};
 }

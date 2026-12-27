@@ -12,7 +12,8 @@ namespace orb {
 
 using namespace platform;
 
-static const std::string FOLDERS[] = {ORB_SABERS, ORB_STAGES, ORB_CHARACTERS};
+static const std::string FOLDERS[] = {ORB_SABERS, ORB_STAGES, ORB_CHARACTERS, ORB_NOTES};
+static_assert(std::size(FOLDERS) == MODEL_KINDS);
 static constexpr size_t LONGEST = 60, MOST = 500;  // The plugin takes 63 bytes and 512 files.
 
 std::string modelFileName(const std::string& name) {
@@ -30,9 +31,9 @@ static std::string pathOf(int kind, const std::string& file, const char* ending)
 
 std::vector<OwnModel> loadModels() {
     std::vector<OwnModel> out;
-    std::set<std::string> converted;
+    std::set<std::pair<int, std::string>> converted;
     std::vector<std::pair<int, std::string>> originals;
-    for (int kind = 0; kind < 3; ++kind)
+    for (int kind = 0; kind < MODEL_KINDS; ++kind)
         for (const std::string& name : listFolder(FOLDERS[kind])) {
             if (name[0] == '.') continue;
             if (isModel(name)) originals.push_back({kind, name});
@@ -54,13 +55,13 @@ std::vector<OwnModel> loadModels() {
                 platform::log(name + ": " + e.what());
             }
             if (exists(pathOf(kind, model.file, ".png"))) model.picture = pathOf(kind, model.file, ".png");
-            converted.insert(model.file);
+            converted.emplace(kind, model.file);
             out.push_back(std::move(model));
         }
     for (const auto& [kind, name] : originals) {
         OwnModel model;
         model.kind = kind, model.name = name.substr(0, name.find_last_of('.')), model.file = modelFileName(model.name), model.original = FOLDERS[kind] + "/" + name;
-        if (converted.count(model.file)) continue;
+        if (converted.count({kind, model.file})) continue;
         readStart(model.original, 1, model.bytes);
         out.push_back(std::move(model));
     }
@@ -122,6 +123,7 @@ std::string convertOwnModel(const OwnModel& model) {
     auto original = readFile(model.original, 400'000'000);
     if (!original) throw Refuse("The file is gone.");
     const ModelFile made = convertModel(model.original.substr(model.original.find_last_of('/') + 1), *original);
+    if (made.kind != model.kind) throw Refuse("Move this file to " + FOLDERS[made.kind] + " before converting it.");
     store(made.kind, model.file, made, factsOf("", made.name.empty() ? model.name : made.name, made.author, made.missing), "");
     return model.file;
 }

@@ -80,7 +80,7 @@ void Upkeep::checkUpdates() {
 
 void Upkeep::askRemove() {
     kit.dialog = Dialog{"Remove OrBeats from this PS4?", {"Beat Saber goes back to how it was. This deletes the plugin and the folder " + HOME + " with:"},
-                        {"All your songs and playlists", "All sabers, stages and characters, also those you copied there yourself", "Your replays, camera files and settings"}, {"Remove everything", "Cancel"},
+                        {"All your songs and playlists", "All models, including notes and files you copied yourself", "Your replays, camera files and settings"}, {"Remove everything", "Cancel"},
                         [this](int choice) {
                             if (choice) return;
                             working = true;

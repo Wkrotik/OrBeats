@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import bsm
+import unity_fixture
 
 APP = Path(__file__).resolve().parents[1]
 PLUGIN = APP.parent / "plugin"
@@ -489,6 +490,30 @@ def test_convert_models(console, tmp_path, original, expected):
     """The expected files come from the former converter in Python, which the first models in the game were made with."""
     report = json.loads(console.run("bsm", tmp_path, MODELS / original))
     assert "error" not in report and bsm.differences(bsm.read(tmp_path / f"{original}.bsm"), bsm.read(MODELS / f"{expected}.bsm")) == []
+
+
+def test_note_models(console):
+    console.setup("plugin")
+    # A saber of the same name must not hide the original or receive the note selection.
+    console.run("add-model", MODELS / "effects.json", 1, "Cubes")
+    raw = console.own / "models/notes/Cubes.bloq"
+    raw.write_bytes(unity_fixture.notes())
+    assert {m["kind"]: m["converted"] for m in map(json.loads, console.run("models").splitlines())} == {0: True, 3: False}
+    console.run("convert-models")
+    model = bsm.read(raw.with_suffix(".bsm"))
+    assert (model["kind"], model["name"], model["author"], model["hide"], model["trail"]) == (3, "Nine cubes", "OrBeats", 1, 0.75)
+    assert sorted(m["hand"] for m in model["meshes"]) == list(range(1, 10))
+    assert model["pictures"] == [(2, 1, bytes([50, 60, 70, 255, 0, 0, 0, 0]))]  # _BaseMap, with a cut-out.
+    for mesh in model["meshes"]:
+        kind, picture, custom = model["materials"][mesh["material"]][:3]
+        assert (kind, picture, custom & 1) == (3, 0, mesh["hand"] != 9)  # Bombs keep their own colours.
+        assert all(abs(p) == pytest.approx(0.2) for p in mesh["position"])
+    console.run("ui", "done", "r1", "done", "r2", "square", "down", "down", "down", "cross", "cross", "cross", "done")
+    choice = console.own / "chosen/notes.txt"
+    assert choice.read_text() == "Cubes\n\n"
+    console.run("remove-models")
+    assert choice.read_text() == "\n\n" and raw.read_bytes() == unity_fixture.notes()
+    assert "tried" in console.run("damage-models", 12, 500, raw)
 
 
 def test_damaged_models(console):

@@ -1,10 +1,11 @@
-// Turns PC models (.saber, .plat, .avatar), VRM characters and ReeSabers presets into the .bsm files that the plugin shows (plugin/addons/bsm.h).
+// Turns PC models (.saber, .plat, .avatar, .bloq), VRM characters and ReeSabers presets into the .bsm files that the plugin shows (plugin/addons/bsm.h).
 #pragma once
 #include "util.h"
 
 namespace orb {
 
-enum ModelKind { SABER, STAGE, CHARACTER };
+enum ModelKind { SABER, STAGE, CHARACTER, NOTES };
+inline constexpr int MODEL_KINDS = 4;
 struct ModelFile {
     Bytes data;  // The .bsm file.
     int kind = SABER;

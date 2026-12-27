@@ -1,4 +1,4 @@
-// Models: sabers, stages and characters from BeatMods, and the ones on this PS4.
+// Models: sabers, stages, characters and notes from BeatMods, and the ones on this PS4.
 #pragma once
 #include "kit.h"
 #include "chosen_models.h"
@@ -54,8 +54,8 @@ private:
     int kind = SABER;
     bool browsing = true;
     Bar top;
-    Finder finders[3];
-    Grid shelves[3];
+    Finder finders[MODEL_KINDS];
+    Grid shelves[MODEL_KINDS];
     std::vector<OwnModel> own;
     ChosenModels chosen;
     std::optional<Detail> detail;

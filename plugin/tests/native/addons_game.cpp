@@ -256,6 +256,7 @@ static void make_unity() {
     def(M, "SetTextureImpl", 2, [](Object* o, int, Object* t) { alive(o), alive(t); });
     def("UnityEngine.Texture2D", ".ctor", 2, [](Object* o, int, int) { born(o, "texture"); });
     def("UnityEngine.Texture2D", "get_whiteTexture", 0, []() { static Object* white = born(new_object(cls("UnityEngine.Texture2D")), "white"); return white; });
+    def("UnityEngine.Texture", "set_anisoLevel", 1, [](Object* o, int level) { alive(o), need(level >= 1 && level <= 16); });
     def("UnityEngine.ImageConversion", "LoadImage", 2, [](Object* o, Array* png) { return alive(o), png->length > 0; });
     def(H, ".ctor", 0, [](Object* o) { born(o, "mesh"); });
     def(H, "set_vertices", 1, [](Object* o, Array* a) { need(n(o).vertices < 0 || n(o).vertices == int(a->length)), n(o).vertices = int(a->length); });
@@ -264,7 +265,9 @@ static void make_unity() {
     def(H, "set_bindposes", 1, [](Object* o, Array* a) { alive(o), need(a->length == 19); });
     def(H, "set_bounds_Injected", 1, [](Object* o, float* v) { alive(o), need(v[3] > 0); });
     for (const char* name : {"RecalculateBounds", "MarkDynamic"}) def(H, name, 0, alive);
-    def("UnityEngine.MeshFilter", "set_sharedMesh", 1, [](Object* o, Object* mesh) { alive(o), alive(mesh); });
+    def("UnityEngine.MeshFilter", "get_sharedMesh", 0, [](Object* o) { return n(o).material; });
+    def("UnityEngine.MeshFilter", "set_sharedMesh", 1, [](Object* o, Object* mesh) { if (mesh) alive(mesh); n(o).material = mesh; });
+    def("UnityEngine.Renderer", "set_enabled", 1, [](Object* o, bool on) { n(o).enabled = on; });
     def("UnityEngine.Renderer", "set_sharedMaterial", 1, [](Object* o, Object* m) { alive(m), n(o).material = m; });
     def("UnityEngine.Renderer", "get_sharedMaterial", 0, [](Object* o) { return n(o).material; });
     def(S, "set_sharedMesh", 1, [](Object* o, Object* mesh) { alive(o), alive(mesh); });
@@ -338,6 +341,10 @@ static void make_game() {
     def("MainFlowCoordinator", "TopViewControllerWillChange", 3, [](Object*, Object*, Object*, int) { leftScreen = nullptr; });
     def("MainFlowCoordinator", "DidActivate", 3, [](Object*, bool, bool, bool) { original(); });
     def("NoteCutCoreEffectsSpawner", "SpawnNoteCutEffect", 4, [](Object*, void*, void*, int, int) { original(); });
+    def("ColorNoteVisuals", "HandleNoteControllerDidInit", 1, [](Object* o, Object*) {  // Shows the arrow or the dot of the note anew.
+        for (const char* list : {"_arrowMeshRenderers", "_circleMeshRenderers"}) n(items(at<Array*>(o, field("ColorNoteVisuals", list)))[0]).enabled = true;
+    });
+    def("BombNoteController", "Init", 2, [](Object* o, Object* data, void*) { at<Object*>(o, field("NoteController", "_noteData")) = data; });
     def("SaberModelController", "Init", 3, [](Object* o, Object* parent, Object*, Color) { attach(tr(o), parent), original(); });
     def(LIGHTS, "SetColorForId", 2, [](Object*, int, Color) { original(); });
     def(LIGHTS, "LateUpdate", 0, [](Object*) { original(); });
@@ -458,8 +465,9 @@ int sceKernelDlsym(OrbisKernelModule module, const char* name, void** out) {
     return *out = symbol(name), *out ? 0 : -1;
 }
 uint64_t sceKernelGetProcessTime() { return now; }
-int scePthreadCreate(OrbisPthread* thread, const void*, void* (*run)(void*), void* arg, const char*) { std::thread(run, arg).detach(); return *thread = {}, 0; }
-int scePthreadDetach(OrbisPthread) { return 0; }
+int scePthreadCreate(OrbisPthread* thread, const void*, void* (*run)(void*), void* arg, const char*) { return pthread_create(thread, nullptr, run, arg); }
+int scePthreadDetach(OrbisPthread thread) { return pthread_detach(thread); }
+int scePthreadJoin(OrbisPthread thread, void** result) { return pthread_join(thread, result); }
 int scePthreadMutexInit(OrbisPthreadMutex* m, const void*, const char*) { return *m = new std::mutex, 0; }
 int scePthreadMutexLock(OrbisPthreadMutex* m) { return static_cast<std::mutex*>(*m)->lock(), 0; }
 int scePthreadMutexUnlock(OrbisPthreadMutex* m) { return static_cast<std::mutex*>(*m)->unlock(), 0; }
@@ -545,6 +553,8 @@ static void make_menu() {
 
 #include "leaderboard_game.h"
 
+#include "notes_game.h"
+
 // ---- A song ----
 struct Song { Object *root, *lights, *clock, *manager, *saber[2], *model[2], *player, *camera, *setup, *results; } song;
 static V3 swing(int hand, float t) { return {(hand ? 0.3f : -0.3f) + 0.2f * sinf(t * 9), 1.1f + 0.3f * cosf(t * 7), 0.5f}; }
@@ -583,6 +593,7 @@ static void start_song(int level, bool practice = false) {
         at<Object*>(c, field("SaberModelController", "_saberTrail")) = trail;
         call("SaberModelController", "Init", c, tr(song.saber[hand]), song.saber[hand], Color{1, 1, 1, 1});
     }
+    make_notes(song.root);
     song.camera = smooth_camera(origin, "MainCamera");
     call(ATSC, "Start", song.clock);
     call("SmoothCameraController", "Start", song.camera);
@@ -606,6 +617,7 @@ static void song_frame(bool paused = false) {
     at<V3>(song.player, field("PlayerTransforms", "_headWorldPos")) = {0.1f * sinf(songTime()), 1.7f, 0};
     at<Q>(song.player, field("PlayerTransforms", "_headWorldRot")) = {0, 0, 0, 1};
     call("SaberManager", "Update", song.manager);
+    if (frame % 3 == 0) any_note();
     if (frame % 9 == 0) {
         char info[SIZE] = {};
         at<int>(info, field("NoteCutInfo", "saberType") - 0x10) = frame % 2;
@@ -705,6 +717,7 @@ static string stage_of_song(int level) {
     logText.clear();
     start_song(level);
     for (int i = 0; i < 10; ++i) song_frame();
+    check_notes(false);
     const bool shown = child(child(song.root, "Environment"), "CustomModel");
     end_song(0);
     for (int i = 0; i < 10; ++i) menu_frame();
@@ -744,7 +757,7 @@ static void one_evening(int level) {
     check_switches();
     // Everything on the page.
     open_mod("Custom models");
-    need(step("Sabers") == "test-fx" && step("Stage in songs") == "(Random)" && step("Stage in songs") == "test" && step("Character") == "test-body" && step("Character") == "None" && step("Character", -1) == "test-body");
+    need(step("Sabers") == "test-fx" && step("Stage in songs") == "(Random)" && step("Stage in songs") == "test" && step("Character") == "test-body" && step("Character") == "None" && step("Character", -1) == "test-body" && step("Notes") == "test-notes");
     need(!flip("See your body") && flip("See your body"));
     need(file("/data/orbeats/chosen/models.txt") == "test-fx\ntest\n" && file("/data/orbeats/chosen/character.txt") == "test-body\n\n");
     for (int i = 0; i < 10; ++i) menu_frame();
@@ -766,6 +779,7 @@ static void one_evening(int level) {
         song_frame(i > 200 && i < 220);
         for (Object* m : song.model) if (Object* part = below(n(m).go, "Moving")) heights.insert(n(tr(part)).pos.y);
     }
+    check_notes(true);
     need(heights.size() > 20 && *heights.begin() >= 0 && *heights.rbegin() <= 0.2f);  // The model's own animation runs.
     need(below(child(song.root, "Environment"), "Moving") && below(child(song.root, "Environment"), "Particles"));
     for (Object* m : song.model) need(child(n(m).go, "CustomModel") && !n(child(n(m).go, "BasicSaber")).active);
@@ -799,7 +813,7 @@ static void one_evening(int level) {
     for (int i = 0; i < 10; ++i) menu_frame();
 
     // Everything back to how the game has it.
-    open_mod("Custom models"), need(step("Sabers") == "Default" && step("Stage in songs") == "Default" && step("Character") == "None"), open_mod("Back");
+    open_mod("Custom models"), need(step("Notes") == "Default" && step("Sabers") == "Default" && step("Stage in songs") == "Default" && step("Character") == "None"), open_mod("Back");
     open_mod("TV Camera"), need(step("TV in songs") == "Headset view" && step("TV in songs") == "First person"), open_mod("Back");
     open_mod("Replays"), need(step("Watch replays in") == "First person"), open_mod("Back");
     for (int i = 0; i < 10; ++i) menu_frame();

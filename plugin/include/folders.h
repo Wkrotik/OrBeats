@@ -8,6 +8,7 @@
 #define ORB_SONGS ORB_HOME "/songs"
 #define ORB_MAP_STAGES ORB_SONGS "/stages.txt"  // Lines of a song's id and the stage it asks for.
 #define ORB_SABERS ORB_HOME "/models/sabers"
+#define ORB_NOTES ORB_HOME "/models/notes"
 #define ORB_STAGES ORB_HOME "/models/stages"
 #define ORB_CHARACTERS ORB_HOME "/models/characters"
 #define ORB_MODS ORB_HOME "/mods"  // From the mod repository: plugins of their own.

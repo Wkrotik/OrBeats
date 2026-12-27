@@ -36,7 +36,7 @@ void moveIntoOneFolder() {
         {FORMER_MODS + "/camera", ORB_CAMERA}, {FORMER_MODS + "/replays", ORB_REPLAYS}, {FORMER_MODS + "/custom-models.txt", ORB_CHOSEN "/models.txt"},
         {FORMER_MODS + "/character.txt", ORB_CHOSEN "/character.txt"}, {FORMER_MODS + "/camera.txt", ORB_CHOSEN "/camera.txt"}, {FORMER_MODS + "/replay.txt", ORB_CHOSEN "/replay.txt"}};
     for (const auto& [from, to] : moves) move(from, to);
-    for (const char* folder : {ORB_SONGS, ORB_SABERS, ORB_STAGES, ORB_CHARACTERS})
+    for (const char* folder : {ORB_SONGS, ORB_SABERS, ORB_STAGES, ORB_CHARACTERS, ORB_NOTES})
         if (!makeFolder(folder)) throw Refuse("The PS4 could not create the folder " + std::string(folder) + ".");
 }
 

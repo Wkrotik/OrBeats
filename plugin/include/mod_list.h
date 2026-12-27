@@ -6,6 +6,7 @@
 
 #define ORB_OWN_TAB "Tab for your songs"
 #define ORB_SABERS_ROW "Sabers"
+#define ORB_NOTES_ROW "Notes"
 #define ORB_STAGE_ROW "Stage in songs"
 #define ORB_MENU_STAGE_ROW "Stage in the menu"
 #define ORB_TURN_STAGE_ROW "Stage in 90 and 360 degree songs"

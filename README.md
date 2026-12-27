@@ -2,7 +2,7 @@
 
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/orbeats-logo-dark.svg"><img src="docs/images/orbeats-logo-light.svg" width="420" alt="OrBeats"></picture></h1>
 
-**Custom songs, sabers, stages, characters and mods for Beat Saber on PS4, installed on the PS4 itself.**
+**Custom songs, sabers, stages, characters, notes and mods for Beat Saber on PS4, installed on the PS4 itself.**
 
 [Download](https://github.com/Wkrotik/OrBeats/releases/latest) · [Which maps work](docs/maps.md) · [Build it yourself](docs/development.md) · [Report a problem](https://github.com/Wkrotik/OrBeats/issues/new/choose)
 
@@ -50,9 +50,12 @@ L1 and R1 change the section, L2 and R2 its views, for example **Browse** and **
 - **Installed** has your songs, with room for 500. Press Square to select several or all of them, then add them to a playlist or remove them. In the
   game, their tab has one pack with all of them, one for each of your playlists, and automatic ones for new songs and music styles.
 
-**Models** has sabers, stages and characters. Install one and choose **Use in Beat Saber**. Animations and particles come along, but the PS4 can't show everything
+**Models** has sabers, stages, characters and notes. Install one and choose **Use in Beat Saber**. Animations and particles come along, but the PS4 can't show everything
 that a PC can, and OrBeats says what is missing. Files of your own (`.saber`, `.plat`, `.avatar`, `.vrm`, ReeSabers presets) can be copied to `/data/orbeats/models` over FTP; then open
 them under **Installed** and choose **Convert for the PS4**. Models that are not verified or marked as adult are not shown.
+
+For note blocks, choose **Models → Notes** or copy a `.bloq` file to `/data/orbeats/models/notes` and convert it under **Installed**.
+The choice takes effect in the next song. Notes don’t play animations or particles. Ghost Notes and Disappearing Arrows use the game’s own blocks.
 
 If a map asks for a stage of its own, OrBeats gets it from BeatMods together with the map. In the game, **Mods → Custom models** has separate stages for songs,
 for the menu and for 90 and 360 degree songs, and **(Random)**.

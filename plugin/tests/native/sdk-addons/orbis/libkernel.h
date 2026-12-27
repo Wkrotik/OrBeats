@@ -1,5 +1,6 @@
 // For the test of addons/: what they use of the system, in C and C++. addons_game.cpp has the functions.
 #pragma once
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus
@@ -26,13 +27,14 @@ int sceKernelGetModuleList(OrbisKernelModule *out, size_t room, size_t *count);
 int sceKernelGetModuleInfo(OrbisKernelModule module, OrbisKernelModuleInfo *out);
 int sceKernelDlsym(OrbisKernelModule module, const char *name, void **out);
 uint64_t sceKernelGetProcessTime(void);
-typedef struct { int unused; } OrbisPthread;
+typedef pthread_t OrbisPthread;
 typedef void *OrbisPthreadMutex;
 int scePthreadMutexInit(OrbisPthreadMutex *mutex, const void *attributes, const char *name);
 int scePthreadMutexLock(OrbisPthreadMutex *mutex);
 int scePthreadMutexUnlock(OrbisPthreadMutex *mutex);
 int scePthreadCreate(OrbisPthread *thread, const void *attributes, void *(*run)(void *), void *argument, const char *name);
 int scePthreadDetach(OrbisPthread thread);
+int scePthreadJoin(OrbisPthread thread, void **result);
 int sceKernelUsleep(uint32_t microseconds);
 #ifdef __cplusplus
 }

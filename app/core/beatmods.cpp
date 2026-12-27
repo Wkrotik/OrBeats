@@ -5,7 +5,8 @@
 namespace orb {
 
 static const std::string SITE = "https://beatmods.com/";
-static const char* const TYPES[] = {"saber_saber", "platform_plat", "avatar_avatar"};
+static const char* const TYPES[] = {"saber_saber", "platform_plat", "avatar_avatar", "note_bloq"};
+static_assert(std::size(TYPES) == MODEL_KINDS);
 static constexpr size_t LARGEST = 150'000'000;  // The largest one there had 94 MB at the end of 2026.
 
 static std::string md5(std::string_view data) {
@@ -38,9 +39,9 @@ std::vector<ModelCard> parseModels(const Value& reply) {
         try {
             ModelCard card;
             const std::string type = row.textOr("type", "");
-            for (card.kind = 0; card.kind < 3 && type != TYPES[card.kind];) ++card.kind;
+            for (card.kind = 0; card.kind < MODEL_KINDS && type != TYPES[card.kind];) ++card.kind;
             for (const Value& tag : row.get("tags", EMPTY_LIST).items()) card.tags.push_back(tag.str());
-            if (card.kind == 3 || contains(card.tags, std::string("NSFW")) || row.textOr("status", "verified") != "verified") continue;
+            if (card.kind == MODEL_KINDS || contains(card.tags, std::string("NSFW")) || row.textOr("status", "verified") != "verified") continue;
             card.id = std::to_string(row.at("id").whole());
             card.name = plain(row.at("name").str()), card.description = plain(row.textOr("description", ""));
             if (startsWith(card.description, "This asset was imported from the old ModelSaber")) card.description.clear();
@@ -60,6 +61,7 @@ std::vector<ModelCard> parseModels(const Value& reply) {
 }
 
 std::vector<ModelCard> searchModels(Http& http, int kind, const std::string& text, int page, bool& last) {
+    if (kind < 0 || kind >= MODEL_KINDS) throw Refuse("Unknown kind of model.");
     std::string url = SITE + format("api/v3/assets?type=%s&page=%d&limit=%d", TYPES[kind], page + 1, MODELS_ON_A_PAGE);
     if (!text.empty()) url += "&name=" + urlEncode(text);
     const Value reply = parseJson(http.get(url, 8'000'000));

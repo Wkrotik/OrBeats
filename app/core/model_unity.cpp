@@ -1,4 +1,4 @@
-// PC sabers, stages and characters: prefabs in Unity's own files.
+// PC sabers, stages, notes and characters: prefabs in Unity's own files.
 #include <algorithm>
 
 #define BCDEC_STATIC
@@ -361,6 +361,7 @@ constexpr const char* MAIN_TEXTURE[] = {"_maintex", "_tex", "_difftex", "_mainte
 constexpr int HUMAN[] = {HIPS, THIGH, R_THIGH, CALF, R_CALF, FOOT, R_FOOT, SPINE, CHEST, CHEST, NECK, HEAD, SHOULDER, R_SHOULDER, ARM, R_ARM, FOREARM, R_FOREARM, HAND, R_HAND};
 
 struct Look {
+    bool colored = true;  // Has the colour that PC mods set.
     Material m{BSM_MATTE, -1, 0, 0, 0, {0.5, 0.5, 0.5, 1}};
     unsigned cull = 0;
     Uv scale{1, 1}, offset{0, 0};
@@ -388,6 +389,7 @@ struct Prefab {
     struct Used {
         int number;  // Below 0: not drawn.
         Uv scale, offset;
+        bool colored = true;  // Has the colour that PC mods set.
     };
     std::map<std::pair<int64_t, int64_t>, Used> materials;
     // What moves: the clips by their object, what plays on which part, and every part with something moving in it.
@@ -544,6 +546,7 @@ struct Prefab {
         const Value* color = has("_Color") ? pick(colors, "_Color") : nullptr;
         if (!color && (color = pick(colors, "_TintColor"))) look.twice = true;
         const bool named = color || !hasShader;
+        look.colored = has("_Color");
         for (auto& [key, value] : colors)  // Such as _CloudColor or _Color0.
             if (!color && has(key) && lower(key).find("color") != key.npos) color = value;
         look.into = has("_DstBlend") && pick(floats, "_DstBlend") ? number("_DstBlend", 0) : into;
@@ -667,7 +670,7 @@ struct Prefab {
             }
             look.m.custom |= look.cull << 4;
             if (look.unknown && !light) model.missing.insert("parts that a special shader draws");
-            at->second = {look.unknown && !light ? -1 : model.material(look.m), look.scale, look.offset};
+            at->second = {look.unknown && !light ? -1 : model.material(look.m), look.scale, look.offset, look.colored};
         }
         return at->second;
     }
@@ -683,8 +686,13 @@ struct Prefab {
         for (size_t i = 0; i < s.triangles.size(); ++i) {
             const auto& tri = s.triangles[i];
             if (tri.empty()) continue;
-            const Used& look = material(looks[std::min(i, looks.size() - 1)], light);
+            Used look = material(looks[std::min(i, looks.size() - 1)], light);
             if (look.number < 0) continue;
+            if (model.kind == NOTES) {  // Not the material but the note says whether it takes the player's colour.
+                Material own = model.materials[size_t(look.number)];
+                own.custom = (own.custom & ~1u) | (tinted && look.colored);
+                look.number = model.material(own);
+            }
             bool matte = model.materials[size_t(look.number)].kind == BSM_MATTE;
             Part& part = model.parts[{hand, look.number, node}];
             std::vector<uint32_t> used(s.pos.size(), UINT32_MAX);
@@ -744,9 +752,11 @@ struct Prefab {
         }
         const Value* light = nullptr;
         int64_t ring = 0;
+        tinted = noteTint;
         for (int64_t id : c[SCRIPT]) {
             const std::string& kind = script(id);
             if (kind == "TubeLight") light = read(id);
+            if (kind == "DisableNoteColorOnGameobject") tinted = false;
             if (kind != "TrackRings") continue;
             const Value& rings = *read(id);
             ring = target(rings.find("trackLaneRingPrefab"));
@@ -758,7 +768,8 @@ struct Prefab {
         if (s) add(*s, m, read(c[MESH_RENDERER][0])->at("m_Materials").items(), hand, node, light);
         else if (light) tube(m, *light, hand, node);
         for (int64_t id : c[SKINNED]) bent(*read(id), hand);
-        for (int64_t id : c[PARTICLES]) particles(id, c, m, t, hand, node);
+        if (model.kind != NOTES)
+            for (int64_t id : c[PARTICLES]) particles(id, c, m, t, hand, node);
         note(c);
         for (const Value& child : t.at("m_Children").items())
             if (const Value* k = get(&child)) {
@@ -767,10 +778,36 @@ struct Prefab {
             }
     }
     void note(const Components& c) {
-        if (model.kind == CHARACTER && c.count(PARTICLES)) model.missing.insert("particles");
-        if (model.kind == CHARACTER && c.count(ANIMATION)) model.missing.insert("animations");
+        if (model.kind >= CHARACTER && c.count(PARTICLES)) model.missing.insert("particles");
+        if (model.kind >= CHARACTER && (c.count(ANIMATION) || c.count(ANIMATOR))) model.missing.insert("animations");
         if (c.count(CLOTH)) model.missing.insert("moving cloth");
     }
+
+    // ---- Notes
+
+    bool noteColor = false, tinted = false;  // Whether the player's colours are wanted at all, and by the part at hand.
+    void notes(const Array& children) {
+        static const std::pair<const char*, int> NAMES[] = {
+            {"noteleft", BSM_ARROW}, {"noteright", BSM_ARROW + 1}, {"notedotleft", BSM_DOT}, {"notedotright", BSM_DOT + 1}, {"burstsliderheadleft", BSM_CHAIN_HEAD},
+            {"burstsliderheadright", BSM_CHAIN_HEAD + 1}, {"burstsliderleft", BSM_CHAIN_LINK}, {"burstsliderright", BSM_CHAIN_LINK + 1}, {"notebomb", BSM_BOMB}};
+        for (const Value& child : children)
+            if (const Value* t = get(&child)) {
+                const std::string name = lower(objectName(*t));
+                const auto* found = std::find_if(std::begin(NAMES), std::end(NAMES), [&](const auto& one) { return name == one.first; });
+                if (found == std::end(NAMES)) continue;
+                // The PC mod puts it in the middle of the game's note at 0.4 of its size. Only its rotation counts.
+                const Value &size = t->at("m_LocalScale"), &q = t->at("m_LocalRotation");
+                Vec fit;
+                size_t i = 0;
+                for (const char* axis : {"x", "y", "z"}) {
+                    const double own = size.at(axis).num();
+                    fit[i++] = std::fabs(own) > 1e-6 ? 0.4 / own : 0;
+                }
+                noteTint = noteColor && found->second != BSM_BOMB;
+                walk(target(t->find("m_GameObject")), trs({0, 0, 0}, {q.at("x").num(), q.at("y").num(), q.at("z").num(), q.at("w").num()}, fit), found->second, -1, true, true, 0);
+            }
+    }
+    bool noteTint = false;
 
     // ---- What moves by itself
 
@@ -1208,7 +1245,7 @@ struct Prefab {
                 if (!o || o->classId != GAME_OBJECT) continue;
                 if (!root) root = id;
                 std::string name = lower(read(id)->textOr("m_Name", ""));
-                if (name == "_customsaber" || name == "_customplatform" || name == "_customavatar") {
+                if (name == "_customsaber" || name == "_customplatform" || name == "_customnote" || name == "_customavatar") {
                     root = id;
                     break;
                 }
@@ -1234,6 +1271,12 @@ struct Prefab {
                     if (const Value* t = v.find(name); t && t->text() && !t->str().empty()) { to = t->str(); return; }
             };
             if (kind == "SaberDescriptor") word(model.name, {"SaberName"}), word(model.author, {"AuthorName"});
+            if (kind == "NoteDescriptor") {
+                model.kind = NOTES, word(model.name, {"NoteName"}), word(model.author, {"AuthorName"});
+                model.hide = v.get("DisableBaseNoteArrows").truthy();
+                noteColor = v.get("UsesNoteColor").truthy();
+                if (const Value* strength = v.find("NoteColorStrength")) model.trail = std::clamp(strength->num(), 0.0, 5.0);
+            }
             if (kind == "AvatarDescriptor") model.kind = CHARACTER, word(model.name, {"name", "Name", "AvatarName"}), word(model.author, {"author", "Author", "AuthorName"});
             if (kind == "CustomPlatform") {
                 word(model.name, {"platName"}), word(model.author, {"platAuthor"});
@@ -1242,6 +1285,7 @@ struct Prefab {
             }
         }
         if (model.kind == CHARACTER) character(root);
+        else if (model.kind == NOTES) notes(read(transformOf(parts))->at("m_Children").items());
         else if (model.kind == SABER) {  // The PC mods put each hand's object right on the saber and keep only its size.
             findAnimations();
             for (auto [hand, id] : sides) walk(id, IDENTITY, hand, -1, true, true, 0);

@@ -10,7 +10,8 @@ namespace orb {
 
 using namespace look;
 
-static const char *const KINDS[] = {"Sabers", "Stages", "Characters"}, *const ONE[] = {"saber", "stage", "character"};
+static const char *const KINDS[] = {"Sabers", "Stages", "Characters", "Notes"}, *const ONE[] = {"saber", "stage", "character", "note model"};
+static_assert(std::size(KINDS) == MODEL_KINDS && std::size(ONE) == MODEL_KINDS);
 
 // Unity's effects that the plugin can't show, by the tags that people give their models.
 static std::string knownGaps(const ModelCard& card) {
@@ -62,7 +63,7 @@ std::vector<BarItem> ModelsPage::bar() {
     std::vector<BarItem> out{{"Browse", [this] { browsing = true, openKind(kind); }, browsing}, {"Installed", [this] { browsing = false; }, !browsing}};
     out.push_back({KINDS[kind], [this] {
                        std::vector<Action> rows;
-                       for (int i = 0; i < 3; ++i) rows.push_back({KINDS[i], [this, i] { openKind(i); }});
+                       for (int i = 0; i < MODEL_KINDS; ++i) rows.push_back({KINDS[i], [this, i] { openKind(i); }});
                        kit.menu("Show", rows, kind);
                    }, false, SQUARE});
     if (!browsing) return out;
@@ -180,7 +181,7 @@ void ModelsPage::finish(const std::string& file) {
     step = Step::None, focus = 0;
     reload();
     for (const OwnModel& model : own)
-        if (model.file == file && model.original.empty() && detail) detail->mine = model, detail->justInstalled = true;
+        if (model.kind == kind && model.file == file && model.original.empty() && detail) detail->mine = model, detail->justInstalled = true;
 }
 void ModelsPage::failed(const std::string& title, const std::string& error) {
     step = Step::None;
@@ -260,7 +261,7 @@ void ModelsPage::draw(Canvas& c) {
     else if (!f.error.empty()) kit.empty(c, "BeatMods can't be reached", f.error);
     else if (f.loading || !f.ended) kit.spinner(c, Canvas::W / 2, 580, 30);
     else kit.empty(c, "Nothing found", "Try another word, or a part of the name.");
-    Hints hints{{CROSS, browsing && list.empty() && !f.error.empty() ? "Try again" : "Open"}, {SQUARE, "Sabers, stages or characters"}};
+    Hints hints{{CROSS, browsing && list.empty() && !f.error.empty() ? "Try again" : "Open"}, {SQUARE, "Model type"}};
     if (browsing) hints.push_back({TRIANGLE, "Search"});
     if (browsing && !f.text.empty()) hints.push_back({CIRCLE, "Clear search"});
     kit.hints(c, hints);

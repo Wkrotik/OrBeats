@@ -247,7 +247,7 @@ def test_finished_plugin_with_addons(tmp_path, tmp_path_factory, case, stack):
     done = subprocess.run([plugin_runner(tmp_path_factory), plugin, tmp_path, stack, tmp_path / "functions", names], capture_output=True, text=True, timeout=30)
     log = (game / "logs/game.txt").read_text()
     assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr + log
-    hooks, screen = {"all off": (0, 0), "other game": (4, 0)}.get(case, (8, 0))
+    hooks, screen = {"all off": (0, 0), "other game": (4, 0)}.get(case, (10, 0))
     assert f"add-ons: {hooks} functions, TV screen {screen}\n" in done.stderr, done.stderr + log
     assert ("Turned off: Custom models." in done.stderr) == (case == "other game")
 
@@ -310,14 +310,22 @@ def with_motion(data, effects, hand):
     return data + (b"" if effects else bytes(4)) + struct.pack("<3I", 2, 3, len(keys)) + nodes + b"".join(struct.pack("<i", 1 if h == hand else -1) for h in mesh_hands) + emitters + b"".join(struct.pack("<10f", *k) for k in keys)
 
 
+def notes_model():
+    """Notes with a left arrow of one mesh, a right one of two, a left dot of three and a bomb of four."""
+    hands = [1] + [2] * 2 + [3] * 3 + [9] * 4
+    mesh = struct.pack("<9f6f12B3i", 0, 0, 0, 1, 0, 0, 0, 1, 0, *[0] * 6, *[255] * 12, 0, 1, 2)
+    return b"BSM2" + struct.pack("<5If", 3, 1, 0, 1, len(hands), 0.5) + bytes(128) + struct.pack("<IiII5f", 1, -1, 1, 0, 0.5, 1, 1, 1, 1) + b"".join(struct.pack("<4I", hand, 0, 3, 3) + mesh for hand in hands)
+
+
 @pytest.fixture(scope="session")
 def models(tmp_path_factory):
-    """A small stage and a saber with effects, both with moving parts and particles, and a character."""
+    """A small stage and a saber with effects, both with moving parts and particles, a character, and notes."""
     folder = tmp_path_factory.mktemp("models")
     for kind, name in (("stage", "test"), ("saber", "test-fx"), ("character", "test-body")):
         data = (DATA / f"models/{kind}.bsm").read_bytes()
         (folder / f"{name}.bsm").write_bytes(data if kind == "character" else with_motion(data, kind == "saber", 0))
-    return [folder / "test.bsm", folder / "test-fx.bsm", folder / "test-body.bsm"]
+    (folder / "test-notes.bsm").write_bytes(notes_model())
+    return [folder / "test.bsm", folder / "test-fx.bsm", folder / "test-body.bsm", folder / "test-notes.bsm"]
 
 
 @pytest.mark.parametrize("name", ["fx", "motion"])
@@ -336,7 +344,7 @@ def test_models(run, models):
 
 @pytest.mark.parametrize("case", ["1500 7", "1500 8", "1500 9", "other-game", "taken"])
 def test_addons_in_the_game(run, models, tmp_path, case):
-    for file, folder in zip(models, ("stages", "sabers", "characters")):
+    for file, folder in zip(models, ("stages", "sabers", "characters", "notes")):
         (tmp_path / "data/orbeats/models" / folder).mkdir(parents=True)
         shutil.copy(file, tmp_path / "data/orbeats/models" / folder)
     assert b"pass" in run("addons_game", tmp_path, *case.split(), leaks=False).stdout
@@ -345,7 +353,7 @@ def test_addons_in_the_game(run, models, tmp_path, case):
 def test_addons_with_damaged_files(run, models, tmp_path):
     """Models, replays, camera files and choices that a crash or a bad copy left behind."""
     good = tmp_path / "good"
-    for file, folder in zip(models, ("stages", "sabers", "characters")):
+    for file, folder in zip(models, ("stages", "sabers", "characters", "notes")):
         (good / "data/orbeats/models" / folder).mkdir(parents=True)
         shutil.copy(file, good / "data/orbeats/models" / folder)
     run("addons_game", good, "300", "3", leaks=False)  # Writes the others.

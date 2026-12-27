@@ -15,6 +15,9 @@ struct bsm_mesh { uint32_t hand, mat, nvert, nidx; const float *pos, *uv; const 
 
 // Characters (kind 2) also have four bones and their weights for every vertex, and a body at the end. body.h names the bones.
 // Their `hand` is 1 for what covers the player's own eyes.
+// Notes (kind 3) are up to nine models in one file, and `hand` says which. What is missing is replaced as on PC, see notes.h.
+// They stand still, bit 0 of `hide` takes the game's arrows and dots away, and `trail` is how strong the player's colours are.
+enum { BSM_ARROW = 1, BSM_DOT = 3, BSM_CHAIN_HEAD = 5, BSM_CHAIN_LINK = 7, BSM_BOMB = 9 };  // the left one; the right one follows it
 enum { BSM_BONES = 19 };
 struct bsm_pose { float p[3], q[4]; };
 struct bsm_body {  // as in the file
@@ -137,7 +140,7 @@ static const char *bsm_read(struct bsm *b, const uint8_t *data, size_t len) {
     memcpy(&trail, h + 6, 4);
     b->trail = trail;
     b->kind = h[1]; b->hide = h[2]; b->ntex = h[3]; b->nmat = h[4]; b->nmesh = h[5];
-    if (b->kind > 2 || b->ntex > BSM_TEX || b->nmat > BSM_MAT || b->nmesh > BSM_MESH || !(trail >= -1 && trail <= 5)) return "made by another version of the converter";
+    if (b->kind > 3 || b->ntex > BSM_TEX || b->nmat > BSM_MAT || b->nmesh > BSM_MESH || !(trail >= -1 && trail <= 5)) return "made by another version of the converter";
     for (uint32_t i = 0; i < b->ntex; i++) {
         const uint32_t *size = (const uint32_t *)bsm_take(data, len, &at, 1, 4);
         if (!size || *size > len) return "cut off in a texture";
@@ -151,12 +154,14 @@ static const char *bsm_read(struct bsm *b, const uint8_t *data, size_t len) {
         if (b->mat[i].kind > BSM_BLEND || b->mat[i].tex < -1 || b->mat[i].tex >= (int32_t)b->ntex) return "a wrong material";
         for (const float *v = &b->mat[i].glow; v < (const float *)(&b->mat[i] + 1); v++) if (!(fabsf(*v) < 1e4f)) return "a wrong material";
     }
+    uint32_t pieces[BSM_BOMB + 1] = {0};  // Each piece needs a separate renderer on every pooled note of this kind.
     for (uint32_t i = 0; i < b->nmesh; i++) {
         struct bsm_mesh *m = &b->mesh[i];
         const uint32_t *n = (const uint32_t *)bsm_take(data, len, &at, 4, 4);
         if (!n) return "cut off in a mesh";
         memcpy(m, n, 16);
-        if (m->hand > 2 || m->mat >= b->nmat || m->nvert > 65535 || m->nidx % 3) return "a wrong mesh";
+        if (m->hand > (b->kind == 3 ? BSM_BOMB : 2u) || (b->kind == 3 && !m->hand) || m->mat >= b->nmat || m->nvert > 65535 || m->nidx % 3) return "a wrong mesh";
+        if (b->kind == 3 && (!m->nidx || ++pieces[m->hand] > 16)) return "a note needs between 1 and 16 meshes per part";
         m->pos = (const float *)bsm_take(data, len, &at, m->nvert, 12);
         m->uv = m->pos ? (const float *)bsm_take(data, len, &at, m->nvert, 8) : NULL;
         m->color = m->uv ? (const uint8_t *)bsm_take(data, len, &at, m->nvert, 4) : NULL;
@@ -183,6 +188,7 @@ static const char *bsm_read(struct bsm *b, const uint8_t *data, size_t len) {
         return b->body.at[0].p[1] > 0.05f ? NULL : "a wrong body";
     }
     if (at == len) return NULL;
+    if (b->kind == 3) return "a wrong note";
     const uint32_t *nfx = (const uint32_t *)bsm_take(data, len, &at, 1, 4);
     if (!nfx || *nfx > BSM_FX) return "wrong effects";
     const void *fx = bsm_take(data, len, &at, *nfx, sizeof(struct bsm_fx));

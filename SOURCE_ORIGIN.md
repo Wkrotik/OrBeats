@@ -19,6 +19,10 @@ follows their Python converter, which used UnityPy. The hooks in `base.c` and
 `relocate.h` are adapted from Custom4Saber (GPL-3.0), and `camera.c` and `camera.h` are a port of Camera2 (MIT, `plugin/addons/LICENSE.camera2`):
 https://github.com/kinsi55/CS_BeatSaber_Camera2. `plugin/addons/README.md` lists what was changed.
 
+The note model format, placement and fallback rules follow [CustomNotes](https://github.com/legoandmars/BeatSaberCustomNotes)
+(MIT, Copyright (c) 2019 Kyle1413, `app/licenses/customnotes.txt`). Mesh simplification uses [meshoptimizer](https://github.com/zeux/meshoptimizer)
+(MIT, Copyright (c) 2016-2025 Arseny Kapoulkine, `app/licenses/meshoptimizer.txt`).
+
 The app is written for OrBeats. `app/ps4/link.ld`, `app/ps4/startup.cpp` and `app/ps4/elf_check.py` are based on OpenOrbis. Third-party parts:
 mbedTLS (Apache-2.0), miniz (MIT), stb (public domain), bcdec (MIT or public domain), minimp3 (CC0), dlmalloc (MIT-0), musl through OpenOrbis (MIT), cJSON (MIT) and the Archivo font (OFL-1.1).
 Their licences are in `app/licenses/` and `plugin/third_party/`.
