@@ -27,7 +27,6 @@ static std::string knownGaps(const ModelCard& card) {
 
 void ModelsPage::reload() {
     own = loadModels();
-    chosen = loadChosenModels();
     if (detail && detail->card) {
         const OwnModel* mine = installed(detail->card->id);
         detail->mine = mine ? std::optional(*mine) : std::nullopt;
@@ -172,33 +171,20 @@ std::vector<Action> ModelsPage::actions() {
     if (detail->mine) {
         const OwnModel mine = *detail->mine;
         if (!mine.original.empty()) out.push_back({"Convert for the PS4", [this, mine] { convert(mine); }, true});
-        else if (chosen.of(mine.kind) == mine.file) out.push_back({"Stop using it", [this, mine] { use(mine, false); }});
-        else out.push_back({"Use in Beat Saber", [this, mine] { use(mine, true); }, true});
+        else out.push_back({"Back", [this] { detail.reset(); }});
         out.push_back({"Remove", [this, mine] { remove(mine); }});
     } else {
         out.push_back({"Install", [this, card = *detail->card] { install(card); }, true});
     }
-    out.push_back({"Back", [this] { detail.reset(); }});
+    if (!detail->mine || !detail->mine->original.empty()) out.push_back({"Back", [this] { detail.reset(); }});
     return out;
-}
-
-void ModelsPage::use(const OwnModel& model, bool on) {
-    try {
-        ChosenModels changed = loadChosenModels();
-        changed.of(model.kind) = on ? model.file : "";
-        saveChosenModels(changed);
-        chosen = changed;
-    } catch (const Refuse& e) {
-        return kit.message("The choice could not be saved", sentence(e.what()));
-    }
-    if (on && !kit.settings.customModels) kit.flip(&Settings::customModels);  // Nobody chooses a model to not see it.
 }
 
 void ModelsPage::finish(const std::string& file) {
     step = Step::None, focus = 0;
     reload();
     for (const OwnModel& model : own)
-        if (model.kind == kind && model.file == file && model.original.empty() && detail) detail->mine = model, detail->justInstalled = true;
+        if (model.kind == kind && model.file == file && model.original.empty() && detail) detail->mine = model;
 }
 void ModelsPage::failed(const std::string& title, const std::string& error) {
     step = Step::None;
@@ -336,7 +322,6 @@ void ModelsPage::remove(const OwnModel& model) {
                             const bool card = detail && detail->card;
                             selection.stop(), reload();
                             if (!card) detail.reset();
-                            else detail->justInstalled = false;
                             focus = 0;
                         }, true};
 }
@@ -348,20 +333,19 @@ void ModelsPage::draw(Canvas& c) {
     Finder& f = finders[kind];
     const auto mine = shelf();
     Grid& grid = browsing ? f.grid : shelves[kind];
-    const std::string& inUse = chosen.of(kind);
     std::vector<GridCard> list;
     if (browsing)
         for (const ModelCard& card : f.found) {
             list.emplace_back();
             if (!grid.onScreen(list.size() - 1)) continue;
             const OwnModel* have = installed(card.id);
-            list.back() = {card.name, card.author, card.pictureUrl, !have ? "" : inUse == have->file ? "In use" : "Installed", Fit::Unknown, selection.mark(card.id, !have)};
+            list.back() = {card.name, card.author, card.pictureUrl, have ? "Installed" : "", Fit::Unknown, selection.mark(card.id, !have)};
         }
     else
         for (const OwnModel* model : mine) {
             list.emplace_back();
             if (!grid.onScreen(list.size() - 1)) continue;
-            list.back() = {model->name, model->author.empty() ? megabytes(model->bytes) : model->author, model->picture, !model->original.empty() ? "Not converted" : inUse == model->file ? "In use" : "", Fit::Unknown, selection.mark(model->original.empty() ? model->file : model->original, true)};
+            list.back() = {model->name, model->author.empty() ? megabytes(model->bytes) : model->author, model->picture, !model->original.empty() ? "Not converted" : "", Fit::Unknown, selection.mark(model->original.empty() ? model->file : model->original, true)};
         }
     if (selection.on) selection.draw(kit, c, ONE[kind], "");
     else top.draw(kit, c, bar(), "");
@@ -415,8 +399,7 @@ void ModelsPage::drawDetail(Canvas& c) {
         y += 10;
     };
     if (d.mine && !d.mine->original.empty()) note("You copied this file here. The PS4 needs it converted first. Your file stays as it is.", MUTED);
-    else if (d.mine && chosen.of(kind_) == d.mine->file) note("In use. You can also change it on the Mods page in Beat Saber.", GREEN);
-    else if (d.mine) note(d.justInstalled ? "Installed. Use it now, or choose it later on the Mods page in Beat Saber." : "Installed.", GREEN);
+    else if (d.mine) note("Installed. Choose it in Beat Saber under Mods > Custom models.", GREEN);
     if (d.mine && !d.mine->missing.empty()) note("Not shown on the PS4: " + join(d.mine->missing, ", ") + ".", MUTED);
     if (const std::string gaps = d.card && !d.mine ? knownGaps(*d.card) : ""; !gaps.empty()) note("It will look a little different: the PS4 can't show its " + gaps + ".", AMBER);
     kit.hints(c, {{CROSS, "Select"}, {CIRCLE, "Back"}});

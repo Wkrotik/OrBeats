@@ -18,17 +18,6 @@ static TwoLines parse(const std::string& text) {
     return {text.substr(0, end), text.substr(end + 1, text.find('\n', end + 1) - end - 1)};
 }
 
-ChosenModels loadChosenModels() {
-    const TwoLines models = parse(readOption(MODELS));
-    return {models.first, models.second, parse(readOption(CHARACTER)).first, parse(readOption(BLOCKS)).first};
-}
-
-void saveChosenModels(const ChosenModels& chosen) {
-    const std::string hidden = parse(readOption(CHARACTER)).second;  // Whether the headset shows the body. Only the game changes that.
-    for (const auto& [name, lines] : {std::pair<const char*, TwoLines>{MODELS, {chosen.saber, chosen.stage}}, {CHARACTER, {chosen.character, hidden}}, {BLOCKS, {chosen.notes, ""}}})
-        if (parse(readOption(name)).text() != lines.text()) writeOption(name, lines.text());  // Don't pin unrelated defaults to this profile.
-}
-
 void forgetModel(int kind, const std::string& file) {
     auto forget = [&](const std::string& path, bool first, bool second) {
         try {

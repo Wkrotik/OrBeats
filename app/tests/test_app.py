@@ -506,6 +506,17 @@ def map_replies(reply, maps, broken=False):
     return cards
 
 
+def test_install_with_changes(console, maps, reader, reply):
+    console.setup("plugin")
+    (console.own / "mods").mkdir(exist_ok=True)
+    (console.own / "mods/mapping-extensions.prx").write_bytes(b"installed")
+    map_replies(reply, [maps[2]])
+    console.run("ui", "wait", "cross", "cross", "done")
+    assert reader(console)[1] == [original_hash(maps[2])]
+    cache = json.loads((console.own / "checked-maps.json").read_text())
+    assert any(row["fit"] == 2 for row in cache["maps"])
+
+
 def test_selected_maps(console, maps, reader, reply):
     console.setup("plugin")
     (console.own / "mods").mkdir(exist_ok=True)
@@ -595,9 +606,9 @@ def test_note_models(console):
         assert all(abs(p) == pytest.approx(0.2) for p in mesh["position"])
     console.run("ui", "done", "r1", "done", "r2", "square", "down", "down", "down", "cross", "cross", "cross", "done")
     choice = console.own / "chosen/notes.txt"
-    assert choice.read_text() == "Cubes\n\n"
-    console.run("ui", "done", "r1", "done", "r2", "square", "down", "down", "down", "cross", "cross", "cross", "done", player=0x10000001)
-    assert (choice.parent / "10000001/notes.txt").read_text() == "\n\n" and choice.read_text() == "Cubes\n\n"
+    assert not choice.exists()
+    choice.parent.mkdir(exist_ok=True)
+    choice.write_text("Cubes\n\n")  # Chosen in the game.
     console.run("remove-models", player=0x10000001)
     assert choice.read_text() == "\n\n" and raw.read_bytes() == unity_fixture.notes()
     assert "tried" in console.run("damage-models", 12, 500, raw)
@@ -661,10 +672,12 @@ def test_choices_of_two_profiles(console):
     file = console.run("add-model", MODELS / "effects.json", 1, "Glow").strip()
     chosen.mkdir(exist_ok=True)
     (chosen / "models.txt").write_text("Old\nSomething\n"), (chosen / "character.txt").write_text("Body\nhidden\n")
-    console.run(*use, player=one)
-    assert files() == {"models.txt": "Old\nSomething\n", "character.txt": "Body\nhidden\n", "10000001/models.txt": f"{file}\nSomething\n"}
-    console.run(*use, player=other), console.run(*use, player=other)  # The second time it stops using it: not the shared "Old" again.
-    assert files()["1a2b3c4d/models.txt"] == "\nSomething\n"
+    for player in (one, other):
+        (chosen / f"{player:08x}").mkdir()
+    (chosen / "10000001/models.txt").write_text(f"{file}\nSomething\n")
+    before = files()
+    console.run(*use, player=one), console.run(*use, player=other)
+    assert files() == before  # The first button goes back without changing either profile.
     # Everything that can name a model: the shared files, both profiles, a damaged one, and what is no profile.
     (chosen / "1a2b3c4d/models.txt").write_text(f"{file}\n{file}\n"), (chosen / "10000001/stages.txt").write_text(f"{file}\nOther\n")
     (chosen / "10000002").mkdir(), (chosen / "10000002/models.txt").write_bytes(b"\xff" * 5000)
@@ -704,16 +717,16 @@ def test_moving_models(console, tmp_path, address, moves):
 
 @online
 def test_beatmods(console, tmp_path):
-    """Finds a saber, installs and uses it, and removes it again, with the buttons."""
+    """Finds a saber, installs it and removes it again, with the buttons."""
     console.setup("plugin")
     assert "8195 | Netline | Filletus" in console.run("find-models", 0, "Netline", 0) and "last 1" in console.run("find-models", 0, "Netline", 0)
     page = ["ui", "done", "r1", "done", "triangle", "type:Netline", "done", "cross"]
     console.run(*page, "cross", "done", "cross", "done")
-    assert (console.own / "chosen/models.txt").read_text() == "Netline\n\n"
+    assert not (console.own / "chosen/models.txt").exists()
     assert sorted(p.name for p in (console.own / "models").rglob("*") if p.is_file()) == ["Netline.bsm", "Netline.info", "Netline.png"]
     assert [json.loads(line)["name"] for line in console.run("models").splitlines()] == ["Netline"]
     console.run(*page, "right", "cross", "cross", "done")
-    assert (console.own / "chosen/models.txt").read_text() == "\n\n" and console.run("models") == ""
+    assert not (console.own / "chosen/models.txt").exists() and console.run("models") == ""
 
 
 def test_settings(console, reader):

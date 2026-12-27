@@ -5,9 +5,6 @@
 
 namespace orb {
 
-// Names are such as "models.txt".
-std::string readOption(const std::string& name);  // Of the profile that uses the app, or else the shared one. Empty when there is none.
-void writeOption(const std::string& name, const std::string& text);  // For this profile. Throws Refuse.
 std::vector<std::string> optionFolders();  // The shared one and those of all profiles, for what is removed from the PS4.
 
 }  // namespace orb

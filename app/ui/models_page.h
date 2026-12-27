@@ -1,7 +1,6 @@
 // Models: sabers, stages, characters and notes from BeatMods, and the ones on this PS4.
 #pragma once
 #include "batch.h"
-#include "chosen_models.h"
 #include "models.h"
 #include "selection.h"
 
@@ -34,7 +33,6 @@ private:
     struct Detail {  // The open page of a model: from BeatMods, on this PS4, or both.
         std::optional<ModelCard> card;
         std::optional<OwnModel> mine;
-        bool justInstalled = false;
     };
 
     std::vector<BarItem> bar();
@@ -45,7 +43,6 @@ private:
     std::vector<const OwnModel*> shelf() const;  // Of the open kind.
     Selection::Cards cards() const;
     std::vector<Action> actions();
-    void use(const OwnModel& model, bool on);
     void install(const ModelCard& card);
     void convert(const OwnModel& model);
     void finish(const std::string& file);
@@ -65,7 +62,6 @@ private:
     Grid shelves[MODEL_KINDS];
     Selection selection;
     std::vector<OwnModel> own;
-    ChosenModels chosen;
     std::optional<Detail> detail;
     int focus = 0;
     Step step = Step::None;

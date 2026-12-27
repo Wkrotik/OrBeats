@@ -34,14 +34,7 @@ void MapsPage::install(const MapCard& card) {
             pending->files = download(http, card, [this](size_t done, size_t total) { kit.worker.done = done, kit.worker.total = total; });
             kit.worker.post([this] { step = Step::Converting; });
             pending->made = convert(card, pending->files, mods);
-            kit.worker.post([this, pending] {
-                if (pending->made.changes.empty()) return save(pending);
-                std::vector<std::string> changes = pending->made.changes;
-                for (std::string& change : changes) change = sentence(change);
-                step = Step::None, checks.pause = false;
-                kit.dialog = Dialog{"This map can't be converted 1:1", {"The PS4 version of the game can't play it exactly as it was made. If you install it, OrBeats makes these changes:"}, changes,
-                                {"Install with changes", "Cancel"}, [this, pending](int choice) { if (!choice) save(pending); }, true};
-            });
+            kit.worker.post([this, pending] { save(pending); });
         },
         [this](const std::string& error) {
             step = Step::None, checks.pause = false;

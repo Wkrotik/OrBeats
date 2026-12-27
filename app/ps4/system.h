@@ -25,7 +25,6 @@ private:
 
 void startLog();
 bool openData();    // Makes sure that /data can be written.
-void setPlayer(int id);  // The profile that started the app.
 void startNetwork();  // Called with the first connection.
 
 }  // namespace orb::ps4

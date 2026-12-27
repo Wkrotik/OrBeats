@@ -56,7 +56,6 @@ int64_t milliseconds();  // Since some moment. Setting the clock does not change
 bool randomBytes(void* out, size_t size);
 std::string resource(const char* name);    // Path of a file that ships with the app.
 std::vector<std::string> fallbackFonts();  // For letters that the app's own font lacks.
-int playerId();  // The PS4 profile that uses the app. 0 when it is unknown.
 void log(const std::string& line);
 
 }  // namespace orb::platform
