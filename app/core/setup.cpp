@@ -17,6 +17,7 @@ static const char* const RELEASES = "https://github.com/Wkrotik/OrBeats/releases
 
 // "0.5.0" as numbers; nothing when it is not a version. Up to 0.8084 the plugin had versions of its own with two parts: all of them are older.
 static std::vector<int> versionParts(const std::string& text) {
+    if (text.size() > 20) return {};
     std::vector<int> out;
     for (size_t at = 0; at <= text.size();) {
         size_t end = std::min(text.find('.', at), text.size());
@@ -24,8 +25,10 @@ static std::vector<int> versionParts(const std::string& text) {
         out.push_back(atoi(text.substr(at, end - at).c_str()));
         at = end + 1;
     }
-    return out.size() == 2 ? std::vector<int>{0, 0, 0, out[1]} : out;
+    if (out.size() == 2 && !out[0]) return {0, 0, 0, out[1]};
+    return out.size() == 3 ? out : std::vector<int>{};
 }
+bool validVersion(const std::string& text) { return versionParts(text).size() == 3; }
 bool isNewer(const std::string& a, const std::string& b) { return versionParts(a) > versionParts(b); }
 
 // The plugin without GoldHEN's wrapper, whose parts may be stored in another order.
@@ -34,7 +37,7 @@ static Bytes plainElf(const Bytes& file) {
     auto bad = [] { return Refuse("a plugin file is damaged"); };
     if (!startsWith(file, "\x4f\x15\x3d\x1d") || file.size() > 2'000'000) throw bad();
     size_t segments = readLe<uint16_t>(file, 24), elf = 32 + segments * 32;
-    if (file.compare(elf, 4, "\x7f" "ELF")) throw bad();
+    if (elf > file.size() || file.compare(elf, 4, "\x7f" "ELF")) throw bad();
     size_t table = size_t(readLe<uint64_t>(file, elf + 32)), count = readLe<uint16_t>(file, elf + 56), size = 0;
     if (!count || count >= 128 || table > 4096) throw bad();
     struct Part {
@@ -116,16 +119,34 @@ SetupState checkSetup() {
 
 // ---- Installing --------------------------------------------------------------------------------
 
+struct Release {
+    std::string app, plugin, hash;
+    int64_t bytes = 0;
+};
+
+static Release latestRelease(Http& http) {
+    const Value manifest = parseJson(http.get(RELEASES + std::string("latest/download/release-manifest.json"), 16384));
+    if (manifest.get("schema").is(1)) return {};  // From before the PS4 app.
+    if (!manifest.get("schema").is(2)) throw Refuse("The newest OrBeats release needs a newer app. Get it from github.com/Wkrotik/Orbeats.");
+    const Value& row = manifest.at("plugin");
+    Release r{manifest.at("app").at("version").str(), row.at("version").str(), row.at("sha256").str(), row.at("bytes").whole()};
+    if (!validVersion(r.app) || !validVersion(r.plugin) || r.bytes <= 0 || r.bytes > 2'000'000 ||
+        r.hash.size() != 64 || r.hash.find_first_not_of("0123456789abcdef") != r.hash.npos)
+        throw Refuse("The OrBeats release manifest is invalid.");
+    return r;
+}
+
 void installPlugin(Http* http, SetupState& state) {
-    if (!makeFolder("/data/GoldHEN")) throw Refuse("The PS4 could not create the folder /data/GoldHEN.");
+    if (!state.problem.empty()) throw Refuse(state.problem);
     const PluginState& p = state.plugin;
     Bytes file;
     if (std::string wanted = p.offer(); !wanted.empty() || !p.fits) {
+        if (isNewer(p.installed, wanted.empty() ? p.bundled : wanted)) throw Refuse("The installed plugin is newer. Update OrBeats Manager first.");
         if (isNewer(p.latest, p.bundled) && http) {
-            Value manifest = parseJson(http->get(RELEASES + std::string("latest/download/release-manifest.json"), 16384));
-            const Value& row = manifest.at("plugin");
-            file = http->get(RELEASES + ("download/v" + manifest.at("app").at("version").str()) + "/orbeats.prx", 2'000'000);
-            if (int64_t(file.size()) != row.at("bytes").whole() || sha256(file) != row.at("sha256").str())
+            const Release release = latestRelease(*http);
+            if (release.plugin != wanted) throw Refuse("The release changed. Check for updates again.");
+            file = http->get(RELEASES + ("download/v" + release.plugin) + "/orbeats.prx", 2'000'000);
+            if (int64_t(file.size()) != release.bytes || sha256(file) != release.hash)
                 throw Refuse("The downloaded plugin does not match its checksum. Nothing was changed.");
         } else {
             file = readFile(resource("orbeats.prx"), 2'000'000).value_or("");
@@ -134,6 +155,9 @@ void installPlugin(Http* http, SetupState& state) {
             throw Refuse("The plugin file has an unexpected version. Nothing was changed.");
     }
     Bytes oldIni = readFile(PLUGIN_LIST, 1 << 20).value_or(""), ini = enablePlugin(oldIni);  // Also stops before anything is written.
+    const SetupState now = checkSetup();
+    if (!now.problem.empty() || now.plugin.installed != p.installed || now.plugin.fits != p.fits) throw Refuse("The plugin changed. Check setup again.");
+    if (!makeFolder("/data/GoldHEN")) throw Refuse("The PS4 could not create the folder /data/GoldHEN.");
     moveIntoOneFolder();
     std::vector<Entry> songs = loadLibrary();
     if (!file.empty()) {
@@ -155,10 +179,8 @@ void removeEverything() {
 }
 
 void fetchLatest(Http& http, SetupState& state) {
-    Value manifest = parseJson(http.get(RELEASES + std::string("latest/download/release-manifest.json"), 16384));
-    if (manifest.get("schema").is(1)) return;  // From before the PS4 app: nothing newer.
-    if (!manifest.get("schema").is(2)) throw Refuse("The newest OrBeats release needs a newer app. Get it from github.com/Wkrotik/Orbeats.");
-    state.latestApp = manifest.at("app").at("version").str(), state.plugin.latest = manifest.at("plugin").at("version").str();
+    const Release release = latestRelease(http);
+    state.latestApp = release.app, state.plugin.latest = release.plugin;
 }
 
 static const std::string NEWS = HOME + "/updates.json";
@@ -169,6 +191,8 @@ News loadNews() {
             const Value file = parseJson(*raw);
             if (const Value* at = file.find("checked"); at && at->integer()) out.checked = at->whole();
             out.app = file.textOr("app", ""), out.told = file.textOr("told", "");
+            out.plugin = file.textOr("plugin", "");
+            if (!validVersion(out.plugin)) out.plugin.clear();
         }
     } catch (const Refuse& e) {
         log(NEWS + " was not used: " + e.what());
@@ -177,7 +201,7 @@ News loadNews() {
 }
 void saveNews(const News& news) {
     makeFolder(HOME);
-    replaceFile(NEWS, writeJson(Object{{"checked", news.checked}, {"app", news.app}, {"told", news.told}}));
+    replaceFile(NEWS, writeJson(Object{{"checked", news.checked}, {"app", news.app}, {"told", news.told}, {"plugin", news.plugin}}));
 }
 
 }  // namespace orb

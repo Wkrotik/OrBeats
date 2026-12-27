@@ -11,7 +11,7 @@ public:
     void draw(Canvas& c) override;
     void update(double seconds) override;
     bool holds() const override { return upkeep.working; }
-    bool attention() const override { return upkeep.newApp(); }
+    bool attention() const override { return upkeep.newApp() || !upkeep.setup.plugin.offer().empty(); }
 
 private:
     std::vector<OptionRow> rows();

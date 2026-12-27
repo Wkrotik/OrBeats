@@ -53,6 +53,7 @@ private:
     Grid grids[2];
     Selection selection;
     std::vector<ModCard> found, own;
+    std::string pluginVersion;  // Snapshot for drawing. Installation checks the file again.
     bool loading_ = false, loaded = false;
     std::string error;
     std::optional<std::string> open;  // The id of the open page.

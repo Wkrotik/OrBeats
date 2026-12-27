@@ -26,12 +26,13 @@ void removeEverything();  // The line in plugins.ini, then OrBeats' folder. The 
 struct News {
     int64_t checked = 0;    // When it last asked, in seconds since 1970.
     std::string app, told;  // The newest version, and the one that the player was told about.
+    std::string plugin;     // An offer only. Always recheck the manifest before installing.
 };
 News loadNews();
 void saveNews(const News& news);
 void fetchLatest(Http& http, SetupState& state);    // Reads the newest release's version numbers.
 
-// Exposed for tests.
+bool validVersion(const std::string& text);  // Release and mod versions, not old two-part plugin banners.
 std::string pluginVersion(const Bytes& file);
 bool isNewer(const std::string& a, const std::string& b);
 

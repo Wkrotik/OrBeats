@@ -25,14 +25,20 @@ void Upkeep::start() {
     news = loadNews();
     if (isNewer(news.app, APP_VERSION)) setup.latestApp = news.app, newsToTell = news.told != news.app;
     const int64_t today = platform::unixTime();
-    if (!setup.ready() || (news.checked <= today && today - news.checked < 20 * 3600)) return;
+    if (!setup.ready()) return;
+    if (news.checked > 0 && news.checked <= today && today - news.checked < 20 * 3600) {
+        setup.plugin.latest = news.plugin;
+        return;
+    }
     kit.quiet.run(
         [this, today](Http& http) {
             SetupState state;
             fetchLatest(http, state);
-            kit.quiet.post([this, today, latest = state.latestApp] {
-                news.checked = today, news.app = latest;
-                if (isNewer(latest, APP_VERSION)) setup.latestApp = latest, newsToTell = news.told != latest;
+            kit.quiet.post([this, today, state] {
+                if (!setup.ready() || working || checking || checked) return;
+                news.checked = today, news.app = setup.latestApp = state.latestApp;
+                news.plugin = setup.plugin.latest = state.plugin.latest;
+                newsToTell = newApp() && news.told != news.app;
                 try {
                     saveNews(news);
                 } catch (const Refuse&) {  // It asks again next time.
@@ -59,6 +65,7 @@ void Upkeep::setUp() {
         [this](const std::string& why) {
             working = false;
             reload();
+            setup.plugin.latest.clear();  // A stale offer must not hide Check for updates.
             kit.message("Setup did not finish", sentence(why));
         });
 }
@@ -73,6 +80,12 @@ void Upkeep::checkUpdates() {
             kit.worker.post([this, state] {
                 setup.plugin.latest = state.plugin.latest, setup.latestApp = state.latestApp;
                 checking = false, checked = true;
+                newsToTell = false;
+                news.checked = platform::unixTime(), news.app = state.latestApp, news.plugin = state.plugin.latest;
+                try {
+                    saveNews(news);
+                } catch (const Refuse&) {  // The offer still works this session.
+                }
             });
         },
         [this](const std::string& why) { checking = false, error = why; });
@@ -90,6 +103,8 @@ void Upkeep::askRemove() {
                                     kit.worker.post([this] {
                                         working = false;
                                         reload();
+                                        news = {}, newsToTell = false;
+                                        setup.plugin.latest.clear();
                                         kit.settings = {};
                                         if (removed) removed();
                                         kit.message("OrBeats is removed", "To delete this app too, press the Options button on it on the home screen and choose Delete. To start again, install the plugin here.", false);

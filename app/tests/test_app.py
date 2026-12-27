@@ -231,6 +231,8 @@ def test_unknown_file_in_place_of_the_plugin(console):
     console.plugin.write_bytes(b"something else")
     state = console.setup()
     assert not state["fits"] and "unknown file" in state["problem"]
+    console.run("setup", "plugin", fails="unknown file")
+    assert console.plugin.read_bytes() == b"something else"
 
 
 # ---- Songs ----------------------------------------------------------------------------------------------
@@ -969,6 +971,123 @@ def test_beatsaver_playlists(console, reader):
         kept = songs
     console.run(*page, "square", "circle", "circle", "done", "r1", "done")  # Not now, and back.
     assert [line.split(" | ")[2] for line in console.run("library").splitlines()] == kept
+
+
+RELEASES = "https://github.com/Wkrotik/OrBeats/releases/"
+MANIFEST = RELEASES + "latest/download/release-manifest.json"
+UPDATES = ["ui", "done", "r1", "r1", "done", "r1", "down", "down"]
+
+
+def plugin_release(console, reply, version="9.9.9", damage=False):
+    """Only the plugin tag has an asset. The Manager hasn't changed."""
+    manager = console.setup()["bundled"]
+    original = (APP / "build/assets/orbeats.prx").read_bytes()
+    plugin = original.replace(b"=== OrBeats v" + manager.encode(), b"=== OrBeats v" + version.encode().ljust(len(manager)))
+    assert plugin != original and len(plugin) == len(original)
+    if damage:
+        plugin = plugin.replace(b"ORB_MODS_V2", b"ORB_MODS_V0")
+    manifest = {"schema": 2, "app": {"version": manager}, "plugin": {"version": version, "bytes": len(plugin), "sha256": hashlib.sha256(plugin).hexdigest()}}
+    reply(MANIFEST, manifest)
+    reply(RELEASES + "download/v" + version + "/orbeats.prx", plugin)
+    return manifest, plugin
+
+
+def test_independent_updates(console, reply):
+    """The Mods page is already loaded when Settings installs a plugin newer than Manager."""
+    manager = console.setup("plugin")["installed"]
+    old = console.plugin.read_bytes()
+    mod_repository(console)
+    console.run("add-mod", "sample")
+    ini = console.ini.read_bytes()
+    options = console.own / "chosen/mod-sample.txt"
+    options.parent.mkdir(exist_ok=True)
+    options.write_bytes(b"keep 1\n")
+    mod_repository(console, version="1.10.0", orbeats="9.9.9")
+    console.run("add-mod", "sample", fails="needs OrBeats 9.9.9")
+    assert "sample | Sample | 1.10.0 | 0" in console.run("find-mods")
+    _, plugin = plugin_release(console, reply)
+    news = console.own / "updates.json"
+    news.write_text(json.dumps({"checked": int(time.time()), "app": manager}))  # Manual check, not startup.
+    console.run(*UPDATES, "cross", "done", "cross", "done", "r1", "r1", "done", "r2", "cross", "cross", "done")
+    assert console.setup()["installed"] == "9.9.9" and console.setup()["bundled"] == manager
+    assert console.plugin.read_bytes() == plugin and (console.own / "previous-orbeats.prx").read_bytes() == old
+    assert (console.own / "mods/sample.prx").read_bytes() == b"mod 1.10.0"
+    assert options.read_bytes() == b"keep 1\n" and console.ini.read_bytes() == ini
+    assert not console.setup("plugin")["offer"] and console.plugin.read_bytes() == plugin
+    mod_repository(console, version="1.9.0")
+    console.run("add-mod", "sample", fails="no newer version")
+    assert console.run("mods") == "sample | Sample | 1.10.0\n"
+
+
+def test_combined_release_with_older_manager(console, reply):
+    manager = console.setup("plugin")["installed"]
+    manifest, plugin = plugin_release(console, reply)
+    reply(MANIFEST, manifest | {"app": {"version": "9.9.9"}})
+    # Dismiss the Manager notice; the plugin offer still works on its own.
+    console.run("ui", "done", "frames:70", "cross", *UPDATES[2:], "cross", "done")
+    assert console.plugin.read_bytes() == plugin and console.setup()["bundled"] == manager
+    assert json.loads((console.own / "updates.json").read_text())["told"] == "9.9.9"
+    reply(MANIFEST, manifest | {"app": {"version": "9.10.0"}})
+    assert not console.setup("latest")["offer"]  # Manager-only change.
+
+
+def test_plugin_news_and_stale_offer(console, reply):
+    console.setup("plugin")
+    original = console.plugin.read_bytes()
+    plugin_release(console, reply)
+    console.run("ui", "done")  # Background discovery never writes a plugin.
+    assert json.loads((console.own / "updates.json").read_text())["plugin"] == "9.9.9"
+    assert console.plugin.read_bytes() == original
+    _, newer = plugin_release(console, reply, "9.10.0")
+    console.run(*UPDATES, "cross", "done")  # Never install a different version than the one offered.
+    assert console.plugin.read_bytes() == original and not (console.own / "previous-orbeats.prx").exists()
+    console.run(*UPDATES, "cross", "done", "circle", "cross", "done", "cross", "done")
+    assert console.plugin.read_bytes() == newer
+
+
+def test_rejected_plugin_updates(console, reply):
+    console.setup("plugin")
+    manifest, plugin = plugin_release(console, reply)
+    row = manifest["plugin"]
+    for change in ({"version": "../other"}, {"version": "9.9"}, {"version": "1.2.3.4"}, {"sha256": "x" * 64}, {"bytes": 2_000_001}):
+        reply(MANIFEST, manifest | {"plugin": row | change})
+        console.run("setup", "latest", fails="manifest is invalid")
+    reply(MANIFEST, {"schema": 1})
+    assert not console.setup("latest")["offer"]
+    reply(MANIFEST, manifest | {"schema": 3})
+    console.run("setup", "latest", fails="newer app")
+    for change in ({"sha256": "0" * 64}, {"bytes": len(plugin) - 1}):
+        reply(MANIFEST, manifest | {"plugin": row | change})
+        before = console.files()
+        console.run("setup", "latest", "plugin", fails="checksum")
+        assert console.files() == before
+    # Even a correctly hashed compatible plugin must match the advertised banner.
+    reply(MANIFEST, manifest | {"plugin": row | {"version": "9.9.8"}})
+    reply(RELEASES + "download/v9.9.8/orbeats.prx", plugin)
+    before = console.files()
+    console.run("setup", "latest", "plugin", fails="unexpected version")
+    assert console.files() == before
+    _, incompatible = plugin_release(console, reply, damage=True)
+    before = console.files()
+    console.run("setup", "latest", "plugin", fails="unexpected version")
+    assert console.files() == before
+    console.plugin.write_bytes(incompatible)
+    console.run("setup", "plugin", fails="installed plugin is newer")
+    assert console.plugin.read_bytes() == incompatible
+
+
+def test_rejected_mod_updates(console, reply):
+    console.setup("plugin")
+    mod_repository(console)
+    console.run("add-mod", "sample")
+    row = mod_repository(console, version="1.1.0")
+    for change in ({"version": "2.0"}, {"orbeats": "bad"}, {"orbeats": 0}, {"game": "another game"}, {"file": "dist/%2e%2e/sample.prx"}):
+        (console.root / "data/repo/index.json").write_text(json.dumps({"schema": 1, "mods": [row | change]}))
+        assert not console.run("find-mods")
+    mod_repository(console, version="1.1.0", sha256="0" * 64)
+    before = console.files()
+    console.run("add-mod", "sample", fails="checksum")
+    assert console.files() == before
 
 
 @online

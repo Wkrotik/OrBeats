@@ -15,7 +15,8 @@ struct ModCard {
 extern std::string MOD_SOURCE;
 std::vector<ModCard> fetchMods(Http& http);
 std::vector<ModCard> parseMods(const Value& index);  // Leaves out what this version can't read.
-bool canRun(const ModCard& card);                    // Not made for a newer OrBeats.
+bool canRun(const ModCard& card, const std::string& pluginVersion);
+bool canRun(const ModCard& card);  // Preview against the bundled plugin before first setup.
 
 std::vector<ModCard> loadMods();  // On this PS4, by name.
 struct ModFiles {

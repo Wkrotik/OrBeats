@@ -18,7 +18,7 @@ std::vector<OptionRow> SettingsPage::rows() {
     std::string text;
     if (upkeep.checking) text = "Looking for a new version…";
     else if (!upkeep.error.empty()) text = "Updates could not be checked. " + upkeep.error;
-    else if (!offer.empty()) text = "Plugin " + offer + " is available. Your songs stay installed.";
+    else if (!offer.empty()) text = "Plugin " + upkeep.setup.plugin.installed + " → " + offer + ". No Manager update needed. Close Beat Saber first.";
     else if (upkeep.newApp()) text = "OrBeats Manager " + upkeep.setup.latestApp + " is available on github.com/Wkrotik/Orbeats.";
     else text = std::string(upkeep.checked ? "Up to date: " : "") + "OrBeats Manager " APP_VERSION ", plugin " + upkeep.setup.plugin.installed;
     OptionRow hide{"Maps", "Hide maps that can't be installed", "Leaves them out under Browse and in playlists.", kit.settings.hideUnsupported};

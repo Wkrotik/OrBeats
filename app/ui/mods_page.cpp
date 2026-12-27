@@ -31,15 +31,15 @@ std::vector<ModsPage::Item> ModsPage::items(bool all) const {
     if (all) {
         for (const ModCard& mod : found) {
             const auto mine = pair(mod, own);
-            const bool offer = canRun(mod) && (mine == own.end() || mine->version.empty() || isNewer(mod.version, mine->version));
+            const bool offer = canRun(mod, pluginVersion) && (mine == own.end() || (!mine->version.empty() && isNewer(mod.version, mine->version)));
             out.push_back({nullptr, mod, mine == own.end() ? std::nullopt : std::optional(*mine), offer});
         }
         return out;
     }
     for (const ModCard& mod : own) {
         const auto newest = pair(mod, found);
-        const bool update = newest != found.end() && canRun(*newest) && (mod.version.empty() || isNewer(newest->version, mod.version));
-        out.push_back({nullptr, update ? *newest : mod, mod, update});
+        const bool newer = newest != found.end() && !mod.version.empty() && isNewer(newest->version, mod.version);
+        out.push_back({nullptr, newer ? *newest : mod, mod, newer && canRun(*newest, pluginVersion)});
     }
     for (const Included& part : INCLUDED) {
         Item item;
@@ -70,7 +70,11 @@ std::string ModsPage::status() const {
 
 // ---- Moving around -----------------------------------------------------------------------------
 
-void ModsPage::reload() { own = loadMods(), kit.dirty = true; }
+void ModsPage::reload() {
+    own = loadMods();
+    pluginVersion = checkSetup().plugin.installed;
+    kit.dirty = true;
+}
 void ModsPage::opened() {
     reload();
     if (!loaded && !loading_) loadList();
@@ -303,8 +307,10 @@ void ModsPage::drawDetail(Canvas& c, const Item& item) {
     };
     if (!mod.warning.empty()) note(mod.warning, AMBER);
     if (item.included) note(isOn(*item.included) ? "On." : "Off.", isOn(*item.included) ? GREEN : MUTED);
-    else if (item.mine) note(item.newer() ? "Version " + item.mine->version + " is installed." : "Installed.", GREEN);
-    else if (!canRun(mod)) note("It needs OrBeats " + mod.needs + " or newer. Update OrBeats first.", AMBER);
+    else {
+        if (item.mine) note(item.mine->version != mod.version ? "Version " + item.mine->version + " is installed." : "Installed.", GREEN);
+        if (!mod.needs.empty() && !canRun(mod, pluginVersion)) note("Needs plugin " + mod.needs + " or newer. Check for updates in Settings.", AMBER);
+    }
     if (item.mine || (item.included && isOn(*item.included) && std::string(mod.id) != ":page")) note("Its options are on the Mods page in Beat Saber, left of the main menu.", MUTED);
     if (!mod.origin.empty()) note("Based on " + mod.origin.substr(startsWith(mod.origin, "https://") ? 8 : 0), MUTED);
     kit.hints(c, {{CROSS, "Select"}, {CIRCLE, "Back"}});
