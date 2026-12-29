@@ -3,7 +3,7 @@
 | Folder | Content |
 |---|---|
 | `app/` | The PS4 app: `core/` (what it does, without screens), `ui/` (screens), `ps4/` (system and packaging), `host/` (the same app as a command-line tool), `tests/` |
-| `plugin/` | The GoldHEN plugin that Beat Saber loads: adds the songs and their tab. `addons/` has the Mods page, custom models and what starts separate mods. |
+| `plugin/` | The GoldHEN plugin that Beat Saber loads: finds, checks and starts the mods, keeps their options and writes the logs. By itself it changes nothing in the game |
 | `docs/` | [Map support](maps.md) and [notes about porting mods](mod-research.md) |
 
 ## Build
@@ -67,15 +67,15 @@ descriptions with its own, so they are written out in the code exactly as Beat S
 | `settings` | Switches |
 
 In `ui/`, `app` is only the shell with the four sections. Each section is a `Page` of its own, and `kit` has what they share: background work, pictures,
-messages, menus, grids and lists of options. A new section is a new `Page`. A new switch needs a line in `settings.h`, one in `plugin/include/settings.h`,
-and its texts in `plugin/include/mod_list.h`, which the app and the page in the game both use. The app only turns the parts of OrBeats on and off
-(`INCLUDED` in `ui/mods_page.cpp`); their options belong on the page in the game. A feature that can be left out belongs in the mod repository.
+messages, menus, grids and lists of options. A new section is a new `Page`. `loaders` asks for the mod that songs, models or options need. Whatever a player sees in the game belongs in a mod
+of the [mod repository](https://github.com/Wkrotik/orbeats-mods), also songs, models and the page with the options. The plugin's and the app's tests
+need that repository next to this one, as `orbeats-mods`.
 
 ## Separate mods
 
 A mod is a small GoldHEN plugin of its own, so it can be made, updated and removed without OrBeats. `plugin/include/orbeats_mod.h` is everything it needs, with
 an example at the top. The app downloads it to `mods/` and adds it to `plugins.ini`; GoldHEN loads it; `plugin/addons/installed.c` finds it by the name it
-exports, starts it on the game's thread before the first menu, and shows its options on the Mods page.
+exports, starts it on the game's thread before the first menu, and keeps its options. The mod Mod Settings shows them.
 
 - Hooks are written only when `start()` has returned true. A mod that doesn't fit the game changes nothing, and the player is told.
 - Mods can hook the same function: the newer hook gets the older one as its original.
@@ -90,14 +90,14 @@ Close Beat Saber before you change any of its files. `plugin/include/folders.h` 
 | In `/data/orbeats/` | Content |
 |---|---|
 | `orbeats.prx` | The plugin, listed for `CUSA12878` in `/data/GoldHEN/plugins.ini`. `previous-orbeats.prx` is the one before the last update. |
-| `settings.json` | All switches of the app and the plugin |
-| `songs/`, `playlists.json` | Installed songs and their list, and your playlists |
+| `settings.json` | Only on consoles that had OrBeats before 0.23.0: read once to see which parts were on |
+| `songs/`, `playlists/` | Installed songs and their list, and your playlists as `.bplist` files |
 | `models/sabers`, `models/stages`, `models/characters`, `models/notes` | `.bsm` files, each with a picture and an `.info` file when it comes from BeatMods |
 | `mods/` | Separate mods: the plugin, its facts and its picture |
 | `camera/`, `replays/` | Views for the TV, and recorded songs |
 | `chosen/` | The chosen models, cameras and view of replays, and the options of separate mods |
 | `cache/` | Small copies of pictures, at most 100 MB |
-| `logs/` | `app.txt`, `game.txt`, `mods.txt`, `start-times.txt`, and the one before of the first two |
+| `logs/` | `app.txt`, `game.txt`, `mods.txt`, `start-times.txt`, `crash.txt` (where the game crashed the last time; `plugin/name_crash.py` adds the names), and the one before of the first two |
 | Other files | What the app remembers: badge results, pictures of packs, news about versions |
 
 Up to 0.8 these files were in `/data/GoldHEN/AFR/CUSA12878`, `/data/GoldHEN/plugins` and `/data/bsmods`. `home.cpp` moves them.

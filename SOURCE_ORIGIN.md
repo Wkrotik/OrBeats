@@ -7,7 +7,8 @@ Inherited baseline commit: `60ca3a42d337c8c702e6b6f7872ac2c832f8c602`. GPL and u
 This repository started with a reviewed source-only snapshot. The inherited Git history contained game files and personal development notes and was
 deliberately not imported.
 
-`plugin/include/song_tab.h` and `plugin/include/additive_media_loader.h` are written for OrBeats, with the places in the game's code and the way to
+The songs, the models and the page with the options are mods since 0.23.0. Their code is in the [mod repository](https://github.com/Wkrotik/orbeats-mods), in
+`mods/songcore`, `mods/custom-models` and `mods/mod-settings`. There, `songs/song_tab.h` and `songs/additive_media_loader.h` are written for OrBeats, with the places in the game's code and the way to
 use them taken from Custom4Saber (GPL-3.0, commit `562ca92`): https://github.com/Mateusz-Dera/Custom4Saber. The settings for the PS4's sound output
 in `app/ps4/platform_ps4.cpp` are from there too.
 

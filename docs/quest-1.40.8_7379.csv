@@ -1,0 +1,98 @@
+id,group,github,release_tag,root_LICENSE_hint
+bsml,core,bsq-ports/Quest-BSML,v0.4.55,no root LICENSE
+custom-types,core,QuestPackageManager/Il2CppQuestTypePatching,v0.18.3,MIT
+FakeId,core,DanTheMan827-BeatSaber/Quest.FakeID,v0.1.9+1.40.8_7379,no root LICENSE
+lapiz,core,raineaeternal/Lapiz,v0.2.23,MIT
+metacore,core,Metalit/MetaCore,v1.6.2,no root LICENSE
+paper2_scotland2,core,Fernthedev/paperlog,v4.6.4,no root LICENSE
+datakeeper,core,Metalit/PlayerDataKeeper,v0.2.5,no root LICENSE
+playlistcore,core,Metalit/PlaylistCore,v1.5.5,GPLv3
+songcore,core,raineaeternal/Quest-SongCore,v1.1.24,MIT
+songdownloader,core,darknight1050/SongDownloader,v0.8.8,GPLv3
+unicode,core,Metalit/UnicodeQuest,v0.1.7,no root LICENSE
+airbuds-search,optional,zilewang7/Beat-Saber-Airbuds-Search,v2.0.2,no root LICENSE
+airbuds-search-kakasi,optional,zilewang7/Beat-Saber-Airbuds-Search-Kakasi,v0.1.0,review text
+AntiVertigo,optional,FrozenAlex/AntiVertigo,v1.0.9,GPLv3
+anytext,optional,CatsaCode/AnyText,v1.0.1-bs-1.40.8,no root LICENSE
+beatcam,optional,RainzDev/BeatCam,v0.1.0,no root LICENSE
+BeatLeader,optional,BeatLeader/beatleader-qmod,v0.9.666,MIT
+beatmapscanner,optional,kiarfuzzy/BeatSaber_BeatmapScanner_Quest,v1.0.3,no root LICENSE
+beatsync,optional,RainzDev/BeatSync,v0.1.2,GPLv3
+BeatTogether,optional,BeatTogether/BeatTogether.Quest,v2.2.5,MIT
+bsl,optional,bsq-ports/BetterSongList,v1.0.8-bs-1.40.8,GPLv3
+BetterHaptics,optional,bsq-ports/BetterHaptics,v0.2.2-bs-1.40.8,no root LICENSE
+BetterSongSearch,optional,bsq-ports/BetterSongSearchQuest,v2.2.13-bs-1.40.8,MIT
+bomb-qolorer,optional,FrozenAlex/bomb-qolorer,v0.2.1,GPLv3
+BSMapLoader,optional,VoidNachos/BSMapLoader,v0.2.0,no root LICENSE
+BSNightcoreQuest,optional,Tatenshi/BSNightcoreQuest,v0.2.0,GPLv3
+bts-yeeter,optional,DanTheMan827-BeatSaber/Quest.BtsYeeter,v0.3.8+1.40.8_7379,no root LICENSE
+CategoryTabs,optional,ThiagoAnd/Quest.CategoryTabs,v0.1.2,GPLv3
+chatui,optional,vcmikuu/U-ChatUI,v0.1.1,no root LICENSE
+christmas,optional,vcmikuu/ChristmasTheme,v1.0.1,no root LICENSE
+christmaseve,optional,Abomination2169/Christmas-Eve-Theme,v1.0.0,GPLv3
+chroma,optional,bsq-ports/Chroma,v2.10.3,GPLv3
+ClockMod,optional,EnderdracheLP/ClockMod,1.15.0,no root LICENSE
+CongXinJian,optional,lixiangwuxian/CongXinJian,v0.1.0,no root LICENSE
+crashreporter,optional,darknight1050/CrashReporter,v0.2.0,GPLv3
+custommodels,optional,Metalit/CustomModels,v1.2.1,no root LICENSE
+cyrillic-fix,optional,muxira/CyrillicFix,v1.0.0,MIT
+discordrichpresence,optional,RainzDev/BSQ_DiscordRichPresence,v0.3.8,review text
+bsdc,optional,CatsaCode/Quest-Discord-Presence,0.6.4,GPLv3
+DlcSorter,optional,DanTheMan827-BeatSaber/Quest.DlcSorter,v0.1.13+1.40.8_7379,no root LICENSE
+EasyOffsetQuest,optional,great-hb/EasyOffsetQuest,v0.1.7,no root LICENSE
+ExpCounter,optional,BeatLeader/BeatSaber_ExpCounter,v0.2.0,no root LICENSE
+FasterScroll,optional,christopherweinhardt/FasterScrollQuest,v1.17.0,no root LICENSE
+graphicstweaks,optional,FrozenAlex/GraphicsTweaks,v0.1.13,no root LICENSE
+halloween,optional,Abomination2169/Halloween-Theme,v1.0.1,GPLv3
+HeartBeatLanReceiver,optional,frto027/HeartBeatQuest,v0.4.4,no root LICENSE
+HidePacks,optional,ThiagoAnd/Quest.HidePacks,v0.1.1,GPLv3
+HitScoreVisualizer,optional,christopherweinhardt/HitScoreVisualizer,v3.0.1,no root LICENSE
+HitsoundTweaqs,optional,NSGolova/HitsoundTweaqs,v1.0.3,MIT
+seasonalthemes,optional,Abomination2169/Holiday-Theme-Switcher,v1.0.1,GPLv3
+imagecoverexpander,optional,vcmikuu/ImageCoverExpander,v0.2.4,no root LICENSE
+imager,optional,vcmikuu/imager,v0.1.0,no root LICENSE
+IntroSkip,optional,Royston1999/IntroSkip-Quest,v1.2.2,no root LICENSE
+jdfixer,optional,Metalit/QuestJDFixer,3.4.0,GPLv3
+Loqolizer,optional,BeatSaberCN/Loqolizer,v0.7.2,MIT
+MappingExtensions,optional,rcelyte/MappingExtensions,0.25.4,MIT
+menuvisualizers,optional,vcmikuu/menuvisualizer,v0.1.0,no root LICENSE
+mod-list,optional,DanTheMan827-BeatSaber/Quest.ModList,v0.2.7,GPLv3
+morebuttons,optional,Metalit/MoreButtons,v1.0.4,no root LICENSE
+multiplayer-extensions,optional,EnderdracheLP/MultiplayerExtensions.Quest,v1.1.0,no root LICENSE
+newyears,optional,Abomination2169/New-Years-Theme,v1.0.0,GPLv3
+NoodleExtensions,optional,bsq-ports/NoodleExtensions,v1.6.3,no root LICENSE
+NoPromo,optional,DanTheMan827-BeatSaber/Quest.NoPromo,v0.1.13+1.40.8_7379,no root LICENSE
+Nya,optional,FrozenAlex/Nya-quest,v1.1.8-bs-1.40.8,MIT
+particletuner,optional,kodenamekrak/ParticleTuner,v0.4.7,no root LICENSE
+playlistdownloader,optional,Metalit/PlaylistDownloader,v0.3.1,no root LICENSE
+playlistmanager,optional,Metalit/PlaylistManager,v1.4.1,GPLv3
+PracticeTweaqs,optional,NSGolova/PracticeTweaqs,v0.1.0,MIT
+qbeatsaberplus-gametweaker,optional,hardcpp/QBeatSaberPlus-GameTweaker,v6.4.5,MIT
+qbeatsaberplus-menumusic,optional,hardcpp/QBeatSaberPlus-MenuMusic,v6.4.5,MIT
+qbeatsaberplus-multiplayer,optional,hardcpp/QBeatSaberPlus-Multiplayer-Download,v6.4.5,no root LICENSE
+qbeatsaberplus-notetweaker,optional,hardcpp/QBeatSaberPlus-NoteTweaker,v6.4.1,MIT
+qounters++,optional,Metalit/Qounters,v1.1.5,no root LICENSE
+QuestSounds,optional,EnderdracheLP/QuestSounds,1.5.4,no root LICENSE
+quickrestart,optional,ethanp4/quick-restart,v1.0.2,no root LICENSE
+qustommenu,optional,FrozenAlex/QustomMenu,v1.0.3,no root LICENSE
+RandomSongPicker,optional,Tatenshi/RandomSongPicker,v0.4.0,GPLv3
+RecentlyPlayed,optional,Tatenshi/RecentlyPlayed,v1.0.0,GPLv3
+redbar,optional,vcmikuu/Red-bar,v1.19.0,no root LICENSE
+replay,optional,Metalit/Replay,v0.5.2,no root LICENSE
+scorepercentage,optional,Royston1999/ScorePercentage-Quest,v3.3.4,no root LICENSE
+scoresaber,optional,ScoreSaber/quest-mod,v3.5.6,MIT
+simplesabers,optional,RusJJ/BSQ_SimpleSabers,v0.1.3,no root LICENSE
+skillissuecrasher,optional,RainzDev/SkillIssueCrasher,v0.1.0,no root LICENSE
+slicedetails,optional,Royston1999/SliceDetails-Quest,v2.1.3,no root LICENSE
+smoothedcontroller,optional,FrozenAlex/SmoothedController,v1.7.4,GPLv3
+snipefeed,optional,NotNic182/SnipeFeed,BS-1.40.8-v3.4.0,no root LICENSE
+songchartvisualizer,optional,kodenamekrak/SongChartVisualizer,v1.1.3,no root LICENSE
+spotify-search,optional,TychoTheTaco/Beat-Saber-Spotify-Search,v1.2.1,no root LICENSE
+SqoreToggler,optional,CGray1234/SqoreToggler,v0.7.0,no root LICENSE
+studiosync,optional,Spanky3651/Studio-Sync,0.9.3,no root LICENSE
+thanksgiving,optional,QuestPackageManager/bsqmods,mod-mirror-2,no root LICENSE
+Play3rdPer,optional,Epic17plyz/3rd-Person-Mod,0.14.8,no root LICENSE
+too-many-fireworks,optional,CatsaCode/TooManyFireworks,v1.2.5,no root LICENSE
+transitions,optional,Metalit/Transitions,v1.2.3,no root LICENSE
+transparency,optional,Lazycoder744/Transparency,release,MIT
+tricksaberlite,optional,vcmikuu/TrickSaber-Lite,v0.1.1,no root LICENSE
