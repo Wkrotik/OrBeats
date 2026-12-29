@@ -2,6 +2,80 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.23.6
+
+- No changes. The same version as the app.
+
+## 0.23.5
+
+- Crashes were still not caught in 0.23.4: the function for it was looked for in the wrong place. The log now says at the start where it was found.
+
+## 0.23.4
+
+- When the game crashes, OrBeats closes it and says so, with the last mod that was involved. The PS4's own error screen could stay there until the console was restarted.
+- `logs/crash.txt` says where the game crashed: the address, the registers and the callers as module and offset.
+- Hooks can now be set on very short functions. HitsoundTweaqs and HitScoreVisualizer were turned off because of two of them.
+
+## 0.23.3
+
+- Removed the crash record of 0.23.2. The PS4 does not offer games the function that it needs, so it never wrote anything.
+
+## 0.23.2
+
+- When the game crashes, `logs/crash.txt` says where: the address, the registers and the callers as module and offset. The PS4 keeps nothing like it that a player could send. After that the game ends as before. A crash of the graphics chip leaves no such file.
+
+## 0.23.1
+
+- No changes. The same version as the app.
+
+## 0.23.0
+
+- The plugin no longer reads, checks or adds songs. That code moved, unchanged in what it does, to the SongCore mod 2.0.0. Without it only the game's own songs are there.
+- The page left of the main menu and the custom models are mods, too: Mod Settings 1.0.1 and Custom Models 1.0.0. By itself the plugin changes nothing that a player sees. It finds, checks and starts mods, keeps their options and writes the logs.
+- New for mods in `orbeats_mod.h`: `struct orb_songs`, which the mod that adds songs exports. `option_read`, `option_write`, `rows`, `defaults`, `preset` and `choose_preset` for reading and changing options, `ORB_HAS` to ask for them, `ORB_DEFAULTS` for rows of one's own, and `ORB_ORDER` for a mod that has to start earlier or later.
+- Room for 64 mods and 512 hooked functions instead of 32 and 128. With all 36 mods of the catalog installed, the last ones were left out.
+- Removed: `settings.json` with its switches. The tab for your songs is an option of SongCore.
+
+## 0.22.0
+
+- Shared version for the app. No change in the plugin.
+
+## 0.21.0
+
+- Custom Models → Note & saber colours → Low bloom keeps live hand hues on bright solid surfaces and limits bloom. Authored transparent effects are unchanged.
+- Use the exact overwritten length for a final conditional branch. This handles Bail Out’s recorded PS4 2.04 entry without accepting jumps into overwritten code.
+
+## 0.20.0
+
+- Shared version for Manager's PlaylistCore imports. Quest playlists use the existing verified PS4 pack format.
+
+## 0.19.0
+
+- Shared version for Manager's Quest model imports. These use the existing BSM runtime; no new game hooks.
+
+## 0.18.0
+
+- Shared version for Manager's first-run and capability checks. Feature extraction is not yet complete.
+
+## 0.17.0
+
+- Shared version with Manager's Quest SongCore import. The native song loader, publication guards and mod ABI are unchanged.
+
+## 0.16.0
+
+- Shared release with Manager's dependency and installation checks. No mod ABI or runtime startup-order change.
+
+## 0.15.0
+
+- Record Unity main-thread errors, assertions and exceptions without Developer Tools. Limit to 64 entries per session, truncate messages and stack traces, and suppress consecutive duplicates. Keep only the current and previous game logs.
+
+## 0.14.0
+
+- Start map extensions before Custom models so they can validate the game's note visuals. Chain the note handler only when a map engine installed it during startup.
+- Support more relative loads, addresses, calls and conditional branches in mod entry points. Log unsupported entries for diagnosis.
+- Custom models: limit white washout and bloom on hand-coloured surfaces, with Original, Vivid and Soft alternatives to Balanced.
+- Page through mods 12 at a time. Performance 1.1 gets a preset menu and separate Custom settings with remembered resolution. Clarify the rear T trigger for TrickSaber.
+
 ## 0.13.0
 
 - Preserve authored accents when applying hand colours. Limit overbright note tints without shifting hue, and keep faint glow separate from surface shading.

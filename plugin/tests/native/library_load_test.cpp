@@ -15,7 +15,7 @@ static int sceKernelClose(int fd){assert(fd==0);++closes;return 0;}
 static void* mapped=NULL;static size_t mapped_size=0;
 static int sceKernelMmap(void*,size_t n,int,int,int,int64_t,void** out){assert(!mapped);if(mode==4)return -12;mapped_size=n;return *out=mapped=malloc(n),0;}
 static int sceKernelMunmap(void* p,size_t n){assert(p&&p==mapped&&n==mapped_size);free(p);mapped=NULL;return 0;}
-#include "extracted.h"  // WholeFile and additive_load_library from src/main.cpp
+#include "extracted.h"  // WholeFile and additive_load_library from SongCore's songs.cpp
 int main(int argc,char** argv){assert(argc==2);FILE* f=fopen(argv[1],"rb");assert(f);
  static unsigned char b[BsdAdditive::kLibraryMaxBytes+1];size_t n=fread(b,1,sizeof(b),f);fclose(f);file.assign(b,b+n);
  mode=0;assert(additive_load_library()==1&&g_library.count==3&&closes==1);

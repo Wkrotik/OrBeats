@@ -1,6 +1,6 @@
 // Reads model files with the mod's own reader, then every shortened version and thousands of damaged ones.
 // Usage: bsm-test file.bsm [more.bsm ...]
-#include "../../addons/model_color.h"
+#include "model_color.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +30,23 @@ static void check_colors(void) {
     assert(fabsf(c.r - 0.7f) < 1e-6f && fabsf(c.g - 0.3f) < 1e-6f && c.b == 0);
     c = shader_tint(&m, hand_tint(&m, blue));
     assert(c.a == 0.05f && fabsf(c.b * c.a - 0.3f) < 1e-6f);
+    // Bliss uses 60% fixed white; its two hands must remain distinct.
+    struct bsm_mat white = { BSM_GLOW, -1, 1 | (153u << BSM_FIXED_SHIFT), 0, 1, { 1, 1, 1, 0 } };
+    c = model_shader_tint(&white, red, BALANCED_TONE);
+    assert(fabsf(c.g * c.a - 0.25f) < 1e-6f && c.a == 0.45f && fabsf(c.r * c.a - 1) < 1e-6f);
+    c = model_shader_tint(&white, blue, VIVID_TONE);
+    assert(fabsf(c.b * c.a - 1) < 1e-6f && c.b == 4 * c.r);
+    c = model_shader_tint(&white, red, ORIGINAL_TONE);
+    assert(c.g == 0.6f && c.a == 1);
+    c = model_shader_tint(&white, red, SOFT_TONE);
+    assert(c.a == 0.15f && fabsf(c.r * c.a - 0.7f) < 1e-6f);
+    c = model_shader_tint(&white, (struct color){4, 1, 0, 1}, LOW_BLOOM_TONE);
+    assert(c.a == .05f && fabsf(c.r * c.a - .8f) < 1e-6f && c.r == 4*c.g && !c.b);
+    c = model_shader_tint(&white, (struct color){0, 0, 0, 1}, LOW_BLOOM_TONE);
+    assert(!c.r && !c.g && !c.b);
     m.kind = BSM_BLEND;
+    c = model_shader_tint(&m, red, LOW_BLOOM_TONE);
+    assert(fabsf(c.g - .3f) < 1e-6f && c.a == .3f);
     assert(shader_tint(&m, hand_tint(&m, red)).a == 0.3f);
 }
 

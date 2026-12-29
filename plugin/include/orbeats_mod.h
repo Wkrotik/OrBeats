@@ -27,7 +27,16 @@ struct orb_api {
     // the hook of another mod. Only in start().
     bool (*hook)(const char *cls, const char *name, unsigned arguments, void *hook, void **original);
     void *(*runtime)(const char *name);                            // A function of the IL2CPP runtime, such as "il2cpp_string_new".
+    // Since 0.23.0. Small files in ORB_CHOSEN, separate for each PS4 profile. Read gives the player's own, or else the shared one.
+    bool (*option_read)(const char *name, char *out, size_t size);
+    void (*option_write)(const char *name, const char *text);
+    // Since 0.23.0, for the one mod that shows the options of all others.
+    const void *(*rows)(int i);                                    // A struct bs_settings (orbeats_files.h) for each running mod with ORB_SWITCH or ORB_CHOICE. NULL after the last one.
+    bool (*defaults)(const void *rows, bool apply);                // Whether these rows can go back to their defaults, and does it.
+    int (*preset)(const void *rows);                               // The first row is a list of presets: which one is chosen, the last one shows the other rows. Otherwise -1.
+    void (*choose_preset)(int index);
 };
+#define ORB_HAS(member) (orb->size >= offsetof(struct orb_api, member) + sizeof(orb->member))
 
 // ---- Options. OrBeats shows them on its Mods page in the game and saves them. A change counts at once.
 struct orb_option {
@@ -47,6 +56,21 @@ struct orb_option {
 #define MAP_MODS_MARK "map-mods-1"
 enum { MAP_NOODLE = 1, MAP_MAPPING = 2, MAP_CHROMA = 4 };  // As in the song list.
 struct map_mods { char mark[16]; volatile unsigned works; void (*allow)(unsigned which); };  // works: which ones, in the mod that runs the code; otherwise 0
+
+// ---- The mod that adds songs of its own to the game. Only one can: SongCore. `early` is called before the game runs, before start() and without `orb`;
+// `loaded` on the game's thread, after start(), each time the game has loaded its song list. works: as in struct map_mods.
+#define ORB_SONGS_SYMBOL "orbeats_songs_v1"
+#define ORB_SONGS_MARK "orbeats-songs-1"
+struct orb_songs { char mark[16]; void (*early)(void (*log)(const char *line)); void (*loaded)(void *model, unsigned works); };
+
+// ---- For a mod with rows of its own (struct bs_settings): puts back their defaults.
+#define ORB_DEFAULTS_SYMBOL "orbeats_defaults_v1"
+#define ORB_DEFAULTS(function) __attribute__((visibility("default"))) void (*const orbeats_defaults_v1)(void) = function;
+
+// ---- Mods start in the order GoldHEN loaded them, after the ones for maps. A mod that others build on asks to be earlier: the lowest number is first, the
+// usual one is 0. Of two mods that hook the same method, the later one is called first and calls the other as the original.
+#define ORB_ORDER_SYMBOL "orbeats_order_v1"
+#define ORB_ORDER(number) __attribute__((visibility("default"))) const int orbeats_order_v1 = number;
 
 // ---- The mod
 #ifndef ORB_LOADED  // For the rare mod that must act before the game starts: what to do as soon as GoldHEN has loaded it. `orb` is not there yet.

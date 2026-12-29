@@ -30,13 +30,21 @@
 
 // The mods from the mod repository, under other names than in their own modules.
 extern "C" {
-extern const orb_mod mod_replays_orbeats_mod_v1, mod_tv_camera_orbeats_mod_v1, mod_leaderboards_orbeats_mod_v1;
-extern char bsmod_settings_v3[];
+extern const orb_mod mod_settings_orbeats_mod_v1, mod_models_orbeats_mod_v1, mod_replays_orbeats_mod_v1, mod_tv_camera_orbeats_mod_v1, mod_leaderboards_orbeats_mod_v1, mod_songs_orbeats_mod_v1;
+extern char mod_tv_camera_bsmod_settings_v3[], mod_models_bsmod_settings_v3[];
+extern void (*const mod_models_orbeats_defaults_v1)();
+extern const int mod_models_orbeats_order_v1;
+extern const orb_songs mod_songs_orbeats_songs_v1;
+// The songs themselves have tests of their own.
+static int listsOfSongs;
+void songs_early(void (*)(const char*)) {}
+void songs_loaded(void*, unsigned) { ++listsOfSongs; }
+void songs_remove() {}
 int mod_replays_module_start(size_t, const void*), mod_tv_camera_module_start(size_t, const void*), mod_leaderboards_module_start(size_t, const void*);
 }
 
 using std::string;
-#define need(x) ((x) ? (void)0 : (dumpLog(), fprintf(stderr, "line %d: %s\n", __LINE__, #x), abort()))
+#define need(x) ((x) ? (void)0 : (dumpLog(), fprintf(stderr, "%s\nline %d: %s\n", told.c_str(), __LINE__, #x), abort()))
 static string logText, told;
 static void dumpLog() { fputs(logText.c_str(), stderr); }
 
@@ -60,7 +68,7 @@ struct Native {  // Unity's half of an object.
     Q rot{0, 0, 0, 1};
 };
 struct Object { Class* cls; void* monitor; Native* native; };
-static const size_t SIZE = 0x1000;
+static const size_t SIZE = 0x2000;
 struct Text { Class* cls; void* monitor; int length; char16_t chars[1]; };
 struct Array { Class* cls; void *monitor, *bounds; uint64_t length; char items[1]; };
 template <class T> static T& at(void* o, int offset) { return *reinterpret_cast<T*>(static_cast<char*>(o) + offset); }
@@ -236,9 +244,52 @@ template <class... A> static void call(const char* c, const char* name, A... a) 
 }
 static void alive(Object* o) { n(o); }
 static Object* mainCamera;
+// The game's own avatar: a task that is done some frames later, clothes, and where the head and the hands are.
+static struct { Object *task, *data; int left, asked, worn; bool fails; V3 head; } avatar;
+static Object* new_avatar() {
+    const char *V = "BeatSaber.BeatAvatarSDK.BeatAvatarVisualController", *P = "BeatSaber.BeatAvatarSDK.BeatAvatarPoseController";
+    Object *go = make("BeatAvatar"), *head = make("Head", go), *is = add(go, "BeatSaber.BeatAvatarAdapter.BeatAvatar"), *pose = add(go, P);
+    make("Glasses", head), make("Body", go), make("LeftHand", go), make("RightHand", go);
+    at<Object*>(pose, field(P, "_headTransform")) = tr(head);
+    at<Object*>(is, field(is->cls, "_avatarVisualController")) = add(go, V), at<Object*>(is, field(is->cls, "_avatarPoseController")) = pose;
+    return is;
+}
+static void avatar_loads() {  // Once per frame.
+    if (!avatar.task || --avatar.left) return;
+    at<int>(avatar.task, field(avatar.task->cls, "m_stateFlags")) |= avatar.fails ? 0x200000 : 0x1000000;
+    if (!avatar.fails) at<Object*>(avatar.task, field(avatar.task->cls, "m_result")) = new_avatar();
+    avatar.task = nullptr;
+}
+static int forwardedLogs;
+static bool unityLogging;
 static int frame = 1, pressed = 0, originals = 0;  // originals: calls that reached the game
 static float delta = 1 / 60.f;
 static void original() { ++originals; }
+
+static void make_avatars() {
+    const char *S = "BeatSaber.BeatAvatarAdapter.BeatAvatarSystem", *V = "BeatSaber.BeatAvatarSDK.BeatAvatarVisualController";
+    def(S, "InstantiateAvatar", 3, [](Object* system, int context, int, Object* container) {
+        need(context == 2 && container == at<Object*>(system, field(system->cls, "_container")) && container && !avatar.task);
+        ++avatar.asked, avatar.left = 4;
+        return avatar.task = new_object(cls("Task`1"));
+    });
+    def(V, "UpdateAvatarVisual", 1, [](Object* v, Object* data) { alive(v), need(data == avatar.data && at<Object*>(v, field(v->cls, "_avatarPartsModel"))), ++avatar.worn; });
+    def("BeatSaber.BeatAvatarSDK.BeatAvatarPoseController", "UpdateTransforms", 6, [](Object* p, V3 head, V3 left, V3 right, Q a, Q b, Q c) {
+        Object* go = n(p).go;
+        avatar.head = head;
+        place(tr(child(go, "Head")), head, a), place(tr(child(go, "LeftHand")), left, b), place(tr(child(go, "RightHand")), right, c);
+    });
+}
+static Object* avatars() {  // The collection in the main menu. It lives as long as the game.
+    static Object* once;
+    if (once) return once;
+    Object *all = new_object(cls("BeatSaber.AvatarCore.AvatarSystemCollection")), *system = new_object(cls("BeatSaber.BeatAvatarAdapter.BeatAvatarSystem")), *model = new_object(cls("BeatSaber.BeatAvatarSDK.AvatarDataModel"));
+    at<Object*>(all, field(all->cls, "_fallbackAvatarSystem")) = system;
+    at<Object*>(system, field(system->cls, "_container")) = new_object(cls("Zenject.DiContainer")), at<Object*>(system, field(system->cls, "_avatarDataModel")) = model;
+    at<Object*>(model, field(model->cls, "_avatarPartsModel")) = new_object(cls("BeatSaber.BeatAvatarSDK.AvatarPartsModel"));
+    at<Object*>(model, field(model->cls, "_avatarData")) = avatar.data = new_object(cls("BeatSaber.BeatAvatarSDK.AvatarData"));
+    return once = all;
+}
 
 static void make_unity() {
     const char *O = "UnityEngine.Object", *G = "UnityEngine.GameObject", *C = "UnityEngine.Component", *T = "UnityEngine.Transform", *M = "UnityEngine.Material", *H = "UnityEngine.Mesh",
@@ -251,13 +302,19 @@ static void make_unity() {
     def("UnityEngine.Resources", "FindObjectsOfTypeAll", 1, [](Class* type) { return find(nullptr, type); });
     def("UnityEngine.Shader", "PropertyToID", 1, [](Text* t) { return int(std::hash<string>()(str(t)) & 0xffff); });
     def(M, "CreateWithShader", 2, [](Object* o, Object* shader) { alive(shader), born(o, "material"); });
+    def(M, "CreateWithMaterial", 2, [](Object* o, Object* from) { alive(from), born(o, "copy of " + n(from).name); });
     def(M, "set_shaderKeywords", 1, [](Object* o, Array* a) { alive(o); for (size_t i = 0; i < a->length; ++i) need(items(a)[i]); });
     def(M, "set_renderQueue", 1, [](Object* o, int) { alive(o); });
-    def(M, "set_color", 1, [](Object* o, Color c) { alive(o), need(std::isfinite(c.r + c.g + c.b + c.a)); });
+    def(M, "set_color", 1, [](Object* o, Color c) { alive(o), need(n(o).name.find("DarkEnvironment") == string::npos), need(std::isfinite(c.r + c.g + c.b + c.a)); });
     def(M, "SetFloatImpl", 2, [](Object* o, int, float v) { alive(o), need(std::isfinite(v)); });
     def(M, "SetTextureImpl", 2, [](Object* o, int, Object* t) { alive(o), alive(t); });
     def("UnityEngine.Texture2D", ".ctor", 2, [](Object* o, int, int) { born(o, "texture"); });
     def("UnityEngine.Texture2D", "get_whiteTexture", 0, []() { static Object* white = born(new_object(cls("UnityEngine.Texture2D")), "white"); return white; });
+    def("UnityEngine.Texture", "set_wrapMode", 1, [](Object* o, int) { alive(o); });
+    def("UnityEngine.UI.Image", "set_sprite", 1, [](Object* o, Object* sprite) { alive(o), alive(sprite), n(o).material = sprite; });
+    def("UnityEngine.UI.Graphic", "set_color", 1, [](Object* o, Color) { alive(o); });
+    def("UnityEngine.ScriptableObject", "CreateScriptableObjectInstanceFromType", 2, [](Class* type, bool) { return born(new_object(type), "made"); });
+    def(T, "SetAsLastSibling", 0, [](Object* t) { alive(t); });
     def("UnityEngine.Texture", "set_anisoLevel", 1, [](Object* o, int level) { alive(o), need(level >= 1 && level <= 16); });
     def("UnityEngine.ImageConversion", "LoadImage", 2, [](Object* o, Array* png) { return alive(o), png->length > 0; });
     def(H, ".ctor", 0, [](Object* o) { born(o, "mesh"); });
@@ -266,7 +323,7 @@ static void make_unity() {
     def(H, "set_triangles", 1, [](Object* o, Array* a) { need(a->length % 3 == 0); for (size_t i = 0; i < a->length; ++i) need(items<unsigned>(a)[i] < unsigned(n(o).vertices)); });
     def(H, "set_bindposes", 1, [](Object* o, Array* a) { alive(o), need(a->length == 19); });
     def(H, "set_bounds_Injected", 1, [](Object* o, float* v) { alive(o), need(v[3] > 0); });
-    for (const char* name : {"RecalculateBounds", "MarkDynamic"}) def(H, name, 0, alive);
+    for (const char* name : {"RecalculateBounds", "RecalculateNormals", "MarkDynamic"}) def(H, name, 0, alive);
     def("UnityEngine.MeshFilter", "get_sharedMesh", 0, [](Object* o) { return n(o).material; });
     def("UnityEngine.MeshFilter", "set_sharedMesh", 1, [](Object* o, Object* mesh) { if (mesh) alive(mesh); n(o).material = mesh; });
     def("UnityEngine.Renderer", "set_enabled", 1, [](Object* o, bool on) { n(o).enabled = on; });
@@ -322,7 +379,7 @@ static void make_unity() {
     def("UnityEngine.UI.Button", "Press", 0, [](Object* o) { alive(o), ++pressed; });
     def("UnityEngine.UI.Toggle", "SetIsOnWithoutNotify", 1, [](Object* o, bool on) { n(o).enabled = on; });
     def(W, "set_text", 1, [](Object* o, Text* t) { need(t), n(o).text = str(t); });
-    for (const char* name : {"set_enableAutoSizing", "set_enableWordWrapping", "set_overflowMode"}) def(W, name, 1, [](Object* o, int) { alive(o); });
+    for (const char* name : {"set_enableAutoSizing", "set_enableWordWrapping", "set_overflowMode", "set_alignment", "set_richText"}) def(W, name, 1, [](Object* o, int) { alive(o); });
     for (const char* name : {"set_fontSizeMin", "set_fontSizeMax"}) def(W, name, 1, [](Object* o, float) { alive(o); });
 }
 static Object *leftScreen, *hookedSetup;
@@ -359,6 +416,16 @@ static void make_game() {
     def("StandardLevelScenesTransitionSetupDataSO", "InitAndSetupScenes", 3, [](Object*, Object* settings, void*, bool) { hookedSetup = settings; });
     def("UnityEngine.UI.Button", "OnPointerClick", 1, [](Object* o, void*) { alive(o); });
     def("StandardLevelDetailView", "RefreshContent", 0, [](Object* o) { alive(o); });
+    def("TMPro.TMP_Text", "set_color", 1, [](Object* o, Color) { alive(o); });
+    def("BeatmapLevel", "GetEnvironmentName", 2, [](Object* level, Object* mode, int) { return need(level), alive(mode), new_text("BigMirrorEnvironment"); });
+    def("BeatmapCharacteristicCollection", "GetBeatmapCharacteristicBySerializedName", 1, [](Object*, Text* name) -> Object* { return need(name), nullptr; });
+    def("StandardLevelDetailView", "SetContent", 6, [](Object* o, void*, int, void*, int, void*, void*) { alive(o); });
+    def("StandardLevelDetailView", "HandleBeatmapCharacteristicSegmentedControlControllerDidSelectBeatmapCharacteristic", 2, [](Object* o, void*, void*) { alive(o); });
+    def("HMUI.TextSegmentedControl", "SetTexts", 2, [](Object* o, void*, void*) { alive(o); });
+    cls("SaberManager")->nested = {cls("SaberManager/InitData")};
+    def("GameplayCoreInstaller", "InstallBindings", 0, [](Object*) {});
+    def("SaberManager", "Start", 0, [](Object* o) { alive(o); });
+    def("BeatLineManager", "HandleNoteWasSpawned", 1, [](Object*, Object*) {});
     cls("SimpleDialogPromptViewController")->nested = {cls("SimpleDialogPromptViewController/<>c__DisplayClass5_0")};
 }
 
@@ -385,6 +452,11 @@ static void* symbol(const char* name) {
         set("method_is_generic", [](Method*) { return false; });
         set("class_get_field_from_name", [](Class* c, const char* name) { return reinterpret_cast<void*>(size_t(field(c, name))); });
         set("class_get_method_from_name", [](Class* c, const char* name, int argc) -> Method* { for (auto& m : c->methods) if (m->name == name && m->argc == argc) return m.get(); return nullptr; });
+        set("runtime_invoke", [](Method* m, Object* self, void** with, void** thrown) -> void* {
+            need(self && !*thrown);
+            if (m->argc == 1) return reinterpret_cast<void* (*)(Object*, void*, Method*)>(m->code)(self, with[0], m);
+            return need(m->argc == 3), reinterpret_cast<void* (*)(Object*, int, int, void*, Method*)>(m->code)(self, *static_cast<int*>(with[0]), *static_cast<int*>(with[1]), with[2], m);
+        });
         set("field_get_offset", [](void* f) { return reinterpret_cast<size_t>(f); });
         set("class_instance_size", [](Class*) { return int(SIZE); });
         set("string_new", [](const char* s) { return new_text(s); });
@@ -423,7 +495,27 @@ static unsigned char* engine;
 static int profile() { return getenv("ORBEATS_PLAYER") ? atoi(getenv("ORBEATS_PLAYER")) : 0; }
 static const size_t ENGINE = 0x700000;
 // A mod with nonzero defaults, including a switch. The page order differs from the load order.
-static bool testDefaults;
+static bool testDefaults, testPicker, testMapOrder, testSongs;
+static const orb_api* mapApi;
+static map_mods engineStatus = {MAP_MODS_MARK, 0, nullptr};
+static void* originalNote;
+static int mapNotes, otherSabers;
+static void other_saber(Object*, Object*, Object*, Color, Method*) { ++otherSabers; }  // Of a plugin that is not a mod of OrBeats.
+static void mapNote(Object* visuals, Object* controller, Method* m) {
+    ++mapNotes;
+    reinterpret_cast<void (*)(Object*, Object*, Method*)>(originalNote)(visuals, controller, m);
+}
+static orb_mod mapTest = {ORB_MOD_MARK, "map-test", "Map test", "1", [] {
+    // Simulate the map engine's original-code check and its shared note entry.
+    if (memcmp(method("ColorNoteVisuals", "HandleNoteControllerDidInit")->code, "\x55\x48", 2)) return false;
+    if (!mapApi->hook("ColorNoteVisuals", "HandleNoteControllerDidInit", 1, reinterpret_cast<void*>(mapNote), &originalNote)) return false;
+    engineStatus.works = MAP_CHROMA;
+    return true;
+}, &mapApi, {}};
+ORB_CHOICE(resolution, "Preset / resolution", 0, "Custom 100%", "Custom 90%", "Custom 80%", "Custom 70%", "Custom 60%", "Custom 110%", "Custom 120%", "Game default", "Balanced", "Performance")
+static const orb_api* perfApi;
+static orb_mod perf = {ORB_MOD_MARK, "performance", "Performance", "1.1.0", [] { return true; }, &perfApi, {&resolution}};
+static orb_mod extra[12];
 static const orb_api* sampleApi;
 ORB_SWITCH(enabled, "Enabled", true)
 ORB_CHOICE(scale, "Scale", 1, "Small", "Medium", "Large")
@@ -463,14 +555,32 @@ int sceKernelUnlink(const char* path) { return sce(unlink(where(path).c_str()));
 int sceKernelMmap(void*, size_t n, int protection, int, int, int64_t, void** out) { return *out = mmap(nullptr, n, protection, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *out == MAP_FAILED ? -1 : 0; }
 int sceKernelMunmap(void* at, size_t n) { return munmap(at, n); }
 int sceKernelMprotect(const void*, size_t, int) { return 0; }
+OrbisPthread scePthreadSelf() { return pthread_self(); }
+int32_t sceKernelIsStack(void*, void**, void**) { return -1; }
 int sceKernelGetModuleList(OrbisKernelModule* out, size_t, size_t* count) { return out[0] = 1, out[1] = 100, *count = 2, 0; }
 int sceKernelGetModuleInfo(OrbisKernelModule module, OrbisKernelModuleInfo* info) { return strcpy(info->name, module == 100 ? "Il2CppUserAssemblies.prx" : "eboot.bin"), info->segmentInfo[0] = {engine, uint32_t(ENGINE), 5}, 0; }
 int sceKernelDlsym(OrbisKernelModule module, const char* name, void** out) {
+    if (testMapOrder && module == 104) {
+        if (!strcmp(name, ORB_MOD_SYMBOL)) return *out = &mapTest, 0;
+        if (!strcmp(name, MAP_MODS_SYMBOL)) return *out = &engineStatus, 0;
+    }
+    if (testPicker && !strcmp(name, ORB_MOD_SYMBOL)) {
+        if (module == 104) return *out = &perf, 0;
+        if (module >= 105 && module < 117) return *out = &extra[module - 105], 0;
+    }
     if (testDefaults && module == 104 && !strcmp(name, ORB_MOD_SYMBOL)) return *out = &sample, 0;
     if (module >= 101 && module <= 103) {  // The mods, each a module of its own.
         if (!strcmp(name, "orbeats_mod_v1")) return *out = const_cast<orb_mod*>(module == 101 ? &mod_replays_orbeats_mod_v1 : module == 102 ? &mod_tv_camera_orbeats_mod_v1 : &mod_leaderboards_orbeats_mod_v1), 0;
-        return module == 102 && !strcmp(name, "bsmod_settings_v3") ? *out = &bsmod_settings_v3, 0 : -1;
+        return module == 102 && !strcmp(name, "bsmod_settings_v3") ? *out = mod_tv_camera_bsmod_settings_v3, 0 : -1;
     }
+    if (module == 118 && !strcmp(name, ORB_MOD_SYMBOL)) return *out = const_cast<orb_mod*>(&mod_settings_orbeats_mod_v1), 0;
+    if (module == 119) {  // Loaded last, but it asks to be started early.
+        if (!strcmp(name, ORB_MOD_SYMBOL)) return *out = const_cast<orb_mod*>(&mod_models_orbeats_mod_v1), 0;
+        if (!strcmp(name, "bsmod_settings_v3")) return *out = mod_models_bsmod_settings_v3, 0;
+        if (!strcmp(name, ORB_DEFAULTS_SYMBOL)) return *out = const_cast<void (**)()>(&mod_models_orbeats_defaults_v1), 0;
+        if (!strcmp(name, ORB_ORDER_SYMBOL)) return *out = const_cast<int*>(&mod_models_orbeats_order_v1), 0;
+    }
+    if (testSongs && module == 120 && !strcmp(name, ORB_MOD_SYMBOL)) return *out = const_cast<orb_mod*>(&mod_songs_orbeats_mod_v1), 0;
     if (module == 9 && !strcmp(name, "sceUserServiceGetInitialUser")) return *out = reinterpret_cast<void*>(+[](int* id) { return profile() ? *id = profile(), 0 : int(0x80960002); }), 0;
     if (module != 100) return -1;
     if (!strcmp(name, "g_SocialScreenEnabled")) return *out = &socialScreen, 0;
@@ -517,7 +627,7 @@ static int number;  // Of the level whose page is open.
 static bool turning = false;  // The next song is a 360 degree one.
 static void set_key(void* at_, int level) {
     static Object* characteristic = nullptr;
-    if (!characteristic) characteristic = new_object(cls("BeatmapCharacteristicSO")), at<Text*>(characteristic, field("BeatmapCharacteristicSO", "_serializedName")) = new_text("Standard");
+    if (!characteristic) characteristic = born(new_object(cls("BeatmapCharacteristicSO")), "Standard"), at<Text*>(characteristic, field("BeatmapCharacteristicSO", "_serializedName")) = new_text("Standard");
     at<bool>(characteristic, field("BeatmapCharacteristicSO", "_containsRotationEvents")) = turning;
     at<Object*>(at_, 0) = characteristic, at<int>(at_, 8) = 3, at<Text*>(at_, 0x10) = new_text("custom/level_" + std::to_string(level));
 }
@@ -526,7 +636,7 @@ static void make_menu() {
     menu.root = make("Menu");
     Object *env = make("MenuEnvironmentManager", menu.root), *own = make("DefaultMenuEnvironment", env);
     add(env, "MenuEnvironmentManager");
-    for (const char* name : {"BasicMenuGround", "Notes", "PileOfNotes", "Hidden"}) n(make(name, own)).active = strcmp(name, "Hidden") != 0;
+    for (const char* name : {"BasicMenuGround", "MenuFogRing", "Notes", "PileOfNotes", "Hidden", "Logo"}) n(make(name, own)).active = strcmp(name, "Hidden") != 0;
     menu.lights = lights_in(menu.root);
     for (int hand = 0; hand < 2; ++hand) {
         Object *go = make(hand ? "ControllerRight" : "ControllerLeft", menu.root), *handle = make("MenuHandle", go), *glow = add(make("Glow", handle), "SetSaberGlowColor");
@@ -543,6 +653,7 @@ static void make_menu() {
     at<Array*>(prompt, field(PROMPT, "_buttons")) = buttons;
     menu.flow = add(make("Flow", menu.root), "MainFlowCoordinator");
     at<Object*>(menu.flow, field("MainFlowCoordinator", "_simpleDialogPromptViewController")) = prompt;
+    at<Object*>(menu.flow, field("MainFlowCoordinator", "_avatarSystemCollection")) = avatars();
     at<Object*>(menu.flow, field("MainFlowCoordinator", "_mainMenuViewController")) = menu.mainView = add(make("MainMenu", screens), "MainMenuViewController");
     // Two rows of the game's settings.
     Object *row = make("AntialiasingLevel", screens), *name = make("NameText", row), *picker = make("Picker", row), *step = add(picker, "StepValuePicker");
@@ -557,6 +668,10 @@ static void make_menu() {
     menu.view = add(page, VIEW);
     at<Object*>(menu.view, field(VIEW, "_actionButton")) = button(page, "ActionButton", "PLAY");
     at<Object*>(menu.view, field(VIEW, "_practiceButton")) = button(page, "PracticeButton", "PRACTICE");
+    at<Object*>(menu.view, field(VIEW, "_favoriteToggle")) = add(make("Favorite", page), "UnityEngine.UI.Toggle");
+    Object *bar = make("LevelBar", page), *author = make("Author", bar);
+    at<Object*>(at<Object*>(menu.view, field(VIEW, "_levelBar")) = add(bar, "LevelBar"), field("LevelBar", "_authorNameText")) = add(author, TMP);
+    at<Object*>(menu.view, field(VIEW, "_beatmapLevel")) = new_object(cls("BeatmapLevel"));
     leftScreen = nullptr;
     call("SmoothCameraController", "Start", menu.camera);
     call("MainFlowCoordinator", "DidActivate", menu.flow, true, true, false);
@@ -613,7 +728,7 @@ static void start_song(int level, bool practice = false) {
     song.results = nullptr;
 }
 static void frame_done() {
-    ++frame, now += 16667;
+    ++frame, now += 16667, avatar_loads();
     for (auto list = std::move(dying); Object* o : list) destroy(o);
     dying.clear();
 }
@@ -666,7 +781,7 @@ static void press(Object* b) {  // A press comes back as the number of the butto
         }
     need(!"the button is connected");
 }
-static string label(Object* go) { return n(items(find(go, cls(TMP)))[0]).text; }
+static string label(Object* go) { Array* words = find(go, cls(TMP)); return words->length ? n(items(words)[0]).text : ""; }
 static void open_mod(const string& title) {
     for (Object* t : n(tr(leftScreen)).children)
         if (Object* b = part(n(t).go, BUTTON); b && label(n(t).go) == title) { press(b), need(n(leftScreen).text == (title == "Back" ? "MODS" : title)); return; }
@@ -714,8 +829,6 @@ static Object* replay_button() {
 static float apart(V3 a, V3 b) { return fabsf(a.x - b.x) + fabsf(a.y - b.y) + fabsf(a.z - b.z); }
 static void say(const char* line) { logText += line, logText += "\n"; }
 
-// The switches of settings.json, which count from the next start on.
-static std::map<string, bool> switches;
 static Object* reset_button() {
     for (Object* t : n(tr(leftScreen)).children)
         if (Object* go = n(t).go; n(go).active && part(go, BUTTON) && label(go) == "Reset to defaults") return part(go, BUTTON);
@@ -725,6 +838,22 @@ static string displayed(const string& name) {
     Object* picker = part(child(row(name), "Picker"), "StepValuePicker");
     return n(at<Object*>(picker, field("StepValuePicker", "_valueText"))).text;
 }
+static void picker_test() {
+    auto click = [](const string& title) {
+        for (Object* t : n(tr(leftScreen)).children)
+            if (Object* go = n(t).go; n(go).active && part(go, BUTTON) && label(go) == title) return press(part(go, BUTTON));
+        need(!"missing visible button");
+    };
+    need(n(leftScreen).text == "MODS   1 / 2");
+    click("Next"), click("zz11"), click("Back"), need(n(leftScreen).text == "MODS   2 / 2");
+    click("Previous"), click("Performance"), click("Preset: Balanced ▼"), click("Custom");
+    need(displayed("Resolution") == "90%" && step("Resolution") == "80%");
+    click("Preset: Custom ▼"), click("Performance"), need(resolution.now == 9);
+    for (Object* t : n(tr(leftScreen)).children)
+        if (Object* go = n(t).go; child(go, "NameText") && label(child(go, "NameText")) == "Resolution") need(!n(go).active);
+    click("Preset: Performance ▼"), click("Custom"), need(resolution.now == 2);
+    press(reset_button()), need(displayed("Resolution") == "100%");
+}
 static void defaults() {
     need(!reset_button());
     open_mod("TV Camera"), need(!reset_button()), open_mod("Back");  // Custom rows have no declared defaults.
@@ -733,33 +862,27 @@ static void defaults() {
     need(enabled.now && scale.now == 1 && displayed("Scale") == "Medium" && n(part(child(row("Enabled"), "Switch"), "HMUI.ToggleWithCallbacks")).enabled);
     need(!flip("Enabled") && step("Scale", -1) == "Small");
     press(reset_button()), need(chosen("mod-sample.txt") == "enabled 1\nscale 1\n"), open_mod("Back");
-    open_mod("Custom models"), need(displayed("Sabers") == "test-fx" && displayed("Character") == "test-body");
+    open_mod("Custom Models"), need(displayed("Sabers") == "test-fx" && displayed("Character") == "test-body");
     need(step("Notes") == "test-notes");
+    need(step("Note & saber colours", -1) == "Soft" && chosen("notes.txt") == "test-notes\nSoft\n");
+    need(step("Note & saber colours", -1) == "Low bloom" && chosen("notes.txt") == "test-notes\nLow bloom\n");
+    need(step("Note & saber colours", 1) == "Soft");
     press(reset_button());
     need(displayed("Notes") == "Default" && chosen("notes.txt") == "\n\n");
-    need(displayed("Sabers") == "Default" && displayed("Character") == "None" && displayed("Stage in the menu") == "As in songs");
+    need(displayed("Sabers") == "Default" && displayed("Character") == "Default" && displayed("Stage in the menu") == "As in songs");
     need(chosen("models.txt") == "\n\n" && chosen("stages.txt") == "\n\n" && chosen("character.txt") == "\n\n");
-    open_mod("Back"), open_mod("Custom songs"), press(reset_button()), need(switches["own_tab"]), open_mod("Back");
+    open_mod("Back");
     need(!reset_button());
     destroy(menu.root), make_menu(), open_mod("Sample");  // Rebuilding the page must not recapture the defaults.
     need(step("Scale") == "Large"), press(reset_button()), need(displayed("Scale") == "Medium");
 }
 static void choices() {
-    for (const auto& [mod, row] : {std::pair{"Custom models", "Sabers"}, {"Custom models", "Stage in songs"}, {"Custom models", "Stage in the menu"}, {"TV Camera", "TV in the menu"},
+    for (const auto& [mod, row] : {std::pair{"Custom Models", "Sabers"}, {"Custom Models", "Stage in songs"}, {"Custom Models", "Stage in the menu"}, {"TV Camera", "TV in the menu"},
                                    {"TV Camera", "TV in songs"}, {"Replays", "Watch replays in"}}) {
         open_mod(mod), printf("%s: %s\n", row, displayed(row).c_str()), step(row);
         open_mod("Back");
     }
 }
-static void check_switches() {  // What the game reads only when it starts. A note is there while the choice differs from what is running.
-    const string note = " <size=75%><color=#FFD42A>from the next start</color></size>";
-    for (const auto& [title, name, key] : {std::tuple{"Custom songs", string("Tab for your songs"), "own_tab"}}) {
-        open_mod(title);
-        need(flip(name) && switches[key] && !flip(name + note) && !switches[key] && flip(name) && !flip(name + note));
-        open_mod("Back");
-    }
-}
-
 static void write(const string& path, const string& data) {
     FILE* f = fopen((root + path).c_str(), "wb");
     need(f && fwrite(data.data(), 1, data.size(), f) == data.size()), fclose(f);
@@ -777,15 +900,49 @@ static string stage_of_song(int level) {
     need(shown == (at_ != string::npos));
     return shown ? logText.substr(at_ + 9, logText.find('\n', at_) - at_ - 9) : "";
 }
-static bool menu_has_stage() { return below(child(child(menu.root, "MenuEnvironmentManager"), "DefaultMenuEnvironment"), "CustomModel"); }
+static Object* menu_part(const char* name) { return child(child(child(menu.root, "MenuEnvironmentManager"), "DefaultMenuEnvironment"), name); }
+// As CustomPlatforms does it, the notes make room for a stage, and the sign stays.
+static bool menu_has_stage() {
+    const bool there = below(child(child(menu.root, "MenuEnvironmentManager"), "DefaultMenuEnvironment"), "CustomModel");
+    need(n(menu_part("Logo")).active && !n(menu_part("Hidden")).active && n(menu_part("Notes")).active == !there && n(menu_part("PileOfNotes")).active == !there);
+    return there;
+}
+// A stage that asks for the game's own dark material in its first one.
+static string dark(string data) {
+    auto number = [&](size_t at) { uint32_t v; return memcpy(&v, &data[at], 4), v; };
+    size_t at = 156;
+    for (uint32_t i = number(12); i--;) at += 4 + (number(at) + 3 & ~3u);
+    data[at + 11] |= 1;
+    return data;
+}
+// The same with a wide floor of that material, which does not move.
+static string dark_floor(string data) {
+    data = dark(data);
+    auto number = [&](size_t at) { uint32_t v; return memcpy(&v, &data[at], 4), v; };
+    size_t at = 156;
+    for (uint32_t i = number(12); i--;) at += 4 + (number(at) + 3 & ~3u);
+    at += 36 * number(16);
+    const size_t first = at;
+    for (uint32_t i = number(20); i--;) at += 16 + 24 * number(at + 8) + 4 * number(at + 12);
+    const uint32_t none = 0xffffffff, zero = 0;
+    const float corner[9] = {-30, 0, -30, 30, 0, 30, 30, 0.5f, -30};
+    memcpy(&data[first + 4], &zero, 4), memset(&data[first + 16], 0, 12 * number(first + 8)), memcpy(&data[first + 16], corner, sizeof(corner));
+    memcpy(&data[at + 4 + 12 + 48], &none, 4);  // No effects, the numbers of parts, two moving parts.
+    return data;
+}
 // As on PC: one stage for songs, one for the menu, one for songs that turn, and maps that ask for one.
 static void stages() {
     const string folder = "/data/orbeats/models/stages/", list = "/data/orbeats/songs/stages.txt";
-    write(folder + "wide.bsm", file(folder + "test.bsm")), write(folder + "asked.bsm", file(folder + "test.bsm"));
+    write(folder + "wide.bsm", dark(file(folder + "test.bsm"))), write(folder + "asked.bsm", file(folder + "test.bsm"));
     mkdir((root + "/data/orbeats/songs").c_str(), 0777);
-    open_mod("Custom models");
+    open_mod("Custom Models");
     need(step("Stage in songs", -1) == "wide" && stage_of_song(1) == "wide" && menu_has_stage());
+    int own = 0;
+    for (Object* o : objects) own += o->native && n(o).material && n(o).material->native && n(n(o).material).name == "copy of DarkEnvironmentSimple";
+    need(own > 0);
+    need(!n(menu_part("BasicMenuGround")).active && !n(menu_part("MenuFogRing")).active);
     need(step("Stage in the menu") == "(Default)" && stage_of_song(1) == "wide" && !menu_has_stage());
+    need(n(menu_part("BasicMenuGround")).active && n(menu_part("MenuFogRing")).active);
     need(step("Stage in the menu", -1) == "As in songs" && step("Stage in the menu", -1) == "wide" && step("Stage in the menu", -1) == "test");
     need(stage_of_song(1) == "wide" && menu_has_stage() && stage_of_song(1) == "wide" && menu_has_stage());  // Its parts are loaded again every time.
     turning = true;
@@ -803,14 +960,57 @@ static void stages() {
          step("Stage in 90 and 360 degree songs", -1) == "As in songs");
     for (const string& name : {folder + "wide.bsm", folder + "asked.bsm", list}) unlink((root + name).c_str());
     open_mod("Back");
+
+    // A wide floor of the game's material stands on the game's own floor, whose glow stays.
+    write(folder + "floor.bsm", dark_floor(file(folder + "test.bsm")));
+    open_mod("Custom Models");
+    need(step("Stage in songs") == "(Random)" && step("Stage in songs") == "floor" && stage_of_song(1) == "floor" && menu_has_stage());
+    need(n(menu_part("BasicMenuGround")).active && n(menu_part("MenuFogRing")).active);
+    need(n(tr(child(child(child(menu.root, "MenuEnvironmentManager"), "DefaultMenuEnvironment"), "CustomModel"))).pos.y == -0.05f);
+    need(step("Stage in songs") == "test" && stage_of_song(1) == "test" && menu_has_stage() && !n(menu_part("MenuFogRing")).active);
+    need(step("Stage in songs", -1) == "floor" && step("Stage in songs", -1) == "(Random)" && step("Stage in songs", -1) == "Default" && stage_of_song(1).empty() && !menu_has_stage());
+    need(n(menu_part("BasicMenuGround")).active && n(menu_part("MenuFogRing")).active);
+    unlink((root + folder + "floor.bsm").c_str());
+    open_mod("Back");
+}
+
+// Without a character of the player's own, the game's avatar is there: loaded by the game, dressed as in its editor, with the head hidden from the headset.
+static void own_avatar() {
+    auto named = [](const string& name) { return std::count_if(objects.begin(), objects.end(), [&](Object* o) { return o->native && n(o).go == o && n(o).name == name; }); };
+    auto it = []() -> Object* { for (Object* o : objects) if (o->native && n(o).name == "CustomCharacter") return child(o, "BeatAvatar"); return nullptr; };
+    auto frames = [](int count) { while (count--) menu_frame(); };
+    auto leave = [] { for (auto all = objects; Object* o : all) if (o->native && n(o).name == "CustomCharacter") destroy(o); };  // The scene goes, with what was made in it.
+    open_mod("Custom Models"), need(step("Character") == "(None)"), frames(10), need(!it() && !named("BeatAvatar"));
+    int asked = avatar.asked, worn = avatar.worn;
+    need(step("Character", -1) == "Default"), frames(2), need(!it()), frames(10);
+    need(it() && named("BeatAvatar") == 1 && avatar.asked == asked + 1 && avatar.worn == worn + 1 && apart(avatar.head, n(tr(n(menu.camera).go)).pos) < 5);
+    need(n(child(it(), "Head")).layer == 3 && n(child(it(), "Body")).layer == 3);
+    need(flip("See your body")), frames(10);
+    need(it() && named("BeatAvatar") == 1 && n(child(it(), "Head")).layer == 3 && n(child(child(it(), "Head"), "Glasses")).layer == 3 && n(child(it(), "Body")).layer == 10 && n(child(it(), "LeftHand")).layer == 10);
+    worn = avatar.worn, at<Object*>(avatar.data, 0x30) = reinterpret_cast<Object*>(new_text("other")), frames(5), need(avatar.worn == worn + 1);
+    need(!flip("See your body"));
+    // Another choice while it still loads: it does not stay behind.
+    frames(1), need(avatar.task && step("Character") == "(None)"), frames(10), need(!it() && !named("BeatAvatar") && !named("CustomCharacter"));
+    need(step("Character", -1) == "Default"), frames(1), need(avatar.task && !flip("See your body") == false), frames(10), need(it() && named("BeatAvatar") == 1 && !flip("See your body"));
+    open_mod("Back");
+    // In a song it is made again and follows the head of the player there.
+    leave(), asked = avatar.asked, start_song(1);
+    for (int i = 0; i < 20; ++i) song_frame();
+    need(it() && avatar.asked == asked + 1 && fabsf(avatar.head.y - 1.7f) < 0.01f);
+    leave(), end_song(0), frames(10), need(it() && named("BeatAvatar") == 1);
+    // The game can't load it: asked once for each scene, and nothing else happens.
+    leave(), avatar.fails = true, asked = avatar.asked, start_song(1);
+    for (int i = 0; i < 40; ++i) song_frame();
+    need(!it() && avatar.asked == asked + 1 && logText.find("no avatar: the game could not load it") != string::npos);
+    end_song(0), frames(20), need(avatar.asked == asked + 2 && !it()), avatar.fails = false;
+    open_mod("Custom Models"), open_mod("Back");
 }
 
 static void one_evening(int level) {
-    check_switches();
     // Everything on the page.
-    open_mod("Custom models");
-    need(step("Sabers") == "test-fx" && step("Stage in songs") == "(Random)" && step("Stage in songs") == "test" && step("Character") == "test-body" && step("Character") == "None" && step("Character", -1) == "test-body" && step("Notes") == "test-notes");
-    need(!flip("See your body") && flip("See your body"));
+    open_mod("Custom Models");
+    need(step("Sabers") == "test-fx" && step("Stage in songs") == "(Random)" && step("Stage in songs") == "test" && step("Character") == "(None)" && step("Character") == "test-body" && step("Character") == "Default" && step("Character", -1) == "test-body" && step("Notes") == "test-notes");
+    need(flip("See your body") && !flip("See your body"));
     need(chosen("models.txt") == "test-fx\ntest\n" && chosen("character.txt") == "test-body\n\n");
     for (int i = 0; i < 10; ++i) menu_frame();
     for (Object* hand : menu.hand) need(child(n(hand).go, "CustomModel") && !n(child(n(hand).go, "MenuHandle")).active);
@@ -839,6 +1039,11 @@ static void one_evening(int level) {
     need(child(env, "CustomModel") && n(child(env, "BasicGameHUD")).active && character());
     end_song(1);
     need(!at<bool>(song.results, field("LevelCompletionResults", "invalidated")));
+    // 200 notes at once: with places for 160 the last ones were the game's own, larger ones.
+    for (int i = 0; i < 10; ++i) menu_frame();
+    noteCount = 200, start_song(level), song_frame();
+    for (const Note& one : pool) init_note(one, one.visuals ? 0 : -1, 1), need(note_shows(one) != "game");
+    end_song(0), noteCount = 12;
     for (int i = 0; i < 10; ++i) menu_frame();
 
     // Failing it later does not replace the finished one. Practising is not recorded.
@@ -865,19 +1070,105 @@ static void one_evening(int level) {
     for (int i = 0; i < 10; ++i) menu_frame();
 
     // Everything back to how the game has it.
-    open_mod("Custom models"), need(step("Notes") == "Default" && step("Sabers") == "Default" && step("Stage in songs") == "Default" && step("Character") == "None"), open_mod("Back");
+    open_mod("Custom Models"), need(step("Notes") == "Default" && step("Sabers") == "Default" && step("Stage in songs") == "Default" && step("Character", -1) == "(None)"), open_mod("Back");
     open_mod("TV Camera"), need(step("TV in songs") == "Headset view" && step("TV in songs") == "First person"), open_mod("Back");
     open_mod("Replays"), need(step("Watch replays in") == "First person"), open_mod("Back");
     for (int i = 0; i < 10; ++i) menu_frame();
     for (Object* hand : menu.hand) need(n(child(n(hand).go, "MenuHandle")).active && !child(n(hand).go, "CustomModel"));
     need(!character());
+    open_mod("Custom Models"), need(step("Character", -1) == "Default"), open_mod("Back");
     call("MainFlowCoordinator", "TopViewControllerWillChange", menu.flow, menu.view, menu.mainView, 0), need(leftScreen);
+}
+
+// What SongCore adds to the page of a song, and the colours and modes that maps bring.
+static void songs() {
+    const string id = "bsd_additive_00112233445566778899aabb", folder = root + "/data/orbeats/songs/" + id + "-media";
+    auto write = [&](const string& name, const string& bytes) { FILE* f = fopen((folder + "/" + name).c_str(), "wb"); need(f), fwrite(bytes.data(), 1, bytes.size(), f), fclose(f); };
+    need(!system(("mkdir -p '" + folder + "'").c_str()));
+    string wishes;
+    for (int i = 0; i < 9; ++i) wishes += (i ? ",\"Hint " : "\"Hint ") + std::to_string(i) + "\"";
+    write("map-info.json", "{\"songcore\":{\"characteristics\":{\"Standard\":{\"difficulties\":{\"Expert\":{\"requirements\":[\"Noodle Extensions\",\"Cinema\"],\"information\":[" + wishes +
+          "],\"colors\":{\"colorLeft\":[1,0.5,0,1]}}}}},\"contributors\":[{\"name\":\"Someone\",\"role\":\"Mapper\",\"icon\":\"icon-0.png\"},{\"name\":\"Other\",\"role\":\"Lights\",\"icon\":\"icon-1.png\"}]}}");
+    write("icon-0.png", string("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x80\0\0\0\x80", 24)), write("icon-1.png", "damaged");
+    mod_songs_orbeats_songs_v1.loaded(nullptr, MAP_NOODLE);
+    need(listsOfSongs == 1);
+    const Method* find_mode = method("BeatmapCharacteristicCollection", "GetBeatmapCharacteristicBySerializedName");
+    auto mode = [&](const char* name) { return reinterpret_cast<Object* (*)(Object*, Text*, const Method*)>(find_mode->code)(nullptr, new_text(name), find_mode); };
+    Object *lawless = mode("Lawless"), *lights = mode("Lightshow");
+    need(lawless && lights && lawless != lights && !mode("Other"));
+    need(str(at<Text*>(lawless, field("BeatmapCharacteristicSO", "_serializedName"))) == "Lawless" && at<Object*>(lights, field("BeatmapCharacteristicSO", "_icon"))->native);
+
+    auto own = [&](int difficulty) {
+        char* key = &at<char>(menu.view, field(VIEW, "<beatmapKey>k__BackingField"));
+        set_key(key, 0), at<int>(key, 8) = difficulty, at<Text*>(key, 0x10) = new_text(id);
+        call(VIEW, "RefreshContent", menu.view);
+    };
+    auto question = [&]() -> Object* {
+        for (Object* t : n(tr(menu.view)).children) if (part(n(t).go, BUTTON) && label(n(t).go) == "?") return n(t).go;
+        return nullptr;
+    };
+    auto panel = [&] { return child(n(menu.view).go, "SongCoreList"); };
+    auto click = [&](Object* go) { need(go && shown(go)), call(BUTTON, "OnPointerClick", part(go, BUTTON), (void*)nullptr); };
+    auto named = [&](const string& name) -> Object* { for (Object* t : n(tr(panel())).children) if (part(n(t).go, BUTTON) && shown(n(t).go) && label(n(t).go) == name) return n(t).go; return nullptr; };
+    auto lines = [&] {
+        std::vector<string> out;
+        for (Object* t : n(tr(panel())).children) if (Object* words = part(n(t).go, TMP); words && shown(n(t).go)) out.push_back(n(words).text.substr(0, n(words).text.find('\n')));
+        return out;
+    };
+    size_t kept = 0;
+    for (int round = 0; round < 6; ++round) {
+        make_menu();
+        open_level(1), need(!question());  // One of the game's songs.
+        own(3), need(question() && shown(question()) && !shown(panel()));
+        need(shown(n(at<Object*>(menu.view, field(VIEW, "_practiceButton"))).go));
+        click(question()), need(shown(panel()));
+        auto l = lines();
+        need(l.size() == 7 && l[0] == "Noodle Extensions" && l[1] == "Cinema" && l[2] == "Someone" && l[3] == "Other" && l[4] == "Note colors <color=#FF8000>FF8000</color>" && l[5] == "Hint 0" && l[6] == "Hint 1");
+        need(named("On") && !named("Off")), click(named("On")), need(named("Off") && !named("On") && chosen("mod-songcore.txt").find("notes 0") != string::npos);
+        click(named("Off")), need(named("On") && chosen("mod-songcore.txt").find("notes 1") != string::npos);
+        click(named("More")), need(lines().size() == 7 && lines()[0] == "Hint 2" && lines()[6] == "Hint 8");
+        click(named("More")), need(lines().size() == 1 && lines()[0] == "Environment"), click(named("More")), need(lines()[0] == "Noodle Extensions");
+        click(named("Close")), need(!shown(panel()));
+        click(question()), own(3), need(!shown(panel()));                  // Another choice on the page closes it.
+        own(1), need(shown(question()));                                   // Its mappers belong to all difficulties.
+        open_level(2), need(!shown(question()));
+        destroy(menu.root);
+        if (round == 2) kept = handles.size();
+    }
+    need(handles.size() == kept);  // Nothing is held longer with every menu.
+
+    // The colours, as the game makes ready for a song.
+    const char* SCENES = "StandardLevelScenesTransitionSetupDataSO";
+    Object *setup = born(new_object(cls(SCENES)), "setup"), *core = new_object(cls("GameplayCoreSceneSetupData")), *base = new_object(cls("ColorScheme"));
+    at<Color>(base, field("ColorScheme", "_saberBColor")) = {0, 0, 1, 1};
+    auto play = [&](const string& level) {
+        char* key = &at<char>(setup, field(SCENES, "<beatmapKey>k__BackingField"));
+        set_key(key, 0), at<Text*>(key, 0x10) = new_text(level);
+        at<Object*>(setup, field(SCENES, "<colorScheme>k__BackingField")) = at<Object*>(core, field("GameplayCoreSceneSetupData", "colorScheme")) = base;
+        at<Object*>(setup, field("LevelScenesTransitionSetupDataSO", "<gameplayCoreSceneSetupData>k__BackingField")) = core;
+        call(SCENES, "InitAndSetupScenes", setup, new_object(cls("PlayerSpecificSettings")), (void*)nullptr, false);
+        return at<Object*>(core, field("GameplayCoreSceneSetupData", "colorScheme"));
+    };
+    Object* scheme = play(id);
+    need(scheme != base && scheme == at<Object*>(setup, field(SCENES, "<colorScheme>k__BackingField")));
+    need(at<Color>(scheme, field("ColorScheme", "_saberAColor")).g == 0.5f && at<Color>(scheme, field("ColorScheme", "_saberBColor")).b == 1 && at<Color>(scheme, field("ColorScheme", "_environmentColor0")).g == 0.5f);
+    need(play("custom/level_1") == base);
 }
 
 int main(int argc, char** argv) {
     need(argc >= 2);
     root = argv[1];
+    testMapOrder = argc > 2 && !strcmp(argv[2], "map-order");
+    testPicker = argc > 2 && !strcmp(argv[2], "picker");
+    if (testPicker) {
+        static char names[12][8];
+        for (int i = 0; i < 12; i++) {
+            snprintf(names[i], sizeof(names[i]), "zz%02d", i);
+            extra[i] = sample, extra[i].id = extra[i].name = names[i];
+        }
+    }
     testDefaults = argc > 2 && !strcmp(argv[2], "defaults");
+    testSongs = argc > 2 && (!strcmp(argv[2], "songcore") || atoi(argv[2]) > 0);
     text = static_cast<unsigned char*>(mmap(nullptr, TEXT + 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     symbol("");
     engine = static_cast<unsigned char*>(mmap(nullptr, ENGINE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
@@ -886,26 +1177,44 @@ int main(int argc, char** argv) {
     if (!other) memcpy(engine + 0x5F89A7, CODE, sizeof CODE);
     unsigned char& openAtStart = engine[0x5F89A7 + sizeof CODE + 0x1000];
     openAtStart = 1;
-    make_unity(), make_game(), make_leaderboard_code();
+    make_unity(), make_avatars(), make_game(), make_leaderboard_code();
+    if (testMapOrder) {
+        def("UnityEngine.Application", "SetLogCallbackDefined", 1, [](bool enabled) { unityLogging = enabled; });
+        def("UnityEngine.Application", "CallLogCallback", 4, [](Text*, Text*, int, bool) { ++forwardedLogs; });
+    }
     std::vector<unsigned char> code(text, text + TEXT);
 
     at<void*>(text, TEXT) = nullptr;
     mod_replays_module_start(0, nullptr), mod_tv_camera_module_start(0, nullptr);
-    usleep(100000);
+    auto wait = [](auto done) { usleep(100000); for (int i = 0; i < 100 && !done(); i++) usleep(50000); };  // Longer on a busy computer.
+    wait([&] { return socialScreen == !other; });
     need(socialScreen == !other && openAtStart == 1);  // The engine reads both now.
     at<void*>(text, TEXT) = text;
-    usleep(100000);
+    wait([&] { return openAtStart == other; });
     need(openAtStart == other);
 
-    born(new_object(cls("UnityEngine.Material")), "UINoGlow"), born(new_object(cls("UnityEngine.Shader")), "Custom/CustomParticles");
-    if (taken) memcpy(method("SaberModelController", "Init")->code, "\xff\x25\0\0\0\0", 6), memcpy(code.data(), text, TEXT);
-    const addons_wanted wanted = {true, true, [](const char* key) { return switches[key]; }, [](const char* key, bool on) { switches[key] = on; }};
-    addons_start(&wanted, uint64_t(text), TEXT, symbol, say, [](const char* message) { told += message; });
-    if (other || taken) {  // One of them stays off, and nothing of it is hooked. The others work.
-        need(told == (other ? "Turned off: TV Camera.\nThis version of the game is different." : "Turned off: Custom models.\nAnother plugin already does the same."));
-        const char* untouched = other ? "SmoothCamera" : "NoteCutCoreEffectsSpawner";
-        need(!memcmp(method(untouched, other ? "LateUpdate" : "SpawnNoteCutEffect")->code, "\x55\x48", 2));
-        make_menu(), open_mod(other ? "Custom models" : "Replays"), need(other ? step("Sabers") == "test-fx" : step("Watch replays in") == "Third person");
+    born(new_object(cls("UnityEngine.Material")), "UINoGlow"), born(new_object(cls("UnityEngine.Material")), "DarkEnvironmentSimple"), born(new_object(cls("UnityEngine.Shader")), "Custom/CustomParticles");
+    if (taken) {  // Another plugin was there first.
+        unsigned char* at = static_cast<unsigned char*>(method("SaberModelController", "Init")->code);
+        void* to = reinterpret_cast<void*>(other_saber);
+        memcpy(at, "\xff\x25\0\0\0\0", 6), memcpy(at + 6, &to, 8), memcpy(code.data(), text, TEXT);
+    }
+    addons_start(uint64_t(text), TEXT, symbol, say, [](const char* message) { told += message; });
+    need(logText.find("[custom-models] Custom Models") < logText.find("[replays] Replays"));
+    if (other) {  // One of them stays off, and nothing of it is hooked. The others work.
+        need(told == "Turned off: TV Camera.\nThis version of the game is different.");
+        need(!memcmp(method("SmoothCamera", "LateUpdate")->code, "\x55\x48", 2));
+        make_menu(), open_mod("Custom Models"), need(step("Sabers") == "test-fx");
+    } else if (taken) {  // Both get the call.
+        need(told.empty());
+        make_menu(), open_mod("Custom Models"), need(step("Sabers") == "test-fx"), open_mod("Back");
+        start_song(1);
+        need(otherSabers == 2);
+        for (Object* m : song.model) need(child(n(m).go, "CustomModel"));
+    } else if (testPicker) {
+        make_menu(), picker_test();
+    } else if (testSongs && !atoi(argv[2])) {
+        songs();
     } else if (testDefaults) {
         make_menu(), defaults();
     } else if (argc > 2 && !strcmp(argv[2], "choices")) {
@@ -918,6 +1227,7 @@ int main(int argc, char** argv) {
             leaderboard_evening();
             size_t kept[6];
             for (int i = 0; i < 6; ++i) one_evening(10 * i), kept[i] = handles.size();
+            own_avatar();
             stages();
             const size_t once = handles.size();
             stages(), stages(), need(handles.size() == once);
@@ -936,9 +1246,21 @@ int main(int argc, char** argv) {
                 start_song(rand() % 4 ? number : rand() % 3, rand() % 5 == 0), inSong = true;
             } else if (what == 1 && rand() % 4 == 0) destroy(menu.root), make_menu();
             else if (what < 12) press(items(page_buttons())[3 + size_t(rand()) % (page_buttons()->length - 3)]);
-            else if (what < 14) open_mod("Custom models"), flip("See your body");
+            else if (what < 14) open_mod("Custom Models"), flip("See your body");
             else menu_frame();
         }
+    }
+    if (testMapOrder) {
+        need(mapNotes > 0 && unityLogging);
+        auto send = [](const string& s, int type, bool main) {
+            call("UnityEngine.Application", "CallLogCallback", new_text(s), new_text("source\nline"), type, main);
+        };
+        send("ignored", 2, true), send("ignored", 0, false);
+        send("failure", 4, true), send("failure", 4, true);
+        need(logText.find("[UNITY] exception: failure at source line") != string::npos);
+        need(logText.find("[UNITY] error: ignored") == string::npos);
+        for (int i = 1; i <= 64; ++i) send("test-error-" + std::to_string(i), 0, true);
+        need(forwardedLogs == 68 && logText.find("test-error-63") != string::npos && logText.find("test-error-64") == string::npos);
     }
     addons_remove();
     need(!memcmp(code.data(), text, TEXT));

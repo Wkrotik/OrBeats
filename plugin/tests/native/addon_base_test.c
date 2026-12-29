@@ -1,4 +1,4 @@
-// addon_base_test <empty folder>: moving the starts of the game's functions, picking and saving files, and options for each profile.
+// addon_base_test <empty folder>: moving the starts of the game's functions, whether there are mods, and options for each profile.
 #include <assert.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -11,44 +11,7 @@
 #include "../../addons/relocate.h"
 
 void bs_log_as(const char *addon, const char *format, ...) { (void)addon, (void)format; }
-static char folder[256];
-static const char *at(const char *path) { return strncmp(path, "/data/orbeats/", 14) ? path : path + 14; }  // In the empty folder.
-static int player, answer;  // What the user service says.
-static int initial_user(int *out) { return *out = player, answer; }
-static int service;  // Its module, or -1.
-int sceKernelDlsym(OrbisKernelModule module, const char *name, void **out) {
-    if (module != service || strcmp(name, "sceUserServiceGetInitialUser")) return -1;
-    return *out = (void *)initial_user, 0;
-}
-int sceKernelUnlink(const char *path) { return unlink(at(path)); }
-int sceKernelOpen(const char *path, int flags, int mode) {
-    if (flags & 0x20000) snprintf(folder, sizeof(folder), "%s", at(path));
-    return open(at(path), flags & 1 ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY, mode);
-}
-int64_t sceKernelRead(int fd, void *out, size_t n) { return read(fd, out, n); }
-int64_t sceKernelWrite(int fd, const void *data, size_t n) { return write(fd, data, n); }
-int sceKernelClose(int fd) { return close(fd); }
-uint64_t sceKernelGetProcessTime(void) { static uint64_t t; return t += 7; }
-int sceKernelFchmod(int fd, int mode) { return fchmod(fd, (mode_t)mode); }
-int sceKernelChmod(const char *path, int mode) { return chmod(at(path), (mode_t)mode); }
-int sceKernelMkdir(const char *path, int mode) { return mkdir(at(path), (mode_t)mode); }
-int sceKernelGetdents(int fd, char *out, int size) {  // In two calls' worth.
-    static DIR *d;
-    (void)fd;
-    if (!d) d = opendir(folder);
-    int at = 0;
-    struct dirent *e = NULL;
-    for (int i = 0; i < 3 && (e = readdir(d)); i++) {
-        int len = (int)strlen(e->d_name), room = (8 + len + 1 + 3) & ~3;
-        assert(at + room <= size);
-        memset(out + at, 0xEE, (size_t)room);
-        out[at + 4] = (char)room, out[at + 5] = (char)(room >> 8), out[at + 7] = (char)len;
-        memcpy(out + at + 8, e->d_name, (size_t)len + 1);
-        at += room;
-    }
-    if (!at) { closedir(d); d = NULL; }
-    return at;
-}
+#include "addon_disk.h"
 
 #define AT 0x900000000ull
 static uint8_t code[64], out[BS_MOVED_MAX + BS_JUMP];
@@ -77,9 +40,24 @@ static void relocation(void) {  // Real starts of functions from Beat Saber 2.04
     n = MOVE("\xc5\xf8\x10\x54\x24\x10\x8b\x44\x24\x08\xc5\xfa\x11\x47\x10");  // AVX
     assert(stolen == 15 && n == 15 + BS_JUMP && !memcmp(out, code, 15));
     // What cannot be moved is refused, never guessed.
-    assert(!MOVE("\x48\x89\x77\x10\x48\x89\x57\x18\xc3"));  // too short
-    assert(!MOVE("\x48\x8b\x05\x00\x01\x00\x00\x55"));      // relative load
-    assert(!MOVE("\xe8\x00\x01\x00\x00\x55"));              // relative call
+    assert(!MOVE("\x48\x89\x77\x10\x48\x89\x57\x18\xc3\x55") && !strcmp(why, "function too short"));  // The next function starts at once.
+    // Short functions with room behind them.
+    assert(MOVE("\x48\x89\x77\x10\x48\x89\x57\x18\xc3\x0f\x1f\x80\0\0\0\0\x55") == 9 && stolen == 16 && !memcmp(out, code, 9));
+    // NoteCutSoundEffectManager.IsSupportedNote: 14 bytes, and the branch goes to what comes right after them.
+    assert(MOVE("\x83\x7e\x30\xff\x74\x08\x83\x7e\x28\x03\x0f\x95\xc0\xc3\x31\xc0\xc3") == 28 && stolen == 14);
+    assert(!memcmp(out, code, 4) && out[4] == 0x75 && u64(out + 12) == AT + 14 && !memcmp(out + 20, code + 6, 8));
+    // FlyingScoreEffect.HandleCutScoreBufferDidFinish: only goes on in the next function.
+    assert(MOVE("\xe9\x0b\0\0\0\x66\x66\x2e\x0f\x1f\x84\0\0\0\0\0\x55") == BS_JUMP && stolen == 16 && bs_is_jump(out) && u64(out + 6) == AT + 16);
+    assert(!MOVE("\xe9\x02\0\0\0"));  // Into what the hook takes away.
+    assert(MOVE("\x48\x8b\x05\x00\x01\x00\x00\x55") && u64(out + 2) == AT + 263 && !memcmp(out + 10, "\x48\x8b\x40\0", 4));
+    assert(MOVE("\x4c\x8d\x2d\x00\xff\xff\xff") && out[0] == 0x49 && out[1] == 0xbd && u64(out + 2) == AT - 249);
+    assert(MOVE("\xe8\x00\x01\x00\x00\x55") && u64(out + 8) == AT + 261 && out[6] == 0xeb && out[7] == 8);
+    assert(MOVE("\x74\x50") && out[0] == 0x75 && u64(out + 8) == AT + 82);
+    // StandardLevelGameplayManager.HandleGameEnergyDidReach0 on 2.04: branch to +24, fallback +14.
+    assert(MOVE("\x8b\x87\x88\x00\x00\x00\x83\xe0\xfe\x83\xf8\x04\x74\x0a"));
+    assert(stolen == 14 && out[12] == 0x75 && u64(out + 20) == AT + 24 && u64(out + 34) == AT + 14);
+    assert(!MOVE("\x8b\x87\x88\x00\x00\x00\x83\xe0\xfe\x83\xf8\x04\x74\xff"));
+    assert(!MOVE("\x74\x03") && !MOVE("\xe8\0\0\0\0") && !MOVE("\x48\x8b\x25\x00\x01\0\0"));
     assert(!MOVE("\xeb\x10\x55"));                          // short jump
     assert(!MOVE("\xc5\xf8\x28\x05\x00\x01\x00\x00"));      // relative AVX load
 }
@@ -131,22 +109,11 @@ int main(int argc, char **argv) {
     relocation();
     assert(argc == 2 && !chdir(argv[1]));
     assert(bs_folder("models") && !bs_folder("models"));
-    const char *names[] = { "b.bsm", "a.bsm", "c d.bsm", ".hidden.bsm", "readme.txt", ".bsm", "zz.BSM" };
-    char path[300], text[BS_NAME];
-    for (int i = 0; i < 7; i++) { snprintf(path, sizeof(path), "models/%s", names[i]); bs_write_text(path, "x"); }
-    struct bs_pick p = { .folder = "models", .ending = ".bsm", .none = "Default" }, q = p, r = p, s = p;
-#define STEP(d, want) do { bs_pick_step(&p, d); bs_pick_value(&p, text, sizeof(text)); assert(!strcmp(text, want)); } while (0)
-    STEP(1, "a"); STEP(1, "b"); STEP(1, "c d"); STEP(1, "Default"); STEP(1, "a");
-    STEP(-1, "Default"); STEP(-1, "c d"); STEP(-1, "b");
-    assert(p.count == 3 && !unlink("models/b.bsm"));  // the picked file is gone
-    strcpy(q.now, "b"); STEP(1, "c d"); p = q; STEP(-1, "a");
-
-    assert(!bs_picks_load("saved", &r, &s) && bs_folder("chosen"));
-    memset(p.now, 'n', BS_NAME - 1);  // the longest name must survive, and "none" too
-    bs_picks_save("saved", &p, &q); assert(bs_picks_load("saved", &r, &s) && !strcmp(r.now, p.now) && !strcmp(s.now, "b"));
-    memset(q.now, 0, BS_NAME); memset(s.now, 0, BS_NAME);
-    bs_picks_save("saved", &p, &q); assert(bs_picks_load("saved", &r, &s) && !s.now[0]);
-    bs_picks_save("saved", &p, &p); assert(bs_picks_load("saved", &r, &s) && !strcmp(s.now, p.now));
+    assert(bs_folder("chosen"));
+    // Whether there are mods: only plugins count, and not the ones that a computer hides.
+    assert(!addons_mods() && bs_folder(ORB_MODS) && !addons_mods());
+    put(ORB_MODS "/readme.txt", "x"), put(ORB_MODS "/.hidden.prx", "x"), put(ORB_MODS "/a.json", "x"), put(ORB_MODS "/.prx", "x"), assert(!addons_mods());
+    put(ORB_MODS "/a.prx", "x"), assert(addons_mods());
     profiles();
     puts("pass");
 }

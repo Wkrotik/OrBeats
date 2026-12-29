@@ -3,10 +3,11 @@ struct Note { Object *go, *controller, *visuals; };
 static std::vector<Note> pool;
 static const char* const NOTE_CLASS[] = {"GameNoteController", "BurstSliderGameNoteController", "BombNoteController"};
 enum { NOTE, LINK, BOMB };
+static int noteCount = 12;  // A map that shows its notes long before they come has many more. This game frees nothing, so not too many.
 
 static void make_notes(Object* parent) {
     pool.clear();
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < noteCount; ++i) {
         const int kind = i % 3;
         Note one{};
         one.go = make("Note", parent), one.controller = add(one.go, NOTE_CLASS[kind]);

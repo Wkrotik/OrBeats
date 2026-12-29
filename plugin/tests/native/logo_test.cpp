@@ -13,11 +13,12 @@ static void close_read(int fd){close(fd);}
 static BsdAdditive::MenuFileIo kMenuIo={open_read,read_bytes,close_read,malloc,free};
 static int log_write(const char*){return 0;}
 static int sceKernelOpen(const char*p,int flags,int mode){return open(p,flags,mode);}
+static int64_t sceKernelRead(int fd,void*p,size_t n){return read(fd,p,n);}
 static int64_t sceKernelWrite(int fd,const void*p,size_t n){return fail_write?-1:write(fd,p,n>4096?4096:n);}
 static int sceKernelClose(int fd){return close(fd);}
 static int sceKernelRename(const char*a,const char*b){return fail_rename?-1:rename(a,b);}
 static int sceKernelUnlink(const char*p){return unlink(p);}
-#include "extracted.h"  // additive_read_menu to prepare_notification_icon from src/main.cpp
+#include "extracted.h"  // additive_read_menu from SongCore, prepare_notification_icon from src/main.cpp
 static void put(const char*p,const char*s){FILE*f=fopen(p,"wb");assert(f);assert(fwrite(s,1,strlen(s),f)==strlen(s));fclose(f);}
 static std::string get(const char*p){FILE*f=fopen(p,"rb");assert(f);std::string s;char b[4096];size_t n;while((n=fread(b,1,sizeof(b),f)))s.append(b,n);fclose(f);return s;}
 int main(int argc,char**argv){

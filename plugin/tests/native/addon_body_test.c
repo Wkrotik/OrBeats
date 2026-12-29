@@ -1,6 +1,6 @@
 // The body of a character, checked without a PS4: the hands stay on the sabers and the bones stay whole, whatever the player does.
 // Usage: body-test character.bsm
-#include "../../addons/body.h"
+#include "body.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>

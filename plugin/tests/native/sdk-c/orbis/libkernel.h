@@ -6,7 +6,8 @@
 #define VM_PROT_ALL 7
 typedef pthread_mutex_t OrbisPthreadMutex;
 static uint64_t sceKernelGetProcessTime(void) { static uint64_t t; return t += 16667; }
-static int sceKernelOpen(const char *p, int f, int m) { (void)p, (void)f, (void)m; return -1; }
+static int sceKernelOpen(const char *p, int f, int m);
+static int sceKernelRename(const char *from, const char *to);
 static int64_t sceKernelWrite(int f, const void *p, size_t n);
 static int sceKernelMmap(void *a, size_t n, int p, int f, int d, int64_t o, void **out);
 static int sceKernelMunmap(void *p, size_t n);

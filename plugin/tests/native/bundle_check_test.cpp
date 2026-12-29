@@ -38,9 +38,9 @@ static struct { size_t count; BsdAdditive::ReviewedSong songs[2]; const char* ap
 static int g_probe_contexts[2];
 static std::string logged, shown;
 static void log_write(const char* text) { logged += text, logged += "\n"; }
-static void notify(const char* text, bool logo) { assert(!logo), shown = text; }
+static void notify(const char* text) { shown = text; }
 template <typename Check> static int verified_once(const char*, size_t, uint64_t, Check check) { return check(); }  // Nothing is known yet.
-#include "extracted.h"  // additive_one_file_state, keep_songs and leave_out_damaged_songs from src/main.cpp
+#include "extracted.h"  // additive_one_file_state, keep_songs and leave_out_damaged_songs from SongCore's songs.cpp
 static std::string left() {  // The songs that remain, with everything that belongs to them.
     g_library = {2, {SONGS[0], SONGS[1]}, {SONGS[0].id, SONGS[1].id}, {1, 2}}, g_probe_contexts[0] = 10, g_probe_contexts[1] = 20;
     logged = shown = "", closes = 0;

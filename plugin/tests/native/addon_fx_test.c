@@ -1,5 +1,5 @@
 // The saber effects, checked without a PS4.
-#include "../../addons/fx.h"
+#include "fx.h"
 #include <assert.h>
 #include <stdio.h>
 

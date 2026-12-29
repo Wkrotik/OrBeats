@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include "playlists.h"
 #include "source_identity.h"
-#include "settings.h"
 using namespace BsdAdditive;
 // The game opens a song only when size and checksum are the ones in the list.
 static void check_file(const char* folder,const char* path,size_t bytes,uint64_t fnv){
@@ -31,7 +30,4 @@ int main(int argc,char** argv){
   if((f=fopen(path,"rb"))){n=fread(all,1,sizeof(all),f);fclose(f);assert(decode_playlists(lists,r,all,n));
    for(size_t i=0;i<lists.count;++i){check_file(argv[3],lists.pictures[i].path,lists.pictures[i].bytes,lists.pictures[i].fnv);
     printf("pack=%s|%s|",lists.packs[i].id,lists.packs[i].name);for(size_t j=0;j<lists.packs[i].count;++j)printf(" %s",r.songs[lists.packs[i].songs[j]].title);puts("");}}}
- if(argc==4){char path[600],text[1024]={};snprintf(path,sizeof(path),"%s/../settings.json",argv[3]);
-  if((f=fopen(path,"rb"))){n=fread(text,1,sizeof(text)-1,f);fclose(f);OrBeatsSettings s=parse_settings(text);
-   printf("settings=%d%d%d%d\n",s.songs,s.own_tab,s.mods_page,s.custom_models);}}
 }

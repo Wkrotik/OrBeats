@@ -1,4 +1,4 @@
-// The tab: the whole main.cpp with a piece of memory in place of the game's code and a few of its objects.
+// The tab: the whole songs.cpp of SongCore with a piece of memory in place of the game's code and a few of its objects.
 #include <assert.h>
 #include <map>
 #include <string>
@@ -7,7 +7,9 @@
 #include <sys/mman.h>
 #define ORBEATS_TEST_DETOUR_IMPL
 #define open original_open
-#include "../../src/main.cpp"
+#include "songs.cpp"
+static bool own_tab = true;
+extern "C" bool songs_want_tab() { return own_tab; }
 #undef open
 
 static std::string logged;
@@ -31,12 +33,6 @@ int sceKernelFchmod(int, int) { return 0; }
 int sceKernelChmod(const char*, int) { return 0; }
 int sceKernelStat(const char*, OrbisKernelStat*) { return -1; }
 uint64_t sceKernelGetProcessTime() { return 0; }
-bool mods_install(uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*)) { return false; }
-bool mods_verify() { return false; }
-void mods_remove() {}
-extern "C" void addons_start(const addons_wanted*, uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*), void (*)(const char*)) {}
-extern "C" void addons_remove() {}
-const char* addons_option_path(const char* path, int) { return path; }
 int sceKernelMkdir(const char*, int) { return 0; }
 int sceKernelRename(const char*, const char*) { return 0; }
 int sceKernelUnlink(const char*) { return 0; }
@@ -119,10 +115,11 @@ static unsigned char* code;
 static const size_t kCodeSize = 0x1c20000;
 static bool original_code() { return !memcmp(code + BsdAdditive::kTabSwitchRva, BsdAdditive::kTabSwitch, sizeof BsdAdditive::kTabSwitch); }
 static void fresh() {
-    module_stop(0, nullptr);
+    songs_remove();
+    g_log = [](const char* line) { logged += line; };
     assert(original_code() && roots.empty());
     g_tab_switch = nullptr, g_tab_method = nullptr, g_tab_asked = false, g_tab = {};
-    g_settings = {}, logged.clear(), broken.clear(), hooked = 0, no_memory = locked = false;
+    own_tab = true, logged.clear(), broken.clear(), hooked = 0, no_memory = locked = false;
     memcpy(code + BsdAdditive::kFromResultRva, BsdAdditive::kFromResult, sizeof BsdAdditive::kFromResult);
 }
 
@@ -166,9 +163,9 @@ int main() {
     fresh();  // Checks that the game's code is back.
 
     // Turned off, or anything unexpected: the switch is never touched, and the songs stay a pack.
-    g_settings.own_tab = false;
+    own_tab = false;  // Known only after the hook is there.
     prepare();
-    assert(!g_tab_hooked && !tab_ready(model) && logged.empty());
+    assert(g_tab_hooked && !tab_ready(model) && logged.empty() && original_code());
     for (uint64_t rva : {BsdAdditive::kTabSwitchRva, BsdAdditive::kFromResultRva}) {
         fresh();
         code[rva + 5] ^= 1;

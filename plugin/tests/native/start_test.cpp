@@ -1,4 +1,4 @@
-// The whole main.cpp with a folder on this computer in place of the console: settings, log, start.
+// The whole main.cpp with a folder on this computer in place of the console: log, start.
 #include <assert.h>
 #include <errno.h>
 #include <filesystem>
@@ -42,10 +42,12 @@ int sceKernelQueryMemoryProtection(void*, void**, void**, int32_t*) { return -1;
 int sceKernelDlsym(OrbisKernelModule, const char*, void**) { return -1; }
 int sceKernelMprotect(const void*, size_t, int) { return -1; }
 }
-extern "C" void addons_start(const addons_wanted*, uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*), void (*)(const char*)) {}
+extern "C" void addons_start(uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*), void (*)(const char*)) {}
 extern "C" void addons_remove() {}
+extern "C" unsigned mods_for_maps() { return 0; }
 const char* addons_option_path(const char* path, int) { return path; }
-bool addons_mods() { return false; }
+static bool mods = true;
+bool addons_mods() { return mods; }
 
 static void put(const std::string& path, const std::string& text) {
     std::filesystem::create_directories(std::filesystem::path(root + path).parent_path());
@@ -56,44 +58,29 @@ static std::string get(const std::string& path) {
     return in ? std::string(std::istreambuf_iterator<char>(in), {}) : "missing";
 }
 
-static int installs = 0;
-extern "C" bool mods_install(uint64_t, uint64_t, void* (*)(const char*), void (*)(const char*)) { return ++installs == 1; }
-extern "C" bool mods_verify() { return true; }
-extern "C" void mods_remove() {}
-
 int main(int argc, char** argv) {
     assert(argc == 3);
     root = argv[2];
     const std::string scenario = argv[1];
     std::filesystem::create_directories(root + "/data/orbeats/logs");
-    if (scenario == "settings") {
-        assert(parse_settings("").songs && parse_settings("not json").custom_models && parse_settings("{}").own_tab && parse_settings("{\"songs\":true}").songs);
-        assert(parse_settings("{}").mods_page && !parse_settings("{\"custom_models\": false}").custom_models);
-        // Changed from the game: one switch, and everything else stays as it was.
-        char text[80] = "{\"hide_unsupported\":false,\"own_tab\":false,\"mods_page\":true}";
-        assert(change_setting(text, sizeof text, "own_tab", true) && !strcmp(text, "{\"hide_unsupported\":false,\"own_tab\":true,\"mods_page\":true}"));
-        assert(change_setting(text, sizeof text, "songs", false) && !strcmp(text, "{\"songs\": false, \"hide_unsupported\":false,\"own_tab\":true,\"mods_page\":true}"));
-        assert(!change_setting(text, 70, "custom_models", false) && parse_settings(text).own_tab && !parse_settings(text).songs);
-        for (const char* start : {"", "{ }", "damaged"}) {
-            strcpy(text, start);
-            assert(change_setting(text, sizeof text, "mods_page", false) && !parse_settings(text).mods_page && change_setting(text, sizeof text, "mods_page", true) && parse_settings(text).mods_page);
-        }
-        put(ORB_SETTINGS, "{\n  \"songs\": false,\n  \"own_tab\": false,\n  \"mods\" : true, \"custom_models\": false\n}\n");
+    if (scenario == "no-mods") {  // Then nothing of the game is ever looked at.
+        mods = false;
         put(LOG_PATH, "before\n");
-        assert(module_start(0, nullptr) == 0);
-        assert(!g_settings.songs && !g_settings.own_tab && g_settings.mods_page && !g_settings.custom_models);
+        assert(module_start(0, nullptr) == 0 && notices.size() == 1 && notices[0].find("OrBeats") == 0);
         assert(get(ORB_LOGS "/game-previous.txt") == "before\n");
-        assert(get(LOG_PATH) == "[  12.345] === OrBeats " PLUGIN_VERSION " started ===\n[  12.345] settings: songs=0 own_tab=0 mods_page=1 custom_models=0\n");
-        assert(notices.size() == 1 && notices[0].find("turned off") != std::string::npos);
-        assert(module_stop(0, nullptr) == 0);
+        const std::string log = "[  12.345] === OrBeats " PLUGIN_VERSION " started ===\n[  12.345] no mods are installed: the game stays as it is\n";
+        assert(get(LOG_PATH) == log);
+        Detour_hook_open.StubPtr = (void*)game_open;
+        for (int i = 0; i < 3; ++i) assert(open_hook("/app0/anything", 0, 0) == 77);
+        assert(get(LOG_PATH) == log && !g_list_hooked && module_stop(0, nullptr) == 0);
         return 0;
     }
     full = scenario == "no-space";
-    assert(module_start(0, nullptr) == 0 && notices.size() == 1 && g_settings.songs);
+    assert(module_start(0, nullptr) == 0 && notices.size() == 1);
     Detour_hook_open.StubPtr = (void*)game_open;
     for (int i = 0; i < 3; ++i) assert(open_hook("/app0/anything", 0, 0) == 77);
-    if (!full) assert(get(LOG_PATH).find("module unavailable") != std::string::npos);  // The songs were tried.
-    assert(!g_additive_attempts);  // Waiting for the game's code has no limit.
+    if (!full) assert(get(LOG_PATH).find("waiting for the game's code") != std::string::npos);
+    assert(!g_refused && !g_list_hooked);  // Waiting for the game's code has no limit.
     assert(get(LOG_PATH).size() < 1000);  // Opened files are not logged,
     assert(std::string(g_opened, (size_t)g_opened_size) == "[  12.345] anything\n[  12.345] anything\n[  12.345] anything\n");  // but noted with their time.
 }

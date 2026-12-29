@@ -1,6 +1,6 @@
 // Moving parts and particles of models, checked without a PS4.
-#include "../../addons/motion.h"
-#include "../../addons/particles.h"
+#include "motion.h"
+#include "particles.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>

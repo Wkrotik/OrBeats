@@ -337,6 +337,16 @@ int main(){
        assert(s->basics[level].size()==1&&s->basics[level].count(104));}
  }
 
+ // Lawless and Lightshow come from SongCore. Without them, the rest of the song is still there.
+ for(int known=0;known<2;++known){Fixture f;configure_probe(f);ProbeContext ctx=probe_context();
+  ProbeModes modes={};modes.flags=1u|1u<<4|1u<<5;for(int m:{0,4,5}){modes.masks[m]=m==4?8:16;for(int d:{3,4})modes.stats[m][d]={m==5?0:12,0,0,13,0};}  // The fixture has one place for all modes besides Standard.
+  ctx.spec.modes=&modes;ctx.characteristic_model=f.model;ctx.spec.difficulty_mask=0;
+  static void* lawless;lawless=alloc(&characteristic_c);put(lawless,0x30,string_new("Lawless"));
+  ctx.extra_characteristic=known?[](const char* name)->void*{return strcmp(name,"Lawless")?NULL:lawless;}:NULL;
+  assert(append_stock_pack(api(),f.model,NULL,make_probe_level,&ctx)==Added&&s->roots.empty());
+  void* level=s->repos[ref(f.model,0x50)].levels.at(kProbeLevelId);assert(s->basics[level].size()==(known?2u:1u)&&s->basics[level].count(104));
+ }
+
  // Per-level loudness/offset and per-difficulty cloned palette. Never stock writes.
  for(int broken=0;broken<2;++broken){Fixture f;configure_probe(f);ProbeContext ctx=probe_context();
   palette_c.fields.clear();const char* names[]={"_saberAColor","_saberBColor","_environmentColor0","_environmentColor1","_environmentColorW","_environmentColor0Boost","_environmentColor1Boost","_environmentColorWBoost","_obstaclesColor"};

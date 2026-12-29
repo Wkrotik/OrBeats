@@ -41,7 +41,7 @@ static void* original_load(void* self,void* id,void* path,void* asset,uintptr_t 
 static void* original_check(void* self,void* id,void* path,uintptr_t cancel,const void* method){
  ++calls;seen_self=self;seen_id=id;seen_path=path;seen_cancel=cancel;seen_method=method;return result;
 }
-#include "extracted.h"  // additive_probe_load and additive_probe_check from src/main.cpp
+#include "extracted.h"  // additive_probe_load and additive_probe_check from SongCore's songs.cpp
 int main(){
  g_library.count=2;for(size_t i=0;i<2;++i)g_library.songs[i]=kReviewedSongs[i];g_additive_api.string_new=make;g_additive_api.string_length=length;g_additive_api.string_chars=chars;
  g_additive_api.gchandle_new=root;g_additive_api.gchandle_free=release;
