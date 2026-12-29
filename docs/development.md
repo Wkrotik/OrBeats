@@ -8,7 +8,7 @@
 
 ## Build
 
-You need Linux with clang, lld, llvm, make, curl, zstd and Python 3. `./setup-tools.sh` downloads the rest into `.tools`: the OpenOrbis toolkit, the
+You need Linux with clang 19 or newer (the mods use `#embed`), lld, llvm, make, curl, zstd and Python 3. `./setup-tools.sh` downloads the rest into `.tools`: the OpenOrbis toolkit, the
 GoldHEN plugin SDK, mbedTLS and the OpenSSL 1.1 libraries that the toolkit's package tool needs. It doesn't install anything on your system.
 
 ```sh

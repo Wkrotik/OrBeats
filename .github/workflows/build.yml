@@ -27,7 +27,10 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm zstd python3-pytest
+          # The mods embed files with #embed, which clang knows since version 19. Ubuntu's usual one is 18.
+          sudo apt-get install -y clang-19 lld-19 llvm-19 zstd python3-pytest
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          export PATH="/usr/lib/llvm-19/bin:$PATH"
           ./setup-tools.sh
       - name: Plugin
         env:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads what the builds need into .tools (about 600 MB, not part of the repository). Nothing is installed on the system.
-# Needs: curl, tar, zstd, clang, lld, llvm, make and Python 3.
+# Needs: curl, tar, zstd, clang 19 or newer, lld, llvm, make and Python 3.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 TOOLS="$ROOT/.tools"
