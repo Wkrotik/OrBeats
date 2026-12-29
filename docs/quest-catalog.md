@@ -27,7 +27,7 @@ Each is a mod of its own in the sibling repository, with its upstream license an
 | Smoothed Controller | `smoothed-controller` 1.0.0 | Same filter; also checked against the original calculation. |
 | Hit Score Visualizer | `hit-score-visualizer` 1.0.0 | From the PC original (MIT), because the Quest port has no license. Texts for misses and bad cuts included. |
 | Random Song Picker | no mod of its own | The dice of Better Song List does it, from all of your songs, whichever tab is open. |
-| Recently Played | `recently-played` 1.0.0 | - |
+| Recently Played | `recently-played` 1.0.2 | - |
 | Quick Restart | `quick-restart` 1.0.0 | Own code, no license. For the pause button of the PS4 controllers; you choose for how long to hold it. |
 | BSNightcore | `nightcore` 1.0.0 | Previews keep their usual length. |
 | HidePacks | `hide-packs` 1.0.2 | A button below the songs of the pack and a switch that shows the hidden ones, instead of a tab of its own. |
@@ -38,7 +38,7 @@ Each is a mod of its own in the sibling repository, with its upstream license an
 | Clock Mod | `clock` 1.0.0 | Own code, no license. No stopwatches, colours or battery. |
 | Image Cover Expander | `cover-expander` 1.0.0 | Own code, no license. |
 | QuestSounds | `custom-sounds` 1.0.1 | Own code, no license. OGG and 16-bit WAV. No lobby music and no volumes. |
-| BeatTogether, MultiplayerCore | `beat-together` 1.0.5 | One mod for both. The mod's own messages and a stand-in for the PS4 were tested with a local server built from BeatTogether's source: room, code, a second player and a whole round. The mod itself has never run on a PS4 or met a real server. No difficulty for each player, no download of missing songs, no rooms created for more than five, no fixes for the intro of large rooms. Maps that require Noodle Extensions or Mapping Extensions are answered as missing. The PS4 names 1.40.8 as its protocol. |
+| BeatTogether, MultiplayerCore | `beat-together` 1.0.6 | One mod for both. The mod's own messages and a stand-in for the PS4 were tested with a local server built from BeatTogether's source: room, code, a second player and a whole round. The mod itself has never run on a PS4 or met a real server. No difficulty for each player, no download of missing songs, no rooms created for more than five, no fixes for the intro of large rooms. Maps that require Noodle Extensions or Mapping Extensions are answered as missing. The PS4 names 1.40.8 as its protocol. |
 | GraphicsTweaks | `performance` 1.2.0, `steady-frame-rate` 1.0.0 | No license, so written independently. Left out: resolution of menus, foveation, refresh rate, colour space, and CPU and GPU levels, which belong to the Quest's hardware. |
 | BetterSongList | `better-song-list` 1.0.1 | Stars and pp are those of the day a song was installed, because nothing is downloaded in the game. No filters for V3 environments and Vivify. Searching only owned songs is off at first, since every check asks the PS Store. |
 | Chroma, Tracks, CustomJSONData, Noodle Extensions, Mapping Extensions | `chroma`, `noodle-extensions`, `mapping-extensions` 1.4.0 | One engine in three mods. Tracks and CustomJSONData are not mods of their own: they are the shared part. Since 1.4.0 with calculated points, player and fog tracks, linked notes, fades of single lights and the old environment removal. Limits are in the sibling repository's `map-mods/README.md`. Noodle Extensions follows Heck (MIT), because its Quest port has no license. |
