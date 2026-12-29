@@ -23,8 +23,10 @@ std::string chartLabel(const std::string& mode, const std::string& difficulty); 
 struct Search {
     std::string text;
     int sort = 0;  // Index into SORTS.
-    bool operator==(const Search& o) const { return text == o.text && sort == o.sort; }
+    int filter = 0;  // Index into SEARCH_FILTERS and Quest SongDownloader's query suffixes.
+    bool operator==(const Search& o) const { return text == o.text && sort == o.sort && filter == o.filter; }
 };
+inline constexpr const char* SEARCH_FILTERS[] = {"All maps", "Ranked", "Mapping Extensions", "Noodle Extensions", "Chroma"};
 struct SortName {
     const char *label, *key;
 };

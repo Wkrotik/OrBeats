@@ -384,7 +384,7 @@ void checkConstantTempo(Value& data, double maxBeat, bool stage) {
         return e.members().size() == shape.size() && std::all_of(shape.begin(), shape.end(), [&](const char* s) { return e.has(s); });
     };
     const Array& notes = listOf(data, "colorNotes");
-    if (notes.empty() || notes.size() > 100000) throw Refuse("proof needs a nonempty bounded colorNotes list");
+    if (notes.size() > 100000) throw Refuse("too many notes");  // None at all is fine: walls alone, or a Lightshow.
     for (const Value& note : notes) {
         if (!shaped(note, SHAPES[0].second)) throw Refuse("invalid V3 color-note shape");
         finite(note.at("b"), "note beat", 0, maxBeat);
@@ -549,7 +549,7 @@ int64_t checkChartV4(const Value& data, double maxBeat, double njs) {
         total += data.count(key);
     }
     int64_t count = int64_t(data.count("colorNotes")) + slices;
-    if (total > 1000000 || count < 1 || count > 100000) throw Refuse("native V4 object budget or playable notes invalid");
+    if (total > 1000000 || count > 100000) throw Refuse("too many objects in a chart");
     return count;
 }
 

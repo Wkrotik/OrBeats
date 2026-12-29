@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include "game_files.h"
+#include "mods.h"
 
 namespace orb {
 
@@ -14,7 +15,22 @@ App::App()
         worker.run([](Http&) { updateGame(); }, {});
         if (!ready()) return;
         openSection(0);
-        if (fresh) kit.message("OrBeats is ready", "Pick a map and install it, then start Beat Saber. Mods has more, such as leaderboards and replays. Your songs have a tab of their own in the song selection. If they are missing there, turn on plugins in GoldHEN's settings.", false);
+        if (!fresh || (provided("songs") && provided("playlists") && provided("settings"))) return;
+        kit.dialog = Dialog{"OrBeats is ready", {"By itself it changes nothing in Beat Saber: everything else is a mod, and you decide which ones you want. Recommended to start with:"},
+                            {"SongCore: adds the songs you install, in a tab of their own.", "PlaylistManager: shows your playlists there, and changes them.", "Mod Settings: a page next to the main menu for the options of your mods."},
+                            {"Install all three", "Choose mods myself", "Not now"}, [this](int choice) {
+                                if (choice == 1) openSection(2);
+                                if (choice) return;
+                                worker.run(
+                                    [this](Http& http) {
+                                        installProviders(http, {"songs", "playlists", "settings"});
+                                        worker.post([this] {
+                                            mods.reload();
+                                            kit.message("You're all set", "Pick a map and install it, then start Beat Saber. If your songs or the Mods page are missing there, turn on plugins in GoldHEN's settings.", false);
+                                        });
+                                    },
+                                    [this](const std::string& why) { if (!why.empty()) kit.message("The mods can't be installed", sentence(why) + " You can try again under Mods."); });
+                            }};
     };
     upkeep.removed = [this] {
         for (Section& s : sections) s.page->left(), s.page->reload();

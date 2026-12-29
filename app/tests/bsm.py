@@ -1,4 +1,4 @@
-"""Reads .bsm files (plugin/addons/bsm.h) and says how two of them differ."""
+"""Reads .bsm files (core/bsm.h) and says how two of them differ."""
 import array, struct, zlib
 
 

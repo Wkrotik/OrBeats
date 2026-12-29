@@ -452,7 +452,7 @@ void write(Model& model, ModelFile& out) {
 
 bool isModel(const std::string& fileName) {
     std::string name = lower(fileName);
-    for (const char* end : {".saber", ".plat", ".avatar", ".bloq", ".vrm", ".json", ".reesaber"})
+    for (const char* end : {".saber", ".plat", ".avatar", ".bloq", ".whacker", ".cyoob", ".vrm", ".json", ".reesaber"})
         if (endsWith(name, end)) return true;
     return false;
 }
@@ -461,7 +461,29 @@ ModelFile convertModel(const std::string& fileName, std::string_view data) {
     std::string ending = lower(fileName.substr(std::min(fileName.size(), fileName.find_last_of('.'))));
     Model model;
     model.name = fileName.substr(0, fileName.size() - ending.size());
-    if (ending == ".vrm") convertVrm(model, data);
+    if (ending == ".whacker" || ending == ".cyoob") {
+        // Never extract to disk or load scripts. Prefer the desktop texture formats when both bundles exist.
+        Files files = unzip(data);
+        const Bytes* manifest = findFile(files, "package.json");
+        if (!manifest || manifest->size() > 256'000) throw Refuse("missing or oversized Quest package.json");
+        const Value package = parseJson(*manifest);
+        const Bytes* bundle = nullptr;
+        for (auto key : {"pcFileName", "androidFileName"}) {
+            const auto name = package.textOr(key, "");
+            if (!name.empty() && (bundle = findFile(files, name))) break;
+        }
+        if (!bundle || !startsWith(*bundle, "UnityFS")) throw Refuse("missing Quest Unity bundle");
+        const bool notes = ending == ".cyoob";
+        convertUnity(model, *bundle, notes ? "_cyoob" : "_whacker");
+        if (model.kind != (notes ? NOTES : SABER)) throw Refuse("wrong Quest model type");
+        const auto& descriptor = package.get("descriptor");
+        model.name = descriptor.textOr("objectName", model.name);
+        model.author = descriptor.textOr("author", model.author);
+        if (notes) {
+            const auto* arrows = package.get("config").find("showArrows");
+            model.hide = arrows && arrows->boolean() && !arrows->truthy();
+        }
+    } else if (ending == ".vrm") convertVrm(model, data);
     else if (ending == ".json" || ending == ".reesaber") convertPreset(model, data);
     else convertUnity(model, data);
     ModelFile out;

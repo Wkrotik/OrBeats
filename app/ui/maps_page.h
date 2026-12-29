@@ -1,9 +1,11 @@
 // Maps: BeatSaver's maps, playlists that people made there, and the installed songs.
 #pragma once
+#include "song_list.h"
 #include "batch.h"
 #include "beatsaver.h"
 #include "kit.h"
 #include "library.h"
+#include "loaders.h"
 #include "playlists.h"
 #include "selection.h"
 
@@ -76,6 +78,9 @@ private:
     void startSearch(Finder& f);
     void loadMore(Finder& f);
     void refreshShown(Finder& f);
+    bool askForSongs(std::function<void()> proceed);  // True when it asks first: without SongCore the game doesn't show installed songs.
+    bool askForPlaylists(std::function<void()> proceed);  // The same without PlaylistManager.
+    Loaders loaders;
     void changed(bool Settings::*field);
     void showAgain();  // After something changed what can be installed.
     unsigned mapMods = 0;  // Those that are installed: bits of map_mods.h.
@@ -109,7 +114,10 @@ private:
     void forget(const std::vector<std::string>& maps);
     void changePlaylists(std::vector<Playlist> lists, const std::string& show);
     const Installed* installedMap(const std::string& mapId) const;
-    std::vector<size_t>& listed() { return packs[size_t(packShown)].songs; }
+    SongList songList;
+    std::vector<size_t> visibleSongs;
+    const std::vector<size_t>& listed() const { return visibleSongs; }
+    void applyList() { visibleSongs = songList.apply(songs, packs[size_t(packShown)].songs); }
     const Installed* focusedSong() { return size_t(shelf.focus) < listed().size() ? &songs[listed()[size_t(shelf.focus)]] : nullptr; }
 
     View view = BROWSE;

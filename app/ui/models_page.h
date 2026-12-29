@@ -1,5 +1,6 @@
 // Models: sabers, stages, characters and notes from BeatMods, and the ones on this PS4.
 #pragma once
+#include "loaders.h"
 #include "batch.h"
 #include "models.h"
 #include "selection.h"
@@ -43,6 +44,8 @@ private:
     std::vector<const OwnModel*> shelf() const;  // Of the open kind.
     Selection::Cards cards() const;
     std::vector<Action> actions();
+    void withLoader(std::function<void()> proceed);  // Asks first when no mod shows this kind.
+    Loaders loaders;
     void install(const ModelCard& card);
     void convert(const OwnModel& model);
     void finish(const std::string& file);

@@ -1,4 +1,4 @@
-// Turns PC models (.saber, .plat, .avatar, .bloq), VRM characters and ReeSabers presets into the .bsm files that the plugin shows (plugin/addons/bsm.h).
+// Turns PC models (.saber, .plat, .avatar, .bloq), VRM characters and ReeSabers presets into the .bsm files that the mod Custom Models shows (bsm.h, the same file as in the mod).
 #pragma once
 #include "util.h"
 

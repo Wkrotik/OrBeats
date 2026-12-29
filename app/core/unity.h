@@ -23,7 +23,7 @@ struct UnityObject {
     std::string_view data;
     const std::vector<TypeNode>* tree = nullptr;
 };
-enum UnityClass { GAME_OBJECT = 1, TRANSFORM = 4, MESH_RENDERER = 23, TEXTURE = 28, MESH_FILTER = 33, CLIP = 74, CONTROLLER = 91, ANIMATOR = 95, ANIMATION = 111, SCRIPT = 114,
+enum UnityClass { GAME_OBJECT = 1, TRANSFORM = 4, MESH_RENDERER = 23, TEXTURE = 28, MESH_FILTER = 33, CLIP = 74, CUBE = 89, CONTROLLER = 91, ANIMATOR = 95, ANIMATION = 111, SCRIPT = 114,
                   CLOTH = 183, SKINNED = 137, ASSET_BUNDLE = 142, PARTICLES = 198, PARTICLE_RENDERER = 199, RECT_TRANSFORM = 224 };
 
 class UnityFile {

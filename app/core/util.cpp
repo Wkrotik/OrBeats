@@ -180,6 +180,18 @@ size_t codepoints(std::string_view text) {
     for (char c : text) n += (c & 0xC0) != 0x80;
     return n;
 }
+std::string toBase64(std::string_view data) {
+    static const char DIGITS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((data.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < data.size(); i += 3) {
+        const size_t left = std::min<size_t>(3, data.size() - i);
+        uint32_t bits = 0;
+        for (size_t k = 0; k < 3; ++k) bits = bits << 8 | (k < left ? uint8_t(data[i + k]) : 0);
+        for (size_t k = 0; k < 4; ++k) out += k <= left ? DIGITS[bits >> (18 - 6 * k) & 63] : '=';
+    }
+    return out;
+}
 std::string clip(const std::string& text, size_t characters) {
     size_t at = 0;
     for (size_t n = 0; at < text.size(); ++at)

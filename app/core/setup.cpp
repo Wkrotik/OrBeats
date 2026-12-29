@@ -81,12 +81,10 @@ std::string pluginVersion(const Bytes& file) {
     return "";
 }
 
-// Songs from this app, as many as it installs, and the switches on its Settings page.
+// One that only starts mods, from the folder of this app.
 static bool fitsThisApp(const Bytes& file) {
     Bytes elf = plainElf(file);
-    return elf.find("ORB_MODES_V1") != elf.npos && elf.find("ORB_NATIVE_MAPS_V1") != elf.npos && elf.find("ORB_SETTINGS_V1") != elf.npos &&
-           elf.find("ORB_SONGS_500") != elf.npos && elf.find("ORB_ADDONS_V1") != elf.npos && elf.find("ORB_HOME_V1") != elf.npos &&
-           elf.find("ORB_MODS_V2") != elf.npos;
+    return elf.find("ORB_HOME_V1") != elf.npos && elf.find("ORB_RUNTIME_V1") != elf.npos;
 }
 
 // ---- State -------------------------------------------------------------------------------------
@@ -140,7 +138,21 @@ void installPlugin(Http* http, SetupState& state) {
     if (!state.problem.empty()) throw Refuse(state.problem);
     const PluginState& p = state.plugin;
     Bytes file;
-    if (std::string wanted = p.offer(); !wanted.empty() || !p.fits) {
+    // Only automatic first setup can fall back. Never substitute another build for an explicit update.
+    if (http && p.installed.empty() && p.latest.empty()) {
+        try {
+            const Release release = latestRelease(*http);
+            if (!release.plugin.empty() && !isNewer(p.bundled, release.plugin)) {
+                Bytes candidate = http->get(RELEASES + ("download/v" + release.plugin) + "/orbeats.prx", 2'000'000);
+                if (int64_t(candidate.size()) != release.bytes || sha256(candidate) != release.hash ||
+                    pluginVersion(candidate) != release.plugin || !fitsThisApp(candidate)) throw Refuse("Incompatible or damaged runtime download");
+                file = std::move(candidate);
+            }
+        } catch (const Refuse& error) {
+            log(std::string("First setup: using bundled runtime: ") + error.what());
+        }
+    }
+    if (std::string wanted = p.offer(); file.empty() && (!wanted.empty() || !p.fits)) {
         if (isNewer(p.installed, wanted.empty() ? p.bundled : wanted)) throw Refuse("The installed plugin is newer. Update OrBeats Manager first.");
         if (isNewer(p.latest, p.bundled) && http) {
             const Release release = latestRelease(*http);

@@ -1,7 +1,5 @@
 #include "mods_page.h"
 
-#include <include/mod_list.h>
-
 #include <algorithm>
 
 #include "library.h"
@@ -13,16 +11,6 @@ namespace orb {
 
 using namespace look;
 
-struct ModsPage::Included {
-    const char *id, *name, *text, *picture;
-    bool Settings::*field;
-};
-const std::vector<ModsPage::Included> ModsPage::INCLUDED{
-    {":songs", ORB_MOD_SONGS, "Adds the songs you install to Beat Saber, in a tab of their own.", "songs.png", &Settings::songs},
-    {":models", ORB_MOD_MODELS, "Your own sabers, stages, character and notes. Get them in Models.", "models.png", &Settings::customModels},
-    {":page", "Mods page", "The page next to the main menu in Beat Saber, where you change the options of all your mods in the headset.", "page.png", &Settings::modsPage},
-};
-
 // ---- What there is -----------------------------------------------------------------------------
 
 std::vector<ModsPage::Item> ModsPage::items(bool all) const {
@@ -32,20 +20,15 @@ std::vector<ModsPage::Item> ModsPage::items(bool all) const {
         for (const ModCard& mod : found) {
             const auto mine = pair(mod, own);
             const bool offer = canRun(mod, pluginVersion) && (mine == own.end() || (!mine->version.empty() && isNewer(mod.version, mine->version)));
-            out.push_back({nullptr, mod, mine == own.end() ? std::nullopt : std::optional(*mine), offer});
+            out.push_back({mod, mine == own.end() ? std::nullopt : std::optional(*mine), offer});
         }
         return out;
     }
     for (const ModCard& mod : own) {
         const auto newest = pair(mod, found);
-        const bool newer = newest != found.end() && !mod.version.empty() && isNewer(newest->version, mod.version);
-        out.push_back({nullptr, newer ? *newest : mod, mod, newer && canRun(*newest, pluginVersion)});
-    }
-    for (const Included& part : INCLUDED) {
-        Item item;
-        item.included = &part;
-        item.mod.id = part.id, item.mod.name = part.name, item.mod.description = part.text, item.mod.picture = platform::resource(part.picture);
-        out.push_back(item);
+        const bool newer = newest != found.end() && !mod.version.empty() && (isNewer(newest->version, mod.version) ||
+            (!mod.problem.empty() && mod.version == newest->version && mod.sha256 == newest->sha256));
+        out.push_back({newer ? *newest : mod, mod, newer && canRun(*newest, pluginVersion)});
     }
     return out;
 }
@@ -59,9 +42,6 @@ int ModsPage::updates() const {
     int count = 0;
     for (const Item& item : items(false)) count += item.newer();
     return count;
-}
-bool ModsPage::isOn(const Included& part) const {
-    return kit.settings.*part.field;
 }
 std::string ModsPage::status() const {
     const int waiting = updates();
@@ -90,10 +70,22 @@ void ModsPage::loadList() {
 }
 std::vector<BarItem> ModsPage::views() {
     if (open || selection.on) return {};
-    return bar();
+    auto tabs = bar();
+    tabs.resize(2);  // L2/R2 switch views, never run actions.
+    return tabs;
 }
 std::vector<BarItem> ModsPage::bar() {
-    return {{"Browse", [this] { browsing = true; if (!loaded && !loading_) loadList(); }, browsing}, {"Installed", [this] { browsing = false; }, !browsing}};
+    std::vector<BarItem> result{{"Browse", [this] { browsing = true; if (!loaded && !loading_) loadList(); }, browsing}, {"Installed", [this] { browsing = false; }, !browsing}};
+    const int count = updates();
+    if (count) result.push_back({format("Update all (%d)", count), [this] {
+        std::vector<ModCard> pending;
+        for (const Item& item : items(false)) if (item.newer()) pending.push_back(item.mod);
+        if (!pending.empty()) askInstall(pending);
+    }, false, SQUARE});
+    if (browsing) result.push_back({"Make a mod", [this] {
+        kit.message("Make a mod", "Find the SDK and porting guide at github.com/Wkrotik/orbeats-mods. Submit a pull request for review to share your mod here.");
+    }, false, TRIANGLE});
+    return result;
 }
 void ModsPage::update(double seconds) {
     grids[browsing].update(kit, seconds);
@@ -137,7 +129,7 @@ Selection::Cards ModsPage::cards(const std::vector<Item>& all) const {
 static long songsWith(unsigned mod) {
     try {
         const std::vector<Entry> songs = loadLibrary();
-        return std::count_if(songs.begin(), songs.end(), [&](const Entry& song) { return (song.mods & mod) != 0; });
+        return std::count_if(songs.begin(), songs.end(), [&](const Entry& song) { return mod == ~0u || (song.mods & mod) != 0; });
     } catch (const Refuse&) {
         return 0;
     }
@@ -147,14 +139,15 @@ static long songsWith(unsigned mod) {
 
 std::vector<Action> ModsPage::actions(const Item& item) {
     std::vector<Action> out;
-    if (item.included) out.push_back(isOn(*item.included) ? Action{"Turn off", [this, part = item.included] { kit.flip(part->field); }} : Action{"Turn on", [this, part = item.included] { kit.flip(part->field); }, true});
-    else if (!item.mine && item.offered()) out.push_back({"Install", [this, mod = item.mod] { install(mod); }, true});
-    else if (item.newer()) out.push_back({"Update", [this, mod = item.mod] { install(mod); }, true});
+    if (!item.mine && item.offered()) out.push_back({"Install", [this, mod = item.mod] { install(mod); }, true});
+    else if (item.newer() || (item.mine && !item.mine->problem.empty() && item.canUpdate))
+        out.push_back({item.newer() ? "Update" : "Repair", [this, mod = item.mod] { install(mod); }, true});
     if (item.mine) out.push_back({"Remove", [this, mod = *item.mine] { remove(mod); }});
     out.push_back({"Back", [this] { open.reset(); }});
     return out;
 }
 void ModsPage::install(const ModCard& card) {
+    if (!card.dependencies.empty() || !card.component.empty()) return askInstall({card});
     working = true;
     kit.worker.run(
         [this, card](Http& http) {
@@ -178,13 +171,11 @@ void ModsPage::useSelected() {
     if (newer.empty()) return removeAll(chosen);
     kit.menu(plural(chosen.size(), "mod") + " selected", {{"Update " + plural(newer.size(), "mod"), [this, newer] { askInstall(newer); }}, {"Remove " + plural(chosen.size(), "mod"), [this, chosen] { removeAll(chosen); }}});
 }
-void ModsPage::askInstall(const std::vector<ModCard>& mods) {  // Only when there is something to know about them.
-    std::vector<std::string> warnings;
-    for (const ModCard& mod : mods)
-        if (!mod.warning.empty()) warnings.push_back(mod.name + ": " + mod.warning);
-    if (warnings.empty()) return installAll(mods);
-    kit.dialog = Dialog{"Install " + plural(mods.size(), "mod") + "?", {"Good to know before you install:"}, warnings, {"Install " + plural(mods.size(), "mod"), "Cancel"},
-                        [this, mods](int choice) { if (!choice) installAll(mods); }, true};
+void ModsPage::askInstall(const std::vector<ModCard>& requested) {
+    std::vector<ModCard> mods;
+    try { mods = planMods(requested, found, own, pluginVersion); }
+    catch (const Refuse& e) { return kit.message("Cannot install these mods", sentence(e.what())); }
+    installAll(mods);  // What there is to say about a mod is on its page. Nobody has to confirm it.
 }
 void ModsPage::installAll(const std::vector<ModCard>& mods) {
     std::vector<std::string> titles;
@@ -207,13 +198,21 @@ void ModsPage::installAll(const std::vector<ModCard>& mods) {
 
 // Songs that can't be played without this mod.
 static std::string lossOf(const ModCard& mod) {
+    if (contains(mod.provides, std::string("songs")))
+        if (const long mine = songsWith(~0u)) return format("Your %ld song%s on this PS4, but Beat Saber doesn't show %s without this mod.", mine, mine == 1 ? " stays" : "s stay", mine == 1 ? "it" : "them");
+    if (contains(mod.provides, std::string("models.sabers"))) return "Your models stay on this PS4, but Beat Saber doesn't show them without this mod.";
+    if (contains(mod.provides, std::string("playlists"))) return "Your playlists stay on this PS4, but Beat Saber doesn't show them without this mod.";
+    if (contains(mod.provides, std::string("settings"))) return "Your mods keep their options, but you can't change them in Beat Saber without this mod.";
     for (const MapMod& one : MAP_MODS)
         if (one.id == mod.id && one.bit & NEEDED_MODS)
             if (const long need = songsWith(one.bit)) return format("%ld of your songs need%s ", need, need == 1 ? "s" : "") + mod.name + ". Beat Saber leaves " + (need == 1 ? "it" : "them") + " out until you install it again.";
     return "";
 }
-void ModsPage::removeAll(const std::vector<ModCard>& mods) {
-    if (mods.size() == 1) return remove(mods[0]);
+void ModsPage::removeAll(const std::vector<ModCard>& requested) {
+    if (requested.size() == 1) return remove(requested[0]);
+    std::vector<ModCard> mods;
+    try { mods = planRemoval(requested, own); }
+    catch (const Refuse& e) { return kit.message("Cannot remove these mods", sentence(e.what())); }
     std::vector<std::string> text{"These mods and their options will be deleted from this PS4."}, names;
     for (const ModCard& mod : mods) {
         names.push_back(mod.name);
@@ -258,8 +257,8 @@ void ModsPage::draw(Canvas& c) {
     const Selection::Cards choice = cards(all);
     std::vector<GridCard> list;
     for (const Item& item : all) {
-        const std::string tag = item.newer() ? "Update" : item.included ? (isOn(*item.included) ? "" : "Off") : browsing && item.mine ? "Installed" : "";
-        list.push_back({item.mod.name, item.included ? "Part of OrBeats" : item.mod.author, item.mod.picture, tag, Fit::Unknown, selection.mark(item.mod.id, contains(choice.ids, item.mod.id))});
+        const std::string tag = item.mine && (!item.mine->problem.empty() || item.mine->failedStart) ? "Check" : item.newer() ? "Update" : browsing && item.mine ? "Installed" : "";
+        list.push_back({item.mod.name, item.mod.author, item.mod.picture, tag, Fit::Unknown, selection.mark(item.mod.id, contains(choice.ids, item.mod.id))});
     }
     if (selection.on) selection.draw(kit, c, "mod", "");
     else top.draw(kit, c, bar(), "");
@@ -270,7 +269,7 @@ void ModsPage::draw(Canvas& c) {
     if (working) return batch.draw(kit, c);
     if (selection.on) {
         const Item* here = size_t(grid.focus) < all.size() ? &all[size_t(grid.focus)] : nullptr;
-        const std::string why = !here || contains(choice.ids, choice.focused) ? "" : here->included ? "Part of OrBeats, it can only be turned off" : here->mine ? "Already installed" : "Needs OrBeats " + here->mod.needs + " or newer";
+        const std::string why = !here || contains(choice.ids, choice.focused) ? "" : here->mine ? "Already installed" : "Needs OrBeats " + here->mod.needs + " or newer";
         const bool updates = std::any_of(all.begin(), all.end(), [&](const Item& item) { return item.newer() && selection.marked.count(item.mod.id); });
         const std::string count = plural(selection.marked.size(), "mod");
         return selection.drawHints(kit, c, choice, browsing ? "Install " + count : updates ? "Update or remove" : "Remove " + count, why);
@@ -286,7 +285,7 @@ void ModsPage::drawDetail(Canvas& c, const Item& item) {
     const int x = MARGIN + 480 + 64, width = Canvas::W - MARGIN - x;
     int y = 236;
     for (const std::string& line : Canvas::wrap(kit.bold, 56, mod.name, width, 2)) c.text(kit.bold, 56, x, y, line, INK, width), y += 66;
-    c.text(kit.medium, 34, x, y, item.included ? "Part of OrBeats" : mod.author.empty() ? "Copied here by hand" : "By " + mod.author, INK, width), y += 46;
+    c.text(kit.medium, 34, x, y, mod.author.empty() ? "Copied here by hand" : "By " + mod.author, INK, width), y += 46;
     std::vector<std::string> facts;
     if (!mod.version.empty()) facts.push_back("Version " + mod.version);
     if (mod.bytes) facts.push_back(format("%zu KB", (mod.bytes + 1023) / 1024));
@@ -306,12 +305,15 @@ void ModsPage::drawDetail(Canvas& c, const Item& item) {
         y += 10;
     };
     if (!mod.warning.empty()) note(mod.warning, AMBER);
-    if (item.included) note(isOn(*item.included) ? "On." : "Off.", isOn(*item.included) ? GREEN : MUTED);
-    else {
-        if (item.mine) note(item.mine->version != mod.version ? "Version " + item.mine->version + " is installed." : "Installed.", GREEN);
-        if (!mod.needs.empty() && !canRun(mod, pluginVersion)) note("Needs plugin " + mod.needs + " or newer. Check for updates in Settings.", AMBER);
-    }
-    if (item.mine || (item.included && isOn(*item.included) && std::string(mod.id) != ":page")) note("Its options are on the Mods page in Beat Saber, left of the main menu.", MUTED);
+    if (item.mine && !item.mine->problem.empty()) note(item.mine->problem + ".", AMBER);
+    else if (item.mine) note(item.mine->version != mod.version ? "Version " + item.mine->version + " is installed." : "Installed.", GREEN);
+    if (item.mine && item.mine->failedStart) note("Failed to start in the last game log. See /data/orbeats/logs/game.txt.", AMBER);
+    std::vector<std::string> needs;
+    for (const auto& [id, version] : mod.dependencies) needs.push_back(id + " " + version + "+");
+    if (!needs.empty()) note("Requires: " + join(needs, ", "), MUTED);
+    if (!mod.needs.empty() && !canRun(mod, pluginVersion)) note("Needs plugin " + mod.needs + " or newer. Check for updates in Settings.", AMBER);
+    if (mod.options && !provided("settings") && mod.id != "mod-settings") note("Install Mod Settings, too, to change its options in Beat Saber.", MUTED);
+    else if (item.mine && mod.options) note("Its options are on the Mods page in Beat Saber, left of the main menu.", MUTED);
     if (!mod.origin.empty()) note("Based on " + mod.origin.substr(startsWith(mod.origin, "https://") ? 8 : 0), MUTED);
     kit.hints(c, {{CROSS, "Select"}, {CIRCLE, "Back"}});
 }

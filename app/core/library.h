@@ -1,5 +1,6 @@
 // The installed songs: the plugin's library file and the files next to it.
 #pragma once
+#include "rules.h"
 #include "beatsaver.h"
 #include "bundle.h"
 #include "home.h"
@@ -26,7 +27,7 @@ struct Entry {
     std::string id, title, author, sha256, stage;  // An empty stage is the standard one.
     FileCheck bundle, cover, preview;
     float bpm = 0, duration = 0, previewSeconds = 0;
-    std::array<ModeStats, 5> modes{};  // Standard first.
+    std::array<ModeStats, MODE_COUNT> modes{};  // Standard first.
     float lufs = -14, offset = 0;
     uint32_t mods = 0;  // Of all its charts: 1 Noodle Extensions, 2 Mapping Extensions, 4 Chroma. The plugin leaves the song out without them.
     std::array<std::array<std::optional<std::array<float, 4>>, 9>, 5> palettes{};
@@ -57,6 +58,7 @@ std::vector<Installed> loadInstalled();  // Reads the files next to each song on
 struct Prepared {
     Entry entry;
     Bytes bundle, cover, preview, details, score;
+    std::vector<Bytes> icons;  // Of its modes and mappers: icon-0.png and so on, as `details` calls them.
 };
 Prepared prepareSong(const Files& files, const Converted& made, const Bytes& details, const std::string& mapHash);
 void installSong(const Prepared& song, const std::string& replacesId);  // replacesId: an older version of the same map, or empty.

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "importer.h"
+#include "quest_catalog.h"
 
 namespace orb {
 
@@ -10,7 +11,7 @@ static std::string text(const Value* v) { return v && v->text() ? v->str() : "";
 static double number(const Value* v) { return v && v->finite() ? v->num() : 0; }
 
 std::string chartLabel(const std::string& mode, const std::string& difficulty) {
-    static const std::pair<const char*, const char*> NAMES[] = {{"Standard", ""}, {"OneSaber", "One Saber "}, {"NoArrows", "No Arrows "}, {"90Degree", "90° "}, {"360Degree", "360° "}};
+    static const std::pair<const char*, const char*> NAMES[] = {{"Standard", ""}, {"OneSaber", "One Saber "}, {"NoArrows", "No Arrows "}, {"90Degree", "90° "}, {"360Degree", "360° "}, {"Lawless", "Lawless "}, {"Lightshow", "Lightshow "}};
     std::string prefix = mode + " ";
     for (auto [name, label] : NAMES)
         if (mode == name) prefix = label;
@@ -55,10 +56,12 @@ unsigned missingMods(const MapCard& card, unsigned installed) {
 }
 
 std::vector<MapCard> search(Http& http, const Search& query, int page) {
+    static_assert(std::size(SEARCH_FILTERS) == std::size(quest::searchFilters));
+    if (size_t(query.sort) >= std::size(SORTS) || size_t(query.filter) >= std::size(SEARCH_FILTERS)) throw Refuse("Unknown search option");
     // "Best match" without words would be an arbitrary order.
     const char* order = query.text.empty() && query.sort == BEST_MATCH ? "Rating" : SORTS[query.sort].key;
-    Value reply = parseJson(http.get(format("https://api.beatsaver.com/search/text/%d?q=%s&sortOrder=%s", page,
-                                            urlEncode(query.text).c_str(), order), 8 << 20));
+    Value reply = parseJson(http.get(format("https://api.beatsaver.com/search/text/%d?q=%s&sortOrder=%s%s", page,
+                                            urlEncode(query.text).c_str(), order, quest::searchFilters[query.filter]), 8 << 20));
     std::vector<MapCard> out;
     for (const Value& map : reply.at("docs").items()) {
         try {

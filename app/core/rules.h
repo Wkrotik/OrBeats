@@ -8,7 +8,8 @@
 
 namespace orb {
 
-inline constexpr const char* MODES[] = {"Standard", "OneSaber", "NoArrows", "90Degree", "360Degree"};
+inline constexpr const char* MODES[] = {"Standard", "OneSaber", "NoArrows", "90Degree", "360Degree", "Lawless", "Lightshow"};  // The last two come from SongCore. The game itself does not know them.
+inline constexpr size_t MODE_COUNT = std::size(MODES), LIGHTSHOW = 6;
 inline constexpr const char* DIFFS[] = {"Easy", "Normal", "Hard", "Expert", "ExpertPlus"};
 int modeIndex(std::string_view mode);  // -1 when unknown.
 int diffIndex(std::string_view difficulty);

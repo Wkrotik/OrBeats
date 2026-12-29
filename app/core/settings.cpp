@@ -11,8 +11,7 @@ struct Switch {
     bool Settings::*field;
 };
 constexpr Switch SWITCHES[] = {
-    {"hide_unsupported", &Settings::hideUnsupported}, {"automatic_packs", &Settings::automaticPacks},
-    {"songs", &Settings::songs}, {"own_tab", &Settings::ownTab}, {"mods_page", &Settings::modsPage}, {"custom_models", &Settings::customModels}};
+    {"hide_unsupported", &Settings::hideUnsupported}, {"automatic_packs", &Settings::automaticPacks}};
 
 bool load(const std::string& path, Settings& out) {
     try {

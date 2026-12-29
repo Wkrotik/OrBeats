@@ -238,7 +238,7 @@ static Song importV2(MapSource source, const SongAudio& audio) {
             auto chart = source.chart(d.at("_beatmapFilename"));
             entries.push_back({mode, &d, chart});
             if (d.has("_orbeatsMods")) continue;  // The game reads these as they are.
-            if (startsWith(versionOf(*chart, "_version"), "2.") && mode >= 3)
+            if (startsWith(versionOf(*chart, "_version"), "2.") && (mode == 3 || mode == 4))
                 for (const Value& e : chart->get("_events", EMPTY_LIST).items())
                     if (e.get("_type", NOTHING).is(14) || e.get("_type", NOTHING).is(15)) forceNative = preserve = true;
             if (startsWith(versionOf(*chart, "version"), "3.")) {
@@ -264,6 +264,7 @@ static Song importV2(MapSource source, const SongAudio& audio) {
         level.njs = noteSpeed(level.difficulty, d.get("_noteJumpMovementSpeed"));
         level.offset = finite(d.get("_noteJumpStartBeatOffset"), "jump offset", -10, 10);
         bool native = false, preserved = false;
+        auto shown = [&](const Value& chart) { return entry.mode == int(LIGHTSHOW) || playable(chart); };  // That one is only watched.
         if (const Value* mods = d.find("_orbeatsMods")) {
             level.mods = mods->str(), level.chart = source.take(d.at("_beatmapFilename"), std::move(entry.chart)), level.light = source.take(d.at("_orbeatsLightshow"));
             preserved = level.chart.on("_notes") || playable(level.chart);
@@ -272,12 +273,12 @@ static Song importV2(MapSource source, const SongAudio& audio) {
             if (startsWith(versionOf(raw, "version"), "3.")) raw = withModernEditorData(std::move(raw));
             if (startsWith(versionOf(raw, "_version"), "2.")) {
                 int placeholders = 0;
-                raw = v2ToV3(raw, entry.mode >= 3, bpm, &placeholders);
+                raw = v2ToV3(raw, entry.mode == 3 || entry.mode == 4, bpm, &placeholders);
                 if (placeholders) song.notices.push_back(format("Ignored %d empty wall entries in %s; every playable wall is kept.", placeholders, level.name().c_str()));
             }
             raw = withoutInertIndices(std::move(raw));
             native = startsWith(versionOf(raw, "version"), "4.");
-            if ((forceNative || native) && !playable(raw)) {
+            if ((forceNative || native) && !shown(raw)) {
                 skipped.push_back(level.name());
                 continue;
             }
@@ -322,7 +323,7 @@ static Song importV2(MapSource source, const SongAudio& audio) {
         bool boxes = native ? level.light.on("eventBoxGroups") || hasBoxes(level.light) || level.light.on("vfxEventBoxGroups") : hasBoxes(level.chart);
         if (boxes && !isStage(stage))
             throw Refuse("event-box lighting requires an available PS4 stock environment; requested " + (stage.text() ? stage.str() : "None"));
-        if (!preserved && !playable(level.chart)) {
+        if (!preserved && !shown(level.chart)) {
             skipped.push_back(level.name());
             continue;
         }
@@ -331,7 +332,7 @@ static Song importV2(MapSource source, const SongAudio& audio) {
         kept.push_back(&d);
         song.levels.push_back(std::move(level));
     }
-    if (song.levels.empty()) throw Refuse("No playable Standard difficulties; lighting-only charts cannot be installed.");
+    if (song.levels.empty()) throw Refuse("None of its difficulties holds anything to play.");
     if (!song.stage.empty())
         for (const std::string& used : stagesUsed)
             if (used != song.stage) throw Refuse("mixed per-difficulty environments need independent routing; not supported yet");

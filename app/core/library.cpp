@@ -7,6 +7,7 @@
 #include "image.h"
 #include "platform.h"
 #include "parallel.h"
+#include "song_details.h"
 
 namespace orb {
 
@@ -31,7 +32,7 @@ Bytes encodeLibrary(const std::vector<Entry>& songs) {
     if (songs.size() > MAX_SONGS) throw Refuse(format("The PS4 can hold %d songs. Remove one first.", int(MAX_SONGS)));
     bool modes = false, looks = false, stages = false, mods = false;
     for (const Entry& s : songs) {
-        for (int m = 1; m < 5; ++m) modes = modes || s.modes[size_t(m)].mask;
+        for (size_t m = 1; m < MODE_COUNT; ++m) modes = modes || s.modes[m].mask;
         looks = looks || s.lufs != -14 || s.offset != 0 || s.hasPalettes();
         stages = stages || !s.stage.empty();
         mods = mods || s.mods;
@@ -83,10 +84,10 @@ Bytes encodeLibrary(const std::vector<Entry>& songs) {
         }
         if (modes) {
             uint32_t mask = 0;
-            for (size_t m = 1; m < 5; ++m) mask |= uint32_t(s.modes[m].mask != 0) << (m - 1);
+            for (size_t m = 1; m < MODE_COUNT; ++m) mask |= uint32_t(s.modes[m].mask != 0) << (m - 1);
             putLe(out, mask);
             check(s.modes[0].mask || mask);
-            for (size_t m = 1; m < 5; ++m)
+            for (size_t m = 1; m < MODE_COUNT; ++m)
                 if (s.modes[m].mask) whole(s.modes[m].mask, 1, 31), rows(s.modes[m], 100000, 10);
         }
         if (mods) whole(s.mods, 0, 7);
@@ -138,8 +139,8 @@ std::vector<Entry> decodeLibrary(const Bytes& data) {
         }
         if (version >= 4) {
             uint32_t mask = whole();
-            check(mask < 16);
-            for (size_t m = 1; m < 5; ++m)
+            check(mask < 1u << (MODE_COUNT - 1));
+            for (size_t m = 1; m < MODE_COUNT; ++m)
                 if (mask & 1u << (m - 1)) s.modes[m].mask = whole(), rows(s.modes[m]);
         }
         if (version >= 5) s.mods = whole();
@@ -207,7 +208,7 @@ static Installed readDetails(const Entry& entry) {
     }
     if (card.charts.empty()) {
         card.bpm = entry.bpm, card.mapper = song.mapper;
-        for (size_t m = 0; m < 5; ++m)
+        for (size_t m = 0; m < MODE_COUNT; ++m)
             for (size_t d = 0; d < 5; ++d)
                 if (entry.modes[m].mask & 1u << d) card.charts.push_back(chartLabel(std::string(MODES[m]), std::string(DIFFS[d])));
     }
@@ -237,6 +238,36 @@ static std::string listText(std::string text) {  // The plugin's list holds up t
     text.erase(std::remove_if(text.begin(), text.end(), [](unsigned char c) { return c < 32 || c == 127; }), text.end());
     while (text.size() > 255) text = clip(text, codepoints(text) - 1);
     return text;
+}
+
+// The small pictures that a map brings for its modes and mappers. What cannot be read is left out.
+static constexpr size_t MOST_ICONS = 16;
+static std::string iconName(size_t i) { return "icon-" + std::to_string(i) + ".png"; }
+static std::vector<Bytes> takeIcons(Value& own, const MapSource& source) {
+    std::vector<Bytes> icons;
+    std::map<std::string, std::string> known;
+    auto take = [&](Value& of) {
+        Value* icon = of.object() ? of.find("icon") : nullptr;
+        if (!icon) return;
+        const std::string path = icon->text() ? icon->str() : "";
+        auto found = known.find(path);
+        if (found == known.end() && icons.size() < MOST_ICONS) {
+            std::string name;
+            try {
+                icons.push_back(encodePng(squareImage(decodeImage(source.file(Value(path))), 128)));
+                name = iconName(icons.size() - 1);
+            } catch (const Refuse&) {
+            }
+            found = known.emplace(path, name).first;
+        }
+        if (found == known.end() || found->second.empty()) of.erase("icon");
+        else of.set("icon", found->second);
+    };
+    if (Value* modes = own.find("characteristics"); modes && modes->object())
+        for (Member& mode : modes->members()) take(mode.value);
+    if (Value* people = own.find("contributors"); people && people->array())
+        for (Value& one : people->items()) take(one);
+    return icons;
 }
 
 Prepared prepareSong(const Files& files, const Converted& made, const Bytes& details, const std::string& mapHash) {
@@ -299,6 +330,11 @@ Prepared prepareSong(const Files& files, const Converted& made, const Bytes& det
     }
     if (const Value& custom = info.get("_customData", EMPTY_OBJECT); custom.object())
         if (const std::string stage = trim(listText(custom.textOr("_customEnvironment", ""))); !stage.empty()) stored.set("orbeatsStage", stage);
+    // For mods in the game: labels, contributors, warnings and wishes, which the song itself has no place for.
+    Value own = songDetails(info, v4);
+    out.icons = takeIcons(own, source);
+    if (own.truthy() && writeJson(own).size() <= 256 << 10) stored.set("songcore", std::move(own));
+    else out.icons.clear();
     out.details = writeJson(stored);
     out.score = scoreRecord(e, mapHash);
     encodeLibrary({e});  // Refuses anything the plugin could not list, before a file is written.
@@ -309,6 +345,7 @@ static void deleteSongFiles(const std::string& id) {
     std::string media = BASE + "/" + id + "-media";
     for (const std::string& path : {BASE + "/" + id + ".bundle", BASE + "/" + id + "-score-source.bin", media + "/song-cover.png", media + "/preview.wav", media + "/map-info.json"})
         removeFile(path);
+    for (size_t i = 0; i < MOST_ICONS; ++i) removeFile(media + "/" + iconName(i));
     removeFolder(media);
     forgetDetails(id);
 }
@@ -326,6 +363,9 @@ void installSong(const Prepared& song, const std::string& replacesId) {
         replaceFile(e.bundlePath(), song.bundle);
         replaceFile(e.mediaFolder() + "/song-cover.png", song.cover);
         replaceFile(e.mediaFolder() + "/preview.wav", song.preview);
+        for (size_t i = 0; i < MOST_ICONS; ++i)
+            if (const std::string path = e.mediaFolder() + "/" + iconName(i); i < song.icons.size()) replaceFile(path, song.icons[i]);
+            else removeFile(path);
         replaceFile(e.mediaFolder() + "/map-info.json", song.details);
         forgetDetails(e.id);
         replaceFile(BASE + "/" + e.id + "-score-source.bin", song.score);

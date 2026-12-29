@@ -8,7 +8,10 @@
 #include <tuple>
 #include <unordered_map>
 
-#include "addons/bsm.h"
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"  // The mod uses all of it.
+#include "bsm.h"
+#pragma clang diagnostic pop
 #include "image.h"
 #include "model.h"
 
@@ -115,7 +118,7 @@ struct Model {
     void count(size_t more);  // Refuses models that would need too much memory.
 };
 
-// The bones of a character, as in plugin/addons/body.h.
+// The bones of a character, as in body.h of the mod Custom Models.
 enum Bone { HIPS, SPINE, CHEST, NECK, HEAD, SHOULDER, ARM, FOREARM, HAND, R_SHOULDER, R_ARM, R_FOREARM, R_HAND, THIGH, CALF, FOOT, R_THIGH, R_CALF, R_FOOT, BONES };
 // What both kinds of characters share. Every bone's own rotation is dropped: the plugin turns bones from the rest pose.
 struct Body {
@@ -149,7 +152,7 @@ private:
 void pose(Shape& shape, const std::vector<Mat>& joints);
 
 using ColorOf = std::array<double, 5>;  // Red, green, blue, share of the saber's colour, opacity.
-void convertUnity(Model& model, std::string_view file);
+void convertUnity(Model& model, std::string_view file, std::string_view questRoot = {});
 void convertVrm(Model& model, std::string_view file);
 void convertPreset(Model& model, std::string_view file);
 

@@ -1,5 +1,80 @@
 # App changes
 
+## 0.23.6
+
+- Mods install without a question. What there is to know about a mod, such as "Experimental", is text on its page.
+- Several selected maps install without a question, too. Those that play with changes are counted at the end, and the page of a song shows what is different. A whole playlist still asks, because it can be long.
+- Maps with Noodle Extensions, Mapping Extensions or Chroma no longer warn about it. Only the pages of the three mods do.
+
+## 0.23.5
+
+- No changes. The same version as the plugin.
+
+## 0.23.4
+
+- No changes. The same version as the plugin.
+
+## 0.23.3
+
+- Maps that use Noodle Extensions, Mapping Extensions or Chroma say before you install them that they can look different from PC and can crash the game. The three mods say it, too.
+
+## 0.23.2
+
+- No changes. The same version as the plugin.
+
+## 0.23.1
+
+- Notes and sabers with the shiny shaders of CustomNotes and CustomSaber (`BeatSaber P/Complete` and `Tach/Complete`) look as on PC: dark or coloured metal and plastic with light from the model's own lamp and the reflections of its own picture. Before, they were one flat glowing colour, and a dark model came out bright. Add these models again to see it.
+- Stages can ask for the game's own dark floor by name (`_dark_replace`), as with CustomPlatforms. Needs Custom Models 1.0.1.
+
+## 0.23.0
+
+- OrBeats has no built-in mods any more. **SongCore** adds your songs, **Custom Models** shows sabers, notes, stages and characters, and **Mod Settings** is the page in the game. Install, update and remove each like any other mod.
+- Playlists are `.bplist` files in `/data/orbeats/playlists`, the same as on Quest and PC, and no longer in `playlists.json`. The mod **PlaylistManager** shows them in the game and changes them there. Files you copy there can be changed, too: OrBeats only touches the song list and the name, and leaves the rest as it is. There can be 64 instead of 12.
+- Your own playlists get their picture inside the file. A playlist that came with one keeps it.
+- The first setup recommends SongCore, PlaylistManager and Mod Settings. You can also choose mods yourself, or none.
+- OrBeats asks before it installs a map without SongCore, a playlist without PlaylistManager, a model without Custom Models, or a mod with options without Mod Settings: install what is missing, continue without it, or cancel.
+- **Lawless** and **Lightshow** charts are installed. So are charts that only have walls. Both need SongCore 2.0.0.
+- Keep the small pictures that a map brings for its modes and mappers.
+- A map's own colours from its custom data are applied by SongCore in the game, where you can turn them off, and no longer written into the song list. Songs that are already installed keep them as they are.
+- Removed: the switches for parts of OrBeats under Mods. Removing a mod turns it off, and your songs and models stay on the PS4.
+
+## 0.22.0
+
+- Keep a map's custom details when it is installed: difficulty and characteristic labels, requirements, suggestions, warnings, information, colours and contributors. They are read by Quest SongCore's own parser (MIT, pinned at `851cb60`) and stored in the song's `map-info.json` for mods in the game, first of all SongCore. Songs that are already installed need to be installed again.
+
+## 0.21.0
+
+- Installed → top bar → Square sorts the current pack by title, artist, mapper, length or BPM and filters by map requirements or duration. Options still starts selection. Random Song uses the filtered view; stored playlists and the game’s order stay intact.
+
+## 0.20.0
+
+- Read local Quest PlaylistCore `.bplist` files as read-only packs of installed maps. No downloads or changes to source playlists.
+- Browse → Square → Filter uses Quest SongDownloader's Ranked, Mapping Extensions, Noodle Extensions and Chroma search parameters.
+- Add Random Song Picker to Installed, scoped to the visible pack. Use MetaCore duration formatting and pin SongCore capability matching to Quest 1.40.8_7379.
+
+## 0.19.0
+
+- Convert local Quest `.whacker` saber and `.cyoob` note packages. Read manifest metadata, arrows and nested notes, chains and bombs. Prefer the desktop bundle where available. Android-only textures and custom shaders may not convert faithfully.
+
+## 0.18.0
+
+- First setup prefers a verified compatible release at least as recent as the bundled runtime, with offline fallback. Explicit updates still fail closed.
+- Check declared mod capability conflicts before installation, including dependencies. Warn before model installs or conversions when Custom Models is disabled.
+
+## 0.17.0
+
+- Custom song conversion uses Quest SongCore's capability name matching for requirements and suggestions. Recognize three explicit Mapping Extensions aliases, not arbitrary prefixes. Existing installed charts are not rewritten.
+
+## 0.16.0
+
+- Manager resolves minimum-version mod dependencies, shows additional installs before download and protects required mods from removal. Installed checks registration and file hashes, offers repair and flags explicit startup failures in the last game log.
+
+## 0.14.0
+
+- Mods: Update all shows the number of compatible upgrades and keeps mod warnings. Browse has a Make a mod shortcut to the contribution instructions.
+- Model help now points to the in-game picker.
+
 ## 0.13.0
 
 - Update the plugin independently of Manager. Check mod requirements against the installed plugin, not the app.

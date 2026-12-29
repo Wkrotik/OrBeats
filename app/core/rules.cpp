@@ -6,8 +6,8 @@
 namespace orb {
 
 int modeIndex(std::string_view mode) {
-    for (int i = 0; i < 5; ++i)
-        if (mode == MODES[i]) return i;
+    for (size_t i = 0; i < MODE_COUNT; ++i)
+        if (mode == MODES[i]) return int(i);
     return -1;
 }
 int diffIndex(std::string_view difficulty) {
@@ -225,6 +225,7 @@ Value difficultyCustomV4(const Value& custom) {
     return out;
 }
 
+// Only the game's own kind of colours. SongCore shows those in the custom data, and the player can turn them off.
 std::optional<Presentation> presentationOf(const Value& info) {
     Presentation out;
     const Value& schemes = info.get("_colorSchemes", EMPTY_LIST);
@@ -254,8 +255,6 @@ std::optional<Presentation> presentationOf(const Value& info) {
                     }
                 }
             }
-            for (size_t c = 0; c < 9; ++c)
-                if (const Value* own = d.get("_customData", EMPTY_OBJECT).find(LEGACY_COLORS[c])) palette.colors[c] = color(*own);
             int level = diffIndex(d.at("_difficulty").str());
             if (level < 0) throw Refuse("invalid presentation difficulty");
             Palette& target = out.palettes[size_t(level)];

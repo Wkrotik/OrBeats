@@ -48,6 +48,7 @@ using Files = std::map<std::string, Bytes>;
 Files unzip(std::string_view archive);
 const Bytes* findFile(const Files& files, const std::string& name);  // Exact name, else a unique match ignoring case.
 
+std::string toBase64(std::string_view data);
 std::string lower(std::string text);  // ASCII only.
 std::string trim(const std::string& text);
 bool startsWith(std::string_view text, std::string_view with);

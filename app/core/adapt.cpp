@@ -10,6 +10,7 @@
 
 #include "importer.h"
 #include "map_mods.h"
+#include "quest_songcore.h"
 
 namespace orb {
 
@@ -464,11 +465,24 @@ Value accepted(const Value& custom, Place place, Report& report, const std::stri
     }
     return out;
 }
+// Quest SongCore matches registered names ignoring whitespace and case. Only the
+// capabilities our PS4 engine actually supplies may authorize an unmodified chart.
+std::string capabilityName(const std::string& raw) {
+    if (raw.size() > 256) return "Unknown requirement: " + clip(raw, 80);
+    const auto key = songcore::sanitize(raw);
+    for (const MapMod& m : MAP_MODS)
+        if (key == songcore::sanitize(m.name)) return m.name;
+    if (key == "cinema") return "Cinema";
+    // Quest MappingExtensions src/main.cpp: requirementNames.
+    if (key == "mappingextensions-precisionplacement" || key == "mappingextensions-extranoteangles" || key == "mappingextensions-morelanes")
+        return "Mapping Extensions";
+    return clip(raw, 80);
+}
 Names modNames(const Value& custom, const std::string& key) {
     const Value& list = custom.get("_" + key, custom.get(key, EMPTY_LIST));
     Names out;
     if (list.array())
-        for (const Value& v : list.items()) out.push_back(clip(v.text() ? v.str() : "?", 80));
+        for (const Value& v : list.items()) out.push_back(v.text() ? capabilityName(v.str()) : "?");
     return out;
 }
 // Returns why this difficulty cannot be played without mods, or nothing.
@@ -492,11 +506,11 @@ std::string checkMods(const Chart& chart, const Value& custom, Report& report) {
 unsigned wantedMods(const Value& custom) {
     Names wanted = modNames(custom, "requirements");
     for (const std::string& name : wanted)
-        if (name != "Cinema" && std::none_of(std::begin(MAP_MODS), std::end(MAP_MODS), [&](const MapMod& m) { return startsWith(name, m.name); })) return 0;
+        if (name != "Cinema" && std::none_of(std::begin(MAP_MODS), std::end(MAP_MODS), [&](const MapMod& m) { return name == m.name; })) return 0;
     if (contains(modNames(custom, "suggestions"), "Chroma")) wanted.push_back("Chroma");
     unsigned out = 0;
-    for (const MapMod& m : MAP_MODS)  // Mapping Extensions has more names, such as "Mapping Extensions-More Lanes".
-        if (std::any_of(wanted.begin(), wanted.end(), [&](const std::string& name) { return startsWith(name, m.name); })) out |= m.bit;
+    for (const MapMod& m : MAP_MODS)
+        if (contains(wanted, std::string(m.name))) out |= m.bit;
     return out;
 }
 std::string letters(unsigned mods) {
@@ -582,7 +596,7 @@ class Adapted {
             Chart chart{mode.text() ? mode.str() : "None", entry.textOr(v4 ? "difficulty" : "_difficulty", ""), entry, {}};
             Value custom = entry.get(CUSTOM, EMPTY_OBJECT);
             std::string reason;
-            if (modeIndex(chart.mode) < 0) reason = "the PS4 version does not have " + clip(chart.mode, 40) + " charts";
+            if (modeIndex(chart.mode) < 0) reason = "OrBeats does not know " + clip(chart.mode, 40) + " charts";
             else if (diffIndex(chart.difficulty) < 0) reason = "unknown difficulty name";
             else {
                 const unsigned wanted = v4 ? 0 : wantedMods(custom), lacking = wanted & NEEDED_MODS & ~mods;
@@ -692,20 +706,11 @@ class Adapted {
 
     // The PS4 keeps one set of colours per difficulty, whatever the characteristic.
     void shareColours() {
-        auto colours = [&](const Chart& chart) {
-            Value own(Object{});
-            for (const std::string& name : colourNames())
-                if (const Value* v = chart.entry.at(CUSTOM).find(name)) own.set(name, *v);
-            return std::pair(own, chart.entry.get(PALETTE, NOTHING));
-        };
         std::map<std::string, const Chart*> first;
         for (Chart& chart : charts) {
             const Chart* prior = first.emplace(chart.difficulty, &chart).first->second;
-            if (prior == &chart || colours(*prior) == colours(chart)) continue;
-            auto [own, palette] = colours(*prior);
-            Value& custom = *chart.entry.find(CUSTOM);
-            for (const std::string& name : colourNames()) custom.erase(name);
-            for (const Member& m : own.members()) custom.set(m.key, m.value);
+            const Value palette = prior->entry.get(PALETTE, NOTHING);
+            if (prior == &chart || palette == chart.entry.get(PALETTE, NOTHING)) continue;
             chart.entry.erase(PALETTE);
             if (!palette.null()) chart.entry.set(PALETTE, palette);
             report.add("palette", chart.name());
@@ -769,7 +774,7 @@ public:
 // Drops the importer's own difficulty prefix, because the caller names the difficulty.
 std::string reasonOf(const Refuse& e) {
     std::string text = e.what();
-    if (startsWith(text, "No playable Standard difficulties")) return "it only contains lights";
+    if (startsWith(text, "None of its difficulties holds")) return "it only contains lights";
     if (size_t at = text.find(".dat): "); at != text.npos) text = text.substr(at + 7);
     return clip(text, 300);
 }

@@ -22,7 +22,13 @@ Converted MapsPage::convert(const MapCard& card, const Files& files, unsigned mo
     }
 }
 
+bool MapsPage::askForSongs(std::function<void()> proceed) {
+    return loaders.ask(kit, {"songs", "SongCore", "Beat Saber shows only its own songs until you install SongCore, the mod that adds yours."},
+                       [this](bool busy) { step = busy ? Step::Downloading : Step::None; }, proceed);
+}
+
 void MapsPage::install(const MapCard& card) {
+    if (askForSongs([this, card] { install(card); })) return;
     const Installed* old = installedMap(card.id);
     if (!old && songs.size() >= MAX_SONGS) return kit.message("Your library is full", format("There is room for %d songs. Remove one first.", int(MAX_SONGS)));
     step = Step::Downloading;
@@ -45,38 +51,36 @@ void MapsPage::install(const MapCard& card) {
 // ---- Several maps ------------------------------------------------------------------------------
 
 void MapsPage::askInstall(const std::vector<MapCard>& cards, const std::string& list) {
-    size_t mine = 0, full = 0, never = 0;
-    std::vector<std::string> changed;
+    size_t mine = 0, full = 0, changed = 0, never = 0;
     for (const MapCard& card : cards) {
         const Verdict verdict = verdictOf(card);
         if (installedMap(card.id)) ++mine;
         else if (verdict.fit == Fit::Full) ++full;
-        else if (verdict.fit == Fit::Changes) changed.push_back(card.title + ": " + sentence(join(verdict.notes, "; ")));
+        else if (verdict.fit == Fit::Changes) ++changed;
         else if (verdict.fit == Fit::No) ++never;
     }
     const size_t open = cards.size() - mine - never, room = MAX_SONGS - std::min(MAX_SONGS, songs.size());
     if (!open) return kit.message("Nothing to install", mine ? "You already have every one of these maps that works on the PS4." : "None of these maps work on the PS4.", false);
     if (!room) return kit.message("Your library is full", format("There is room for %d songs. Remove some first.", int(MAX_SONGS)));
-    if (list.empty() && open == full && full == cards.size() && open <= room) return installAll(cards, list, false);  // Nothing to tell.
+    if (list.empty()) return installAll(cards, list, false);  // They were chosen one by one. What they lose is on their pages and counted at the end.
     std::vector<std::string> facts;
     if (mine) facts.push_back(plural(mine, "map") + (mine == 1 ? " is" : " are") + " installed already.");
     if (never) facts.push_back(plural(never, "map") + " can't be installed.");
-    if (size_t unknown = open - full - changed.size()) facts.push_back(plural(unknown, "map") + (unknown == 1 ? " is" : " are") + " not checked yet. OrBeats finds out on the way and skips what doesn't work.");
+    if (size_t unknown = open - full - changed) facts.push_back(plural(unknown, "map") + (unknown == 1 ? " is" : " are") + " not checked yet. OrBeats finds out on the way and skips what doesn't work.");
     if (open > room) facts.push_back(format("There is only room for %zu more.", room));
-    if (!changed.empty()) facts.push_back(plural(changed.size(), "map") + " can't be converted 1:1 and" + (changed.size() == 1 ? " plays" : " play") + " with changes:");
-    facts.insert(facts.end(), changed.begin(), changed.end());
+    if (changed) facts.push_back(plural(changed, "map") + (changed == 1 ? " plays" : " play") + " with changes.");
     const bool choice = open != full;
     std::vector<std::string> buttons{"Install " + plural(open, "map")};
     if (choice) buttons.push_back("Only what plays fully");
     buttons.push_back("Cancel");
-    const std::string title = list.empty() ? "Install " + (open == 1 ? "this map?" : format("these %zu maps?", open)) : "Install this playlist?";
-    const std::string text = list.empty() ? "You can stop at any time." : "Its songs also become a playlist of yours, which is a pack in Beat Saber. A long one takes a while, and you can stop at any time.";
-    kit.dialog = Dialog{title, {text}, facts, buttons, [this, choice, cards, list](int chosen) {
+    kit.dialog = Dialog{"Install this playlist?", {"Its songs also become a playlist of yours, which is a pack in Beat Saber. A long one takes a while, and you can stop at any time."}, facts, buttons, [this, choice, cards, list](int chosen) {
                             if (chosen == 0 || (choice && chosen == 1)) installAll(cards, list, chosen == 1);
-                        }, !changed.empty()};
+                        }};
 }
 
 void MapsPage::installAll(const std::vector<MapCard>& all, const std::string& list, bool onlyFull) {
+    if (askForSongs([this, all, list, onlyFull] { installAll(all, list, onlyFull); })) return;
+    if (!list.empty() && askForPlaylists([this, all, list, onlyFull] { installAll(all, list, onlyFull); })) return;
     struct Work {
         Files files;
         Prepared song;
@@ -133,10 +137,10 @@ void MapsPage::finishAll(const Several& several, const Batch& result) {
     auto mine = std::find_if(lists.begin(), lists.end(), [&](const Playlist& p) { return p.name == several.list; });
     std::vector<std::string> keys;
     for (const std::string& id : several.maps)
-        if (installedMap(id) && (mine == lists.end() || !contains(mine->maps, id))) keys.push_back(id);
+        if (const Installed* song = installedMap(id); song && (mine == lists.end() || !contains(mine->maps, playlistRef(*song)))) keys.push_back(playlistRef(*song));
     bool listed_ = mine != lists.end();
     if (!several.list.empty() && !keys.empty() && (listed_ || lists.size() < MAX_PLAYLISTS)) {
-        if (!listed_) mine = lists.insert(lists.end(), Playlist{several.list, {}});
+        if (!listed_) mine = lists.insert(lists.end(), Playlist{several.list, {}, ""});
         mine->maps.insert(mine->maps.end(), keys.begin(), keys.end());
         listed_ = true;
         const int before_ = packShown;
@@ -187,7 +191,7 @@ void MapsPage::save(std::shared_ptr<Pending> pending) {
 void MapsPage::remove(const std::vector<Installed>& chosen) {
     std::vector<std::string> ids, titles, maps;
     size_t bytes = 0;
-    for (const Installed& s : chosen) ids.push_back(s.entry.id), maps.push_back(s.mapId), titles.push_back(s.entry.title), bytes += songBytes(s.entry);
+    for (const Installed& s : chosen) ids.push_back(s.entry.id), maps.push_back(playlistRef(s)), titles.push_back(s.entry.title), bytes += songBytes(s.entry);
     const bool one = chosen.size() == 1;
     std::string what = one ? "Remove this song?" : format("Remove %zu songs?", chosen.size());
     std::string text = (one ? "“" + titles[0] + "”" : chosen.size() == songs.size() ? "All your songs" : "These songs") + " will be deleted from this PS4, which frees " + megabytes(bytes) +

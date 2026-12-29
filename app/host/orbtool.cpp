@@ -198,8 +198,8 @@ static bool appCommand(const std::vector<std::string>& a) {
             else return false;
         }
         showSetup(state);
-    } else if (verb == "search" && a.size() == 4) {
-        for (const MapCard& m : search(http, {a[1], std::stoi(a[2])}, std::stoi(a[3])))
+    } else if (verb == "search" && (a.size() == 4 || a.size() == 5)) {
+        for (const MapCard& m : search(http, {a[1], std::stoi(a[2]), a.size() == 5 ? std::stoi(a[4]) : 0}, std::stoi(a[3])))
             printf("%s | %s | %s | %s | %zu charts | %s\n", m.id.c_str(), m.title.c_str(), m.artist.c_str(), m.mapper.c_str(), m.charts.size(), !missingMods(m, 0) ? "playable" : "needs mods");
     } else if (verb == "install" && a.size() >= 2) {  // A folder, or a BeatSaver key.
         for (size_t i = 1; i < a.size(); ++i) {
@@ -247,13 +247,19 @@ static bool appCommand(const std::vector<std::string>& a) {
         printf("last %d\n", last);
     } else if (verb == "remove" && a.size() >= 2) {
         printf("%zu\n", removeSongs({a.begin() + 1, a.end()}));
+    } else if (verb == "unlist" && a.size() == 3) {  // Takes a song out of a playlist.
+        const std::vector<Installed> songs = loadInstalled();
+        std::vector<Playlist> lists = loadPlaylists(songs);
+        for (Playlist& list : lists)
+            if (list.name == a[1]) list.maps.erase(std::remove(list.maps.begin(), list.maps.end(), a[2]), list.maps.end());
+        savePlaylists(lists, songs);
     } else if (verb == "packs" && a.size() == 1) {
         updateGame();
         const std::vector<Installed> songs = loadInstalled();
-        for (const Pack& p : choosePacks(songs, loadPlaylists(), loadSettings().automaticPacks)) {
-            printf("%s | %s |", p.id.c_str(), p.name.c_str());
-            for (const Installed* s : p.songs) printf(" %s", s->mapId.c_str());
-            printf("\n");
+        for (const Pack& p : choosePacks(songs, loadPlaylists(songs), loadSettings().automaticPacks)) {
+            std::vector<std::string> keys;
+            for (const Installed* s : p.songs) keys.push_back(s->mapId);
+            printf("%s | %s | %s\n", p.id.c_str(), p.name.c_str(), join(keys, " ").c_str());
         }
     } else if (verb == "find-models" && a.size() == 4) {  // Kind, words, page.
         bool last = false;
@@ -276,8 +282,13 @@ static bool appCommand(const std::vector<std::string>& a) {
     } else if (verb == "find-mods" && a.size() == 1) {
         for (const ModCard& m : fetchMods(http)) printf("%s | %s | %s | %d\n", m.id.c_str(), m.name.c_str(), m.version.c_str(), canRun(m));
     } else if (verb == "add-mod" && a.size() == 2) {
-        for (const ModCard& m : fetchMods(http))
-            if (m.id == a[1]) installMod(m, downloadMod(http, m, {}));
+        const auto catalog = fetchMods(http);
+        const auto plugin = checkSetup().plugin;
+        for (const ModCard& m : catalog) if (m.id == a[1])
+            for (const auto& step : planMods({m}, catalog, loadMods(), plugin.installed.empty() ? plugin.bundled : plugin.installed))
+                installMod(step, downloadMod(http, step, {}));
+    } else if (verb == "check-mods" && a.size() == 1) {
+        for (const auto& m : loadMods()) printf("%s | %s%s\n", m.id.c_str(), m.problem.empty() ? "OK" : m.problem.c_str(), m.failedStart ? " | failed startup" : "");
     } else if (verb == "remove-mod" && a.size() == 2) {
         removeMod(a[1]);
     } else if (verb == "picture" && a.size() == 4) {  // Address, size, file: as the app shows it.

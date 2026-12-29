@@ -1,4 +1,4 @@
-// Mods: from the mod repository, and the ones on this PS4 with those that are part of OrBeats.
+// Mods: from the mod repository, and the ones on this PS4.
 #pragma once
 #include "batch.h"
 #include "mods.h"
@@ -21,20 +21,16 @@ public:
     std::string status() const override;
 
 private:
-    struct Included;  // A part of the OrBeats plugin that is shown as a mod.
-    static const std::vector<Included> INCLUDED;
     struct Item {     // What one card stands for.
-        const Included* included = nullptr;
         ModCard mod;                      // The newest version that is known.
         std::optional<ModCard> mine;      // The one on this PS4.
         bool newer() const { return mine && mod.version != mine->version && canUpdate; }
         bool canUpdate = false;
-        bool offered() const { return !included && (mine ? newer() : canUpdate); }  // To install or update.
+        bool offered() const { return mine ? newer() : canUpdate; }  // To install or update.
     };
     std::vector<Item> items(bool all) const;  // From the repository, or on this PS4.
     std::optional<Item> find(const std::string& id) const;
     int updates() const;
-    bool isOn(const Included& part) const;
 
     std::vector<BarItem> bar();
     void loadList();

@@ -64,7 +64,7 @@ std::string bringFormerParts(Http& http, const std::vector<std::string>& ids) {
     }
     std::vector<std::string> failed;
     std::vector<ModCard> all;
-    const std::vector<ModCard> mine = loadMods();
+    auto mine = loadMods();
     std::string why;
     try {
         if (!ids.empty()) all = fetchMods(http);
@@ -79,7 +79,10 @@ std::string bringFormerParts(Http& http, const std::vector<std::string>& ids) {
         const auto card = std::find_if(all.begin(), all.end(), same);
         try {
             if (card == all.end()) throw Refuse(why.empty() ? "it is not in the mod repository" : why);
-            installMod(*card, downloadMod(http, *card, {}));
+            for (const auto& step : planMods({*card}, all, mine, checkSetup().plugin.installed)) {
+                installMod(step, downloadMod(http, step, {}));
+                mine = loadMods();
+            }
         } catch (const Cancelled&) {
             throw;
         } catch (const std::exception& e) {

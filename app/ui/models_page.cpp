@@ -1,5 +1,6 @@
 #include "models_page.h"
 
+#include "mods.h"
 #include <algorithm>
 #include <set>
 
@@ -170,11 +171,11 @@ std::vector<Action> ModelsPage::actions() {
     std::vector<Action> out;
     if (detail->mine) {
         const OwnModel mine = *detail->mine;
-        if (!mine.original.empty()) out.push_back({"Convert for the PS4", [this, mine] { convert(mine); }, true});
+        if (!mine.original.empty()) out.push_back({"Convert for the PS4", [this, mine] { withLoader([this, mine] { convert(mine); }); }, true});
         else out.push_back({"Back", [this] { detail.reset(); }});
         out.push_back({"Remove", [this, mine] { remove(mine); }});
     } else {
-        out.push_back({"Install", [this, card = *detail->card] { install(card); }, true});
+        out.push_back({"Install", [this, card = *detail->card] { withLoader([this, card] { install(card); }); }, true});
     }
     if (!detail->mine || !detail->mine->original.empty()) out.push_back({"Back", [this] { detail.reset(); }});
     return out;
@@ -190,6 +191,15 @@ void ModelsPage::failed(const std::string& title, const std::string& error) {
     step = Step::None;
     reload();
     if (!error.empty()) kit.message(title, sentence(error));
+}
+
+static std::string capabilityOf(int kind) {
+    static const char* const names[] = {"models.sabers", "models.stages", "models.characters", "models.notes"};
+    return names[kind];
+}
+void ModelsPage::withLoader(std::function<void()> proceed) {
+    if (!loaders.ask(kit, {capabilityOf(kind), "Custom Models", "Beat Saber shows only its own sabers, notes and stages until you install Custom Models, the mod that shows yours."},
+                     [this](bool busy) { step = busy ? Step::Downloading : Step::None; }, proceed)) proceed();
 }
 
 void ModelsPage::install(const ModelCard& card) {
@@ -224,7 +234,7 @@ void ModelsPage::useSelected() {
         std::vector<ModelCard> selected;
         for (const ModelCard& card : finders[kind].found)
             if (selection.marked.count(card.id) && !installed(card.id)) selected.push_back(card);
-        if (!selected.empty()) installAll(selected);
+        if (!selected.empty()) withLoader([this, selected] { installAll(selected); });
         return;
     }
     std::vector<OwnModel> selected, raw;
@@ -235,7 +245,7 @@ void ModelsPage::useSelected() {
     }
     if (selected.empty()) return;
     if (raw.empty()) return removeAll(selected);
-    kit.menu(plural(selected.size(), "model") + " selected", {{"Convert " + plural(raw.size(), "model") + " for the PS4", [this, raw] { convertAll(raw); }},
+    kit.menu(plural(selected.size(), "model") + " selected", {{"Convert " + plural(raw.size(), "model") + " for the PS4", [this, raw] { withLoader([this, raw] { convertAll(raw); }); }},
                                                                {"Remove " + plural(selected.size(), "model"), [this, selected] { removeAll(selected); }}});
 }
 void ModelsPage::runAll(std::vector<std::string> titles, size_t makers, BatchSteps steps) {
@@ -245,7 +255,7 @@ void ModelsPage::runAll(std::vector<std::string> titles, size_t makers, BatchSte
         step = Step::None;
         reload();
         std::vector<std::string> text;
-        if (result.done) text.push_back("Choose which one you use here under Installed, or on the Mods page in Beat Saber.");
+        if (result.done) text.push_back(provided(capabilityOf(kind)) ? "Choose them on the Mods page in Beat Saber, under Custom Models." : "Install Custom Models under Mods to use them in Beat Saber.");
         for (const std::string& remark : result.remarks("")) text.push_back(remark);
         if (text.empty()) text.push_back("Nothing was changed.");
         kit.dialog = Dialog{result.title("model"), text, result.left, {"OK"}, {}, !result.stopped.empty()};

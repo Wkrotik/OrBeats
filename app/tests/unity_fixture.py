@@ -49,7 +49,7 @@ def bundle(objects):
     return head + pack('>QIII', len(head) + 20 + len(info) + len(file), len(info), len(info), 64) + info + file
 
 
-def notes(shader=None, intensity=0., *, saber=False, floats=(), diffuse='_Diff'):
+def notes(shader=None, intensity=0., *, saber=False, quest=False, floats=(), diffuse='_Diff', colors=(), around=None, stage=None):
     def ref(path):
         return {'m_PathID': path}
 
@@ -75,6 +75,14 @@ def notes(shader=None, intensity=0., *, saber=False, floats=(), diffuse='_Diff')
     }
     if saber:
         objects[2] = game_object('_CustomSaber', 3)
+    if quest:
+        objects[2] = game_object('_Whacker' if saber else '_Cyoob', 3)
+        if not saber:
+            names = ['LeftArrow', 'RightArrow', 'LeftDot', 'RightDot', 'LeftHead', 'RightHead', 'LeftLink', 'RightLink', 'Bomb']
+            objects[3][1]['m_Children'] = [ref(21), ref(23), ref(117)]
+            for path, group, first in [(20, 'Notes', 101), (22, 'Chains', 109)]:
+                objects[path] = game_object(group, path + 1)
+                objects[path + 1] = 4, {'m_GameObject': ref(path), 'm_Children': [ref(first + i * 2) for i in range(4)]}
     if shader:
         material = objects[8][1]
         material['m_Shader'] = ref(10)
@@ -86,9 +94,24 @@ def notes(shader=None, intensity=0., *, saber=False, floats=(), diffuse='_Diff')
         props = ['_Color', diffuse, '_StarMapIntensity', '_StarMapTex', '_Mode', *(name for name, _ in floats)]
         objects[10] = 48, {'m_ParsedForm': {'m_Name': shader, 'm_PropInfo': {'m_Props': [{'m_Name': p} for p in props]},
                                             'm_SubShaders': [{'m_Passes': [{'m_State': {'culling': {'val': 2.}}}]}]}}
+    if around:  # A picture of the surroundings: six colours, one for each side.
+        saved = objects[8][1]['m_SavedProperties']
+        saved['m_Colors'].extend((name, dict(zip('rgba', value))) for name, value in colors)
+        key = '_Cube' if diffuse == '_Diff' else '_CubeMap'
+        saved['m_TexEnvs'].append((key, {'m_Texture': ref(11), 'm_Scale': dict(x=1., y=1.), 'm_Offset': dict(x=0., y=0.)}))
+        objects[10][1]['m_ParsedForm']['m_PropInfo']['m_Props'].extend({'m_Name': n} for n in (key, *(name for name, _ in colors)))
+        objects[11] = 89, {'m_Width': 1, 'm_Height': 1, 'm_TextureFormat': 4, 'image data': b''.join(bytes([*side, 255]) for side in around)}
+    if stage:  # One cube with a material of this name.
+        names = ['Floor']
+        objects[2] = game_object('_CustomPlatform', 3)
+        objects[3][1].update({'m_Children': [ref(101)], 'm_LocalRotation': dict(x=0., y=0., z=0., w=1.), 'm_LocalScale': dict(x=1., y=1., z=1.),
+                          'm_LocalPosition': dict(x=0., y=0., z=0.)})
+        objects[8][1]['m_Name'] = stage
     for i, name in enumerate(names):
         path = 100 + 2 * i
         objects[path] = game_object(name, path + 1, 6, 7)
         objects[path + 1] = 4, {'m_GameObject': ref(path), 'm_Children': [ref(0)], 'm_LocalRotation': dict(x=0., y=0., z=0., w=1.),
                                 'm_LocalScale': dict(x=2., y=1., z=0.5), 'm_LocalPosition': dict(x=42., y=0., z=0.)}
+    if stage:
+        objects[100][1]['m_IsActive'] = 1
     return bundle(objects)

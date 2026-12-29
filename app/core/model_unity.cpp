@@ -5,6 +5,7 @@
 #define BCDEC_IMPLEMENTATION
 #include "bcdec.h"
 #include "model_parts.h"
+#include "quest_notes.h"
 #include "unity.h"
 #include "unity_motion.h"
 #include "unity_particles.h"
@@ -277,12 +278,13 @@ Shape readMesh(const UnityFile& file, const Value& mesh, std::set<std::string>& 
 
 // ---- Pictures ----------------------------------------------------------------------------------
 
-Texture readTexture(const UnityFile& file, const Value& t, int most) {
+Texture readTexture(const UnityFile& file, const Value& t, int most, size_t side = 0, size_t sides = 1) {  // `sides`: 6 for the inside of a cube.
     int w = int(t.at("m_Width").whole()), h = int(t.at("m_Height").whole()), format = int(t.at("m_TextureFormat").whole());
     int64_t levels = std::max<int64_t>(1, t.get("m_MipCount").whole());
     if (w < 1 || h < 1 || w > 16384 || h > 16384) throw Refuse("damaged");
     std::string_view data = t.at("image data").str();
     if (const Value* where = t.find("m_StreamData"); where && !where->textOr("path", "").empty()) data = file.stream(*where);
+    data = data.substr(data.size() / sides * side, data.size() / sides);  // Each side has its smaller versions right behind it.
     size_t block = 0, pixel = 0;
     switch (format) {
     case 10: case 26: block = 8; break;                    // DXT1, BC4
@@ -360,7 +362,21 @@ constexpr const char* MAIN_TEXTURE[] = {"_maintex", "_tex", "_difftex", "_mainte
 // Which of our bones Unity's human bones are, in the order of its avatar files.
 constexpr int HUMAN[] = {HIPS, THIGH, R_THIGH, CALF, R_CALF, FOOT, R_FOOT, SPINE, CHEST, CHEST, NECK, HEAD, SHOULDER, R_SHOULDER, ARM, R_ARM, FOREARM, R_FOREARM, HAND, R_HAND};
 
+// What the shiny shaders of notes and sabers do: their own colour in the light of one lamp, and a picture of the surroundings that they mirror.
+// The PS4 has neither, so both are worked out here for every point, as the player sees them.
+struct Shine {
+    double ambient = 0, metal = 0;
+    std::optional<Vec> lamp;                    // Where its light comes from.
+    std::array<double, 3> own{1, 1, 1}, on{1, 1, 1};  // Its own colour, and about what that is multiplied with.
+    int64_t around = 0;                         // The picture of the surroundings. 0: none.
+    bool grey = false;                          // Only its red counts.
+    double power = 1;
+    std::array<double, 3> bright{1, 1, 1};      // The colour of the mirrored light.
+    int layer = -1;                             // The material that adds it.
+};
 struct Look {
+    std::optional<Shine> shine;
+    Material layer;  // Of what it mirrors.
     double ambient = -1;  // A lit shader can also glow. Negative keeps the ordinary matte/unlit rule.
     Material m{BSM_MATTE, -1, 0, 0, 0, {0.5, 0.5, 0.5, 1}};
     unsigned cull = 0;
@@ -390,6 +406,7 @@ struct Prefab {
         int number;  // Below 0: not drawn.
         Uv scale, offset;
         double ambient;
+        std::optional<Shine> shine;
     };
     std::map<std::tuple<int64_t, int64_t, bool>, Used> materials;
     // What moves: the clips by their object, what plays on which part, and every part with something moving in it.
@@ -561,7 +578,43 @@ struct Prefab {
         else m.custom = on("_Glow") > 0 || on("_Bloom") > 0;
         m.glow = std::clamp(on("_Glow"), 0.0, 1.0);
         m.color = color ? shown(rgba(*color)) : WHITE;
-        if (diffuse) {
+        const bool shiny = skin && (complete || tach) && diffuse && into == 0 && !clear;
+        if (shiny) {
+            // Their _Glow does nothing. How much they glow is in the opacity of their colours.
+            auto part = [&](const char* key) { const double share = has(key) ? number(key, 1) : 1; return std::isfinite(share) ? std::clamp(share, 0.0, 1.0) : 1; };
+            // How much of the player's colour, or of _Color, there is in a layer.
+            auto dye = [&](Material& to, double live) {
+                if (live <= 0) to.custom = 0;
+                if (to.custom) to.custom |= unsigned(std::round(255 * (1 - live))) << BSM_FIXED_SHIFT;
+                const auto tint = color ? shown(rgba(*color)) : WHITE;
+                for (size_t i = 0; i < 3; ++i) to.color[i] = to.custom ? 1 : 1 - live + tint[i] * live;
+                to.color[3] = 1;
+            };
+            Shine& how = look.shine.emplace();
+            const auto own = rgba(*diffuse);
+            const double live = part(complete ? "_CustomDiff" : "_DiffAuto"), more = tach ? 1 + live : 1;  // This one makes the colour up to twice as bright.
+            const double glow = complete ? own[3] : number("_DiffAlpha", 0);
+            Material layer{BSM_ADD, -1, m.custom, 0, 0, WHITE};
+            dye(m, live);
+            m.glow = std::isfinite(glow) && glow >= 0.05 ? std::min(glow, 1.0) : 0;
+            for (size_t i = 0; i < 3; ++i) how.own[i] = std::clamp(own[i] * more, 0.0, 1.0), how.on[i] = m.custom ? 1 - 0.2 * live : m.color[i];
+            how.ambient = std::clamp(on("_Ambient"), 0.0, 4.0), how.metal = tach ? std::clamp(on("_Metl"), 0.0, 0.95) : 0;
+            if (const Value* lamp = has("_LightDir") ? pick(colors, "_LightDir") : nullptr) {
+                const auto from = rgba(*lamp);
+                if (const Vec there{-from[0], -from[1], -from[2]}; dot(there, there) > 1e-9 && std::isfinite(dot(there, there))) how.lamp = unit(there);
+            }
+            const char* cube = complete ? "_Cube" : "_CubeMap";
+            const Value *map = has(cube) ? pick(tex, cube) : nullptr, *bright = pick(colors, complete ? "_SpecColor" : "_SpecCol");
+            if (map && bright && file.find(target(map->find("m_Texture")))) {
+                const auto light = rgba(*bright);
+                const double mixed = part(complete ? "_CustomSpec" : "_SpecAuto"), twice = tach ? 1 + mixed : 1, shines = complete ? light[3] : number("_SpecAlpha", 0);
+                how.around = target(map->find("m_Texture")), how.grey = complete, how.power = std::clamp(number("_SpecAmount", 1), 0.0, 100.0);
+                for (size_t i = 0; i < 3; ++i) how.bright[i] = std::isfinite(light[i]) ? std::max(0.0, 2 * light[i] * twice) : 0;
+                dye(layer, mixed);
+                layer.glow = shines >= 0.5;
+                look.layer = layer;
+            }
+        } else if (diffuse) {
             // Complete blends a fixed diffuse colour and _Color. Only _Color is replaced at play time.
             // Uber uses its albedo for fixed surfaces. The diffuse fourth component isn't opacity.
             const auto tint = shown(rgba(*diffuse));
@@ -581,10 +634,11 @@ struct Prefab {
         else if (m.glow > 0 || shader.find("unlit") != shader.npos) m.kind = BSM_GLOW;
         const bool cutout = shader.find("cutout") != shader.npos || on("_Mode") == 1;
         bool solid = !clear && (m.kind == BSM_MATTE || m.kind == BSM_GLOW);
-        if (skin && solid && (complete || tach || shader == "beatsaber/lit glow") && has("_Ambient"))
+        if (!shiny && skin && solid && (complete || tach || shader == "beatsaber/lit glow") && has("_Ambient"))
             look.ambient = std::clamp(on("_Ambient"), 0.0, 1.0);
         if (model.kind == CHARACTER) m.custom = 0;
         for (const char* name : MAIN_TEXTURE) {
+            if (shiny && strcmp(name, "_difftex")) continue;
             if ((!strcmp(name, "_starmaptex") && has("_StarMapIntensity") && number("_StarMapIntensity", 1) <= 0) ||
                 (!strcmp(name, "_cosmicfieldtex") && has("_CosmicFieldIntensity") && number("_CosmicFieldIntensity", 1) <= 0) ||
                 (!strcmp(name, "_maintexture") && has("_MainTextureIntensity") && number("_MainTextureIntensity", 1) <= 0)) continue;
@@ -626,6 +680,12 @@ struct Prefab {
                     break;
                 }
         if (!solid && !clear) m.color[3] *= edges(has, number, shader);
+        // Names that CustomPlatforms knows. Stages use them to ask for the game's own materials.
+        if (const std::string own = v.textOr("m_Name", ""); model.kind == STAGE && !clear) {
+            if (own == "_dark_replace") m = {BSM_MATTE, -1, BSM_GAME_DARK, 0, 0, {0.03, 0.03, 0.035, 1}};
+            if (own == "_glow_replace") m = {BSM_GLOW, -1, 0, 0, 1, m.color};
+            if (own == "_transparent_glow_replace") m = {BSM_ADD, -1, 0, 0, 1, m.color};
+        }
         // What a shader makes up by itself, such as a sky, would only be a plain colour here.
         look.unknown = hasShader && m.tex < 0 && !named && (solid || shader.find("raymarching/") != shader.npos) && shader.find("standard") == shader.npos;
     }
@@ -696,9 +756,178 @@ struct Prefab {
             }
             look.m.custom |= look.cull << 4;
             if (look.unknown && !light) model.missing.insert("parts that a special shader draws");
-            at->second = {look.unknown && !light ? -1 : model.material(look.m), look.scale, look.offset, look.ambient};
+            if (light) look.shine.reset();
+            if (look.shine && look.shine->around)
+                if (const int picture = mirrored(*look.shine); picture >= 0) {
+                    look.layer.custom |= look.cull << 4, look.layer.tex = picture;
+                    look.shine->layer = model.material(look.layer);
+                }
+            at->second = {look.unknown && !light ? -1 : model.material(look.m), look.scale, look.offset, look.ambient, look.shine};
         }
         return at->second;
+    }
+
+    // ---- Shiny surfaces
+
+    using Around = std::array<Texture, 6>;
+    // What is to be seen in that direction, from 0 to 1.
+    static std::array<double, 3> seen(const Around& sides, const Vec& way) {
+        const size_t side = sideOf(way);
+        const auto [across, down] = onSide(side, way);
+        const Texture& t = sides[side];
+        // The first row in the file is the top one, and readTexture has turned it over.
+        const double x = std::clamp((across + 1) / 2 * t.width - 0.5, 0.0, t.width - 1.0), y = std::clamp((1 - down) / 2 * t.height - 0.5, 0.0, t.height - 1.0);
+        const int left = int(x), top = int(y);
+        std::array<double, 3> out{};
+        for (int b = 0; b < 2; ++b)
+            for (int a = 0; a < 2; ++a) {
+                const uint8_t* p = &t.rgba[size_t(std::min(top + b, t.height - 1) * t.width + std::min(left + a, t.width - 1)) * 4];
+                for (size_t i = 0; i < 3; ++i) out[i] += p[i] / 255.0 * (a ? x - left : 1 - x + left) * (b ? y - top : 1 - y + top);
+            }
+        return out;
+    }
+    // The six sides are right, left, top, bottom, front and back. A place on one goes from -1 to 1.
+    static size_t sideOf(const Vec& way) {
+        const Vec a{std::fabs(way[0]), std::fabs(way[1]), std::fabs(way[2])};
+        const size_t axis = a[0] >= a[1] && a[0] >= a[2] ? 0 : a[1] >= a[2] ? 1 : 2;
+        return axis * 2 + (way[axis] < 0);
+    }
+    static std::pair<double, double> onSide(size_t side, const Vec& way) {
+        const double most = std::max(side % 2 ? -way[side / 2] : way[side / 2], 1e-3), turn = side % 2 ? -1 : 1;
+        if (side / 2 == 0) return {-turn * way[2] / most, -way[1] / most};
+        if (side / 2 == 1) return {way[0] / most, turn * way[2] / most};
+        return {turn * way[0] / most, -way[1] / most};
+    }
+    static Vec wayOf(size_t side, double across, double down) {
+        const double turn = side % 2 ? -1 : 1;
+        if (side / 2 == 0) return {turn, -down, -turn * across};
+        if (side / 2 == 1) return {across, turn, turn * down};
+        return {turn * across, -down, turn};
+    }
+    // All six sides in one picture, as bright as the surface mirrors them. Each shows a bit of its neighbours, for triangles that reach over the edge.
+    // The flat front of a note mirrors only what is around the middle of a side, so that gets most of the room.
+    static constexpr double WIDER = 1.4, ROOM = 0.3;
+    double packed(double x) const { return model.kind == NOTES ? x / (std::fabs(x) + ROOM) * (WIDER + ROOM) / WIDER : x / WIDER; }  // To between -1 and 1.
+    double unpacked(double x) const { return model.kind == NOTES ? ROOM * x / ((WIDER + ROOM) / WIDER - std::fabs(x)) : x * WIDER; }
+    std::map<std::tuple<int64_t, bool, double, std::array<double, 3>>, int> mirrors;
+    int mirrored(const Shine& how) {
+        auto [at, fresh] = mirrors.try_emplace({how.around, how.grey, how.power, how.bright}, -1);
+        const UnityObject* o = file.find(how.around);
+        if (!fresh || !o || o->classId != CUBE) return at->second;
+        Around sides;
+        try {
+            const Value v = file.read(*o);
+            for (size_t i = 0; i < 6; ++i) sides[i] = readTexture(file, v, 1024, i, 6);
+        } catch (const Refuse& e) {
+            model.missing.insert(std::string("a picture (") + e.what() + ")");
+            return -1;
+        }
+        const int size = std::clamp(int(sides[0].width * WIDER * (model.kind == NOTES ? 2 : 1)), 16, 340);
+        Texture out{size * 3, size * 2, std::vector<uint8_t>(size_t(size) * size_t(size) * 24)};
+        for (size_t side = 0; side < 6; ++side)
+            for (int y = 0; y < size; ++y)
+                for (int x = 0; x < size; ++x) {
+                    std::array<double, 3> c = seen(sides, wayOf(side, unpacked((x + 0.5) / size * 2 - 1), unpacked((y + 0.5) / size * 2 - 1)));
+                    if (how.grey) c[1] = c[2] = c[0];
+                    for (size_t i = 0; i < 3; ++i) c[i] = std::clamp(std::pow(c[i], how.power) * how.bright[i], 0.0, 1.0);
+                    // The opacity is how much it glows, and the game multiplies the colour by it.
+                    const double open = std::max({c[0], c[1], c[2]});
+                    for (double& one : c) one = open > 0 ? one / open : 0;
+                    const Color color = toColor(c[0], c[1], c[2], open);
+                    std::copy(color.begin(), color.end(), &out.rgba[(size_t(int(side / 3) * size + y) * size_t(out.width) + size_t(int(side % 3) * size + x)) * 4]);
+                }
+        if (model.pictures.size() >= 400) throw Refuse("the model has too many pictures");
+        model.pictures.push_back(std::move(out));
+        return at->second = int(model.pictures.size()) - 1;
+    }
+    // Cuts long edges in half until every point is close enough to the next one to show what the surface mirrors.
+    static void finer(Part& p, float most) {
+        for (int round = 0; round < 6 && p.pos.size() < 6000; ++round) {
+            std::map<std::pair<uint32_t, uint32_t>, uint32_t> halves;
+            auto half = [&](uint32_t a, uint32_t b) {
+                const Vec from = toVec(p.pos[a]), to = toVec(p.pos[b]), way = minus(to, from);
+                if (dot(way, way) <= double(most) * most) return UINT32_MAX;
+                auto [at, fresh] = halves.try_emplace(std::minmax(a, b), uint32_t(p.pos.size()));
+                if (fresh) {
+                    p.pos.push_back(toPoint(plus(from, way, 0.5))), p.normal.push_back(toPoint(unit(plus(toVec(p.normal[a]), toVec(p.normal[b])))));
+                    const Uv one = p.uv[a], two = p.uv[b];
+                    p.uv.push_back({(one[0] + two[0]) / 2, (one[1] + two[1]) / 2});
+                }
+                return at->second;
+            };
+            std::vector<uint32_t> out;
+            for (size_t k = 0; k + 2 < p.triangles.size(); k += 3) {
+                std::array<uint32_t, 3> v{p.triangles[k], p.triangles[k + 1], p.triangles[k + 2]}, h{};
+                for (size_t i = 0; i < 3; ++i) h[i] = half(v[i], v[(i + 1) % 3]);
+                const auto cut = std::count_if(h.begin(), h.end(), [](uint32_t x) { return x != UINT32_MAX; });
+                auto put = [&](uint32_t a, uint32_t b, uint32_t c) { out.insert(out.end(), {a, b, c}); };
+                for (size_t i = 0; i < 3; ++i) {  // Turned until the cut edges come first.
+                    const bool ready = cut == 0 || cut == 3 || (cut == 1 && h[0] != UINT32_MAX) || (cut == 2 && h[2] == UINT32_MAX);
+                    if (ready) break;
+                    std::rotate(v.begin(), v.begin() + 1, v.end()), std::rotate(h.begin(), h.begin() + 1, h.end());
+                }
+                if (cut == 0) put(v[0], v[1], v[2]);
+                else if (cut == 1) put(v[0], h[0], v[2]), put(h[0], v[1], v[2]);
+                else if (cut == 2) put(v[0], h[0], v[2]), put(h[0], h[1], v[2]), put(h[0], v[1], h[1]);
+                else put(v[0], h[0], h[2]), put(h[0], v[1], h[1]), put(h[2], h[1], v[2]), put(h[0], h[1], h[2]);
+            }
+            p.triangles = std::move(out);
+            if (halves.empty()) break;
+        }
+    }
+    void shiny(const Shape& s, const std::vector<uint32_t>& tri, const Mat& m, const NormalMatrix& turn, const Used& used, int hand, int node) {
+        const Shine& how = *used.shine;
+        Part piece;
+        std::vector<uint32_t> places(s.pos.size(), UINT32_MAX);
+        for (uint32_t v : tri)
+            if (places[v] == UINT32_MAX) {
+                places[v] = uint32_t(piece.pos.size());
+                piece.pos.push_back(toPoint(point(m, toVec(s.pos[v])))), piece.normal.push_back(toPoint(turn(toVec(s.normal[v]))));
+                piece.uv.push_back({s.uv[v][0] * used.scale[0] + used.offset[0], s.uv[v][1] * used.scale[1] + used.offset[1]});
+            }
+        for (size_t k = 0; k + 2 < tri.size(); k += 3) {
+            const size_t one = turn.det < 0 ? 2 : 1;
+            for (size_t c : {size_t(0), one, 3 - one}) piece.triangles.push_back(places[tri[k + c]]);
+        }
+        if (how.layer >= 0) finer(piece, 0.06f);  // Both layers, because they have to lie exactly on each other.
+        model.count(piece.pos.size());
+        // A note is as seen from in front of it, close enough for its flat sides to show some of the picture. A saber turns all the time, so each point is as seen from straight above it.
+        const Vec eyes{0, 0.35, -1.1};
+        std::vector<Vec> ways;  // Where each point looks. Those shaders have it the other way round.
+        Part& under = model.parts[{hand, used.number, node}];
+        const uint32_t base = uint32_t(under.pos.size());
+        for (size_t v = 0; v < piece.pos.size(); ++v) {
+            const Vec at = toVec(piece.pos[v]), n = unit(toVec(piece.normal[v])), eye = model.kind == NOTES ? unit(minus(eyes, at)) : n;
+            const Vec way = ways.emplace_back(minus(eye, times(n, 2 * dot(eye, n))));
+            double light = 0;
+            if (how.lamp) {
+                light = std::max(0.0, (dot(*how.lamp, n) - how.metal) / (1 - how.metal)) + 20 * how.metal * std::max(0.0, (-dot(*how.lamp, way) - 0.9) / (1 - how.metal));
+                if (model.kind == SABER) light = (std::min(light, 1.0) + 0.3) / 2;  // The lamp stays where it is while the saber turns.
+            }
+            std::array<double, 3> c{};
+            for (size_t i = 0; i < 3; ++i) c[i] = how.own[i] * std::clamp(how.own[i] * how.on[i] * how.ambient + light, 0.0, 1.0);
+            under.pos.push_back(piece.pos[v]), under.normal.push_back(piece.normal[v]), under.uv.push_back(piece.uv[v]);
+            under.color.push_back(toColor(c[0], c[1], c[2], 1));
+        }
+        for (uint32_t v : piece.triangles) under.triangles.push_back(base + v);
+        if (how.layer < 0) return;
+        Part& over = model.parts[{hand, how.layer, node}];
+        std::map<std::pair<uint32_t, size_t>, uint32_t> put;  // Points on the edge of a side are there once for each.
+        for (size_t k = 0; k + 2 < piece.triangles.size(); k += 3) {
+            const uint32_t* corner = &piece.triangles[k];
+            const size_t side = sideOf(plus(plus(ways[corner[0]], ways[corner[1]]), ways[corner[2]]));
+            for (size_t i = 0; i < 3; ++i) {
+                auto [at, fresh] = put.try_emplace({corner[i], side}, uint32_t(over.pos.size()));
+                if (fresh) {
+                    model.count(1);
+                    auto [across, down] = onSide(side, ways[corner[i]]);
+                    auto cell = [&](double x) { return (std::clamp(packed(x), -0.99, 0.99) + 1) / 2; };
+                    over.pos.push_back(piece.pos[corner[i]]), over.normal.push_back(piece.normal[corner[i]]), over.color.push_back({255, 255, 255, 255});
+                    over.uv.push_back({float((double(side % 3) + cell(across)) / 3), float(1 - (double(side / 3) + cell(down)) / 2)});
+                }
+                over.triangles.push_back(at->second);
+            }
+        }
     }
 
     void add(const Shape& s, const Mat& m, const Array& looks, int hand, int node, const Value* light) {
@@ -714,6 +943,10 @@ struct Prefab {
             if (tri.empty()) continue;
             const Used& look = material(looks[std::min(i, looks.size() - 1)], light);
             if (look.number < 0) continue;
+            if (look.shine) {
+                shiny(s, tri, m, turn, look, hand, node);
+                continue;
+            }
             bool matte = model.materials[size_t(look.number)].kind == BSM_MATTE;
             Part& part = model.parts[{hand, look.number, node}];
             std::vector<uint32_t> used(s.pos.size(), UINT32_MAX);
@@ -807,13 +1040,22 @@ struct Prefab {
     // ---- Notes
 
     bool noteColor = false, tinted = false;  // Whether the player's colours are wanted at all, and by the part at hand.
-    void notes(const Array& children) {
+    void notes(const Array& children, bool quest, const std::string& group = {}) {
         static const std::pair<const char*, int> NAMES[] = {
             {"noteleft", BSM_ARROW}, {"noteright", BSM_ARROW + 1}, {"notedotleft", BSM_DOT}, {"notedotright", BSM_DOT + 1}, {"burstsliderheadleft", BSM_CHAIN_HEAD},
             {"burstsliderheadright", BSM_CHAIN_HEAD + 1}, {"burstsliderleft", BSM_CHAIN_LINK}, {"burstsliderright", BSM_CHAIN_LINK + 1}, {"notebomb", BSM_BOMB}};
         for (const Value& child : children)
             if (const Value* t = get(&child)) {
-                const std::string name = lower(objectName(*t));
+                std::string name = lower(objectName(*t));
+                if (quest) {
+                    if (group.empty() && (name == "notes" || name == "chains")) {
+                        notes(t->at("m_Children").items(), true, name);
+                        continue;
+                    }
+                    const char* part = questNotePart(group, name);
+                    if (!part) continue;
+                    name = part;
+                }
                 const auto* found = std::find_if(std::begin(NAMES), std::end(NAMES), [&](const auto& one) { return name == one.first; });
                 if (found == std::end(NAMES)) continue;
                 // The PC mod puts it in the middle of the game's note at 0.4 of its size. Only its rotation counts.
@@ -1254,7 +1496,7 @@ struct Prefab {
         paint(body, s, skin, NormalMatrix(place[0]).det < 0, looks);
     }
 
-    void convert() {
+    void convert(std::string_view questRoot) {
         const Value* container = nullptr;
         for (const UnityObject& o : file.objects())
             if (o.classId == ASSET_BUNDLE) container = read(o.id);
@@ -1264,8 +1506,13 @@ struct Prefab {
                 int64_t id = target(entry.items()[1].find("asset"));
                 const UnityObject* o = file.find(id);
                 if (!o || o->classId != GAME_OBJECT) continue;
-                if (!root) root = id;
                 std::string name = lower(read(id)->textOr("m_Name", ""));
+                if (!questRoot.empty()) {
+                    if (name != questRoot) continue;
+                    root = id;
+                    break;
+                }
+                if (!root) root = id;
                 if (name == "_customsaber" || name == "_customplatform" || name == "_customnote" || name == "_customavatar") {
                     root = id;
                     break;
@@ -1305,8 +1552,9 @@ struct Prefab {
                     if (v.get(HIDE[i]).truthy()) model.hide |= 1u << i;
             }
         }
+        if (questRoot == "_cyoob") model.kind = NOTES, noteColor = true, model.trail = 1;
         if (model.kind == CHARACTER) character(root);
-        else if (model.kind == NOTES) notes(read(transformOf(parts))->at("m_Children").items());
+        else if (model.kind == NOTES) notes(read(transformOf(parts))->at("m_Children").items(), !questRoot.empty());
         else if (model.kind == SABER) {  // The PC mods put each hand's object right on the saber and keep only its size.
             findAnimations();
             for (auto [hand, id] : sides) walk(id, IDENTITY, hand, -1, true, true, 0);
@@ -1318,6 +1566,6 @@ struct Prefab {
 
 }  // namespace
 
-void convertUnity(Model& model, std::string_view file) { Prefab(model, file).convert(); }
+void convertUnity(Model& model, std::string_view file, std::string_view questRoot) { Prefab(model, file).convert(questRoot); }
 
 }  // namespace orb

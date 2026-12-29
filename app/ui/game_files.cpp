@@ -12,7 +12,7 @@ static void updatePacks() {
     try {
         const std::vector<Installed> songs = loadInstalled();
         std::unique_ptr<Font> bold;  // Opened when the first picture is needed.
-        writePacks(choosePacks(songs, loadPlaylists(), loadSettings().automaticPacks), [&](const Pack& pack) {
+        writePacks(choosePacks(songs, loadPlaylists(songs), loadSettings().automaticPacks), [&](const Pack& pack) {
             if (!bold) bold = std::make_unique<Font>(platform::readFile(platform::resource("archivo-bold.ttf"), 16 << 20).value_or(""));
             std::vector<Bytes> covers;
             for (const Installed* song : pack.songs) {

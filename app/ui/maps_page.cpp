@@ -7,6 +7,7 @@
 
 #include "game_files.h"
 #include "map_stages.h"
+#include "quest_catalog.h"
 #include "platform.h"
 
 namespace orb {
@@ -47,7 +48,9 @@ void MapsPage::openView(View next) {
 
 std::vector<BarItem> MapsPage::views() {
     if (map || selection.on || (view != INSTALLED && finder().openList)) return {};
-    return bar();
+    auto tabs = bar();
+    tabs.resize(3);  // Shoulder buttons change views, never trigger a pack action.
+    return tabs;
 }
 std::vector<BarItem> MapsPage::bar() {
     std::vector<BarItem> out;
@@ -60,6 +63,28 @@ std::vector<BarItem> MapsPage::bar() {
                                for (size_t i = 0; i < packs.size(); ++i) rows.push_back({packs[i].name, [this, i] { showPack(int(i)); }});
                                kit.menu("Show a pack", rows, packShown);
                            }, false, TRIANGLE});
+        if (!songs.empty()) out.push_back({songList.filter ? SongList::filters[songList.filter] : SongList::orders[songList.order], [this] {
+            std::vector<Action> rows;
+            auto refresh = [this] { applyList(); shelf.focus = shelf.scroll = 0; kit.dirty = true; };
+            for (int i = 0; i < int(std::size(SongList::orders)); ++i)
+                rows.push_back({SongList::orders[i], [this, i, refresh] { songList.order = i; refresh(); }});
+            rows.push_back({std::string("Filter: ") + SongList::filters[songList.filter], [this, refresh] {
+                std::vector<Action> choices;
+                for (int i = 0; i < int(std::size(SongList::filters)); ++i)
+                    choices.push_back({SongList::filters[i], [this, i, refresh] { songList.filter = i; refresh(); }});
+                kit.menu("Filter installed songs", choices, songList.filter);
+            }});
+            kit.menu("Order and filter", rows, songList.order);
+        }, false, SQUARE});
+        if (listed().size() > 1) out.push_back({"Random song", [this] {
+            uint32_t seed = 0;
+            if (!platform::randomBytes(&seed, sizeof(seed))) seed = uint32_t(platform::milliseconds());
+            int pick = quest::pickSong(int(listed().size()), seed);
+            if (pick < 0) return;
+            shelf.focus = pick;
+            top.active = false;
+            kit.dirty = true;
+        }});
         return out;
     }
     Finder& f = finder();
@@ -73,7 +98,7 @@ std::vector<BarItem> MapsPage::bar() {
                                                     }};
                    }, false, TRIANGLE, 640, f.query.text.empty()});
     if (view == BROWSE)
-        out.push_back({SORTS[f.query.sort].label, [this, &f] {
+        out.push_back({f.query.filter ? SEARCH_FILTERS[f.query.filter] : SORTS[f.query.sort].label, [this, &f] {
                            std::vector<Action> rows;
                            int at = 0;
                            for (int i = 0; i < int(std::size(SORTS)); ++i) {
@@ -81,7 +106,13 @@ std::vector<BarItem> MapsPage::bar() {
                                if (i == f.query.sort) at = int(rows.size());
                                rows.push_back({SORTS[i].label, [this, &f, i] { f.query.sort = i, startSearch(f); }});
                            }
-                           kit.menu("Order", rows, at);
+                           rows.push_back({std::string("Filter: ") + SEARCH_FILTERS[f.query.filter], [this, &f] {
+                               std::vector<Action> filters;
+                               for (int i = 0; i < int(std::size(SEARCH_FILTERS)); ++i)
+                                   filters.push_back({SEARCH_FILTERS[i], [this, &f, i] { f.query.filter = i, startSearch(f); }});
+                               kit.menu("Filter maps", filters, f.query.filter);
+                           }});
+                           kit.menu("Order and filter", rows, at);
                        }, false, SQUARE});
     return out;
 }
@@ -144,7 +175,7 @@ void MapsPage::pressFinder(uint32_t button) {
     else if (f.openList && button == SQUARE) {
         if (!f.results.found.empty() && (f.results.ended || f.results.found.size() >= MAX_SONGS)) askInstall(f.results.found, playlistName(f.openList->name));
     }
-    else if (!f.openList && button == CIRCLE && !f.query.text.empty()) f.query = {}, startSearch(f);
+    else if (!f.openList && button == CIRCLE && (!f.query.text.empty() || f.query.filter)) f.query = {}, startSearch(f);
     else f.results.grid.move(button, count);
     if (!f.results.error.empty() && button == DOWN) f.results.error.clear();  // Tries to load more once more.
 }
@@ -215,7 +246,7 @@ void MapsPage::loadMore(Finder& f) {
             } else {
                 part->found = search(http, wanted, page);
                 part->ended = part->found.empty();
-                if (!page)
+                if (!page && !wanted.filter)
                     if (auto exact = mapByKey(http, wanted.text)) part->found.insert(part->found.begin(), std::move(*exact));
             }
             kit.worker.post([this, &f, number, part, page] {
@@ -332,8 +363,8 @@ void MapsPage::drawFinder(Canvas& c) {
         if (!f.results.found.empty() && (f.results.ended || f.results.found.size() >= MAX_SONGS)) hints.push_back({SQUARE, "Install all"});
         hints.push_back({CIRCLE, "Back"});
     } else {
-        hints.push_back({TRIANGLE, "Search"}), lists ? void() : hints.push_back({SQUARE, "Order"});
-        if (!f.query.text.empty()) hints.push_back({CIRCLE, "Clear search"});
+        hints.push_back({TRIANGLE, "Search"}), lists ? void() : hints.push_back({SQUARE, "Order and filter"});
+        if (!f.query.text.empty() || f.query.filter) hints.push_back({CIRCLE, "Clear search"});
     }
     if (!lists && !list.empty()) hints.push_back({OPTIONS, "Select several"});
     kit.hints(c, hints);
@@ -373,7 +404,7 @@ void MapsPage::drawMap(Canvas& c) {
     c.text(kit.medium, 34, x, y, m.artist, INK, width), y += 46;
     if (!m.mapper.empty()) c.text(kit.medium, 28, x, y, "Mapped by " + m.mapper, MUTED, width), y += 44;
     std::vector<std::string> facts;
-    if (m.seconds) facts.push_back(format("%d:%02d", m.seconds / 60, m.seconds % 60));
+    if (m.seconds) facts.push_back(quest::SecondsToString(m.seconds, m.seconds >= 3600));
     if (m.bpm > 0) facts.push_back(format("%.0f BPM", m.bpm));
     if (m.upvotes + m.downvotes) facts.push_back(format("%.0f%% liked · ", m.rating * 100) + plural(size_t(m.upvotes + m.downvotes), "vote"));
     c.text(kit.medium, 28, x, y, join(facts, " · "), MUTED, width), y += 34;

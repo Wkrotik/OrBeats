@@ -1,4 +1,4 @@
-// The particle systems of PC models, as the emitters that the plugin plays (plugin/addons/particles.h).
+// The particle systems of PC models, as the emitters that the mod Custom Models plays (its particles.h).
 #pragma once
 #include "model_parts.h"
 
