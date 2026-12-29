@@ -244,6 +244,7 @@ template <class... A> static void call(const char* c, const char* name, A... a) 
 }
 static void alive(Object* o) { n(o); }
 static Object* mainCamera;
+static std::map<Object*, float> widths;  // What was asked of a LayoutElement; 23 before.
 // The game's own avatar: a task that is done some frames later, clothes, and where the head and the hands are.
 static struct { Object *task, *data; int left, asked, worn; bool fails; V3 head; } avatar;
 static Object* new_avatar() {
@@ -357,6 +358,7 @@ static void make_unity() {
     def(T, "get_position_Injected", 1, [](Object* t, V3* p) { *p = world(t, {0, 0, 0}); });
     def(T, "get_rotation_Injected", 1, [](Object* t, Q* q) { *q = world_rot(t); });
     def(T, "get_localPosition_Injected", 1, [](Object* t, V3* p) { *p = n(t).pos; });
+    def(T, "get_localRotation_Injected", 1, [](Object* t, Q* q) { *q = n(t).rot; });
     def(T, "SetPositionAndRotation_Injected", 2, [](Object* t, V3* p, Q* q) { place(t, *p, *q); });
     def(T, "SetPositionAndRotation", 2, [](Object* t, V3 p, Q q) { place(t, p, q); });
     def(T, "SetLocalPositionAndRotation_Injected", 2, [](Object* t, V3* p, Q* q) { n(t).pos = *p, n(t).rot = *q; });
@@ -375,7 +377,8 @@ static void make_unity() {
     def("UnityEngine.UI.RawImage", "set_texture", 1, [](Object* o, Object* t) { alive(o), alive(t); });
     def("UnityEngine.UI.Graphic", "set_material", 1, [](Object* o, Object* m) { alive(o), alive(m); });
     def("UnityEngine.UI.Graphic", "set_raycastTarget", 1, [](Object* o, bool) { alive(o); });
-    def("UnityEngine.UI.LayoutElement", "set_minWidth", 1, [](Object* o, float) { alive(o); });
+    def("UnityEngine.UI.LayoutElement", "set_minWidth", 1, [](Object* o, float width) { alive(o), widths[o] = width; });
+    def("UnityEngine.UI.LayoutElement", "get_minWidth", 0, [](Object* o) { return alive(o), widths.count(o) ? widths[o] : 23.f; });
     def("UnityEngine.UI.Button", "Press", 0, [](Object* o) { alive(o), ++pressed; });
     def("UnityEngine.UI.Toggle", "SetIsOnWithoutNotify", 1, [](Object* o, bool on) { n(o).enabled = on; });
     def(W, "set_text", 1, [](Object* o, Text* t) { need(t), n(o).text = str(t); });
@@ -826,6 +829,12 @@ static Object* replay_button() {
         if (n(n(t).go).active && label(n(t).go) == "REPLAY") b = part(n(t).go, BUTTON);
     return b;
 }
+static float row_width() {  // Of Play, Practice and Replay, without the gaps.
+    float all = 0;
+    for (Object* t : n(tr(menu.view)).children)
+        if (Object *go = n(t).go, *room = part(go, "UnityEngine.UI.LayoutElement"); n(go).active && room && part(go, BUTTON) && (label(go) == "PLAY" || label(go) == "PRACTICE" || label(go) == "REPLAY")) all += widths.count(room) ? widths[room] : 23;
+    return all * n(tr(menu.view)).scale.x;
+}
 static float apart(V3 a, V3 b) { return fabsf(a.x - b.x) + fabsf(a.y - b.y) + fabsf(a.z - b.z); }
 static void say(const char* line) { logText += line, logText += "\n"; }
 
@@ -1014,6 +1023,11 @@ static void one_evening(int level) {
     need(chosen("models.txt") == "test-fx\ntest\n" && chosen("character.txt") == "test-body\n\n");
     for (int i = 0; i < 10; ++i) menu_frame();
     for (Object* hand : menu.hand) need(child(n(hand).go, "CustomModel") && !n(child(n(hand).go, "MenuHandle")).active);
+    // Saber Offset moves what the game's handle hangs on: the model goes along.
+    Object *handle = tr(child(n(menu.hand[1]).go, "MenuHandle")), *shown = tr(child(n(menu.hand[1]).go, "CustomModel"));
+    n(handle).pos = {0.05f, 0, -0.1f}, n(handle).rot = {0.6f, 0, 0, 0.8f}, menu_frame();
+    need(!memcmp(&n(shown).pos, &n(handle).pos, sizeof(V3)) && !memcmp(&n(shown).rot, &n(handle).rot, sizeof(Q)));
+    n(handle).pos = {0, 0, 0}, n(handle).rot = {0, 0, 0, 1}, menu_frame(), need(!n(shown).pos.z);
     need(below(menu.root, "CustomModel") && below(child(child(menu.root, "MenuEnvironmentManager"), "DefaultMenuEnvironment"), "CustomModel"));
     auto character = [] { return std::any_of(objects.begin(), objects.end(), [](Object* o) { return o->native && n(o).name == "CustomCharacter"; }); };
     need(character());
@@ -1052,10 +1066,10 @@ static void one_evening(int level) {
     end_song(2);
     open_level(level + 1), start_song(level + 1, true);
     for (int i = 0; i < 30; ++i) song_frame();
-    end_song(1), open_level(level + 1), need(!replay_button());
+    end_song(1), open_level(level + 1), need(!replay_button() && row_width() == 46);
 
     // The replay: the sabers go where they went, whatever the controllers do, and the result doesn't count.
-    open_level(level), need(replay_button());
+    open_level(level), need(replay_button() && row_width() < 44), open_level(level + 1), need(row_width() == 46), open_level(level), need(row_width() < 44);
     int before = pressed;
     call(BUTTON, "OnPointerClick", replay_button(), (void*)nullptr);
     need(pressed == before + 1);

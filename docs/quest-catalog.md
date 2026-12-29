@@ -15,7 +15,7 @@
 | Lapiz | Quest dependency injection is not present on PS4. Keep explicit module startup. |
 | paper2_scotland2 | Keep native bounded logging. No Scotland2 loader. |
 | PlayerDataKeeper | Do not transplant Quest save hooks or write stock saves. Existing OrBeats settings are separate. |
-| Unicode | `unicode` 1.0.0. The fonts of the PS4, read from the console, and two small Noto fonts (OFL). Emoji in one colour. Not tested on a console yet. |
+| Unicode | `unicode` 1.0.0. The fonts of the PS4, read from the console, and two small Noto fonts (OFL). Emoji in one colour. On a PS4 the fonts load; how the characters look has not been seen there yet. |
 | FakeId | Excluded: changes the reported player age, not needed for PS4 mod loading. |
 
 ## Other mods ported from Quest

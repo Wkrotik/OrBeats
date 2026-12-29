@@ -413,8 +413,25 @@ def test_choices_of_two_profiles(run, models, tmp_path, monkeypatch):
         monkeypatch.setitem(run.env, "ORBEATS_PLAYER", str(player))
         return dict(line.split(": ") for line in run("addons_game", tmp_path, "choices", leaks=False).stdout.decode().splitlines() if ": " in line and not line.startswith("pass"))
     files = lambda folder: {p.name: p.read_text() for p in folder.iterdir() if p.is_file()}
+    # The camera of an older TV Camera, almost behind the player, is replaced by the new one. One that somebody has changed stays.
+    camera = tmp_path / "data/orbeats/camera/Third person.json"
+    camera.parent.mkdir(parents=True)
+    old_camera = """{
+  "type": "Positionable",
+  "FOV": 60,
+  "antiAliasing": 1,
+  "FPSLimiter": { "fpsLimit": 30 },
+  "targetPos": { "x": 0.9, "y": 2, "z": -2 },
+  "targetRot": { "x": 8, "y": -15, "z": 0 },
+  "MovementScript": { "scriptList": [], "fromOrigin": true, "enableInMenu": false }
+}
+"""
+    camera.write_text(old_camera)
+    (camera.parent / "First person.json").write_text(old_camera.replace("Positionable", "FirstPerson"))
     assert play(0x10000001) == {"Sabers": "Default", "Stage in songs": "Default", "Stage in the menu": "As in songs", "TV in the menu": "First person", "TV in songs": "First person", "Watch replays in": "First person"}
-    assert files(chosen) == {}
+    assert files(chosen) == {} and '"x": 2, "y": 1.9' in camera.read_text()
+    own_camera = old_camera.replace("0.9", "0.8")
+    camera.write_text(own_camera)
     shutil.rmtree(chosen / "10000001")
     # What everybody had before there were profiles.
     before = {"models.txt": "test-fx\ntest\n", "mod-tv-camera.txt": "Third person\nFirst person\n", "mod-replays.txt": "view 1\n"}
@@ -432,6 +449,7 @@ def test_choices_of_two_profiles(run, models, tmp_path, monkeypatch):
     assert play(0x1a2b3c4d) == new and files(chosen) == before
     # The PS4 doesn't say who plays: as before there were profiles.
     assert play(0) == old and files(chosen) != before and play(0) == new
+    assert camera.read_text() == own_camera
 
 
 def test_presets_and_more_than_twelve_mods(run, models, tmp_path):
