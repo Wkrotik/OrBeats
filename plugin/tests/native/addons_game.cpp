@@ -356,6 +356,8 @@ static void make_unity() {
     def(T, "get_localToWorldMatrix_Injected", 1, [](Object* t, M44* m) { *m = matrix([&](V3 p) { return world(t, p); }); });
     def(T, "get_worldToLocalMatrix_Injected", 1, [](Object* t, M44* m) { *m = matrix([&](V3 p) { return local(t, p); }); });
     def(T, "get_position_Injected", 1, [](Object* t, V3* p) { *p = world(t, {0, 0, 0}); });
+    def(T, "get_position", 0, [](Object* t) { return world(t, {0, 0, 0}); });
+    def(T, "get_rotation", 0, [](Object* t) { return world_rot(t); });
     def(T, "get_rotation_Injected", 1, [](Object* t, Q* q) { *q = world_rot(t); });
     def(T, "get_localPosition_Injected", 1, [](Object* t, V3* p) { *p = n(t).pos; });
     def(T, "get_localRotation_Injected", 1, [](Object* t, Q* q) { *q = n(t).rot; });
@@ -740,11 +742,13 @@ static void smooth_frame() {  // Unity calls it for every camera that is switche
         if (o->native && o->cls->path == "SmoothCamera" && n(o).enabled && shown(n(o).go)) call("SmoothCamera", "LateUpdate", o);
 }
 static bool inSong = false;
+static V3 carriedTo{0, 0, 0};  // Where a map has moved the player.
 static void song_frame(bool paused = false) {
     if (!paused) at<float>(song.clock, field(ATSC, "_songTime")) += delta;
     at<int>(song.clock, field(ATSC, "_state")) = paused;
-    for (int hand = 0; hand < 2; ++hand) place(tr(song.saber[hand]), swing(hand, songTime()), {0, sinf(songTime()), 0, cosf(songTime())});  // The controllers.
-    at<V3>(song.player, field("PlayerTransforms", "_headWorldPos")) = {0.1f * sinf(songTime()), 1.7f, 0};
+    auto from = [](V3 p) { return V3{p.x + carriedTo.x, p.y + carriedTo.y, p.z + carriedTo.z}; };
+    for (int hand = 0; hand < 2; ++hand) place(tr(song.saber[hand]), from(swing(hand, songTime())), {0, sinf(songTime()), 0, cosf(songTime())});  // The controllers.
+    at<V3>(song.player, field("PlayerTransforms", "_headWorldPos")) = from({0.1f * sinf(songTime()), 1.7f, 0});
     at<Q>(song.player, field("PlayerTransforms", "_headWorldRot")) = {0, 0, 0, 1};
     call("SaberManager", "Update", song.manager);
     if (frame % 3 == 0) any_note();
@@ -1015,6 +1019,35 @@ static void own_avatar() {
     open_mod("Custom Models"), open_mod("Back");
 }
 
+// A map that has carried the player far away and high up: the character stands there on its own feet, and the TV camera looks on from there.
+static void carried() {
+    open_mod("Custom Models");
+    for (int i = 0; i < 9 && step("Character") != "test-body"; ++i) {}
+    open_mod("Back"), open_mod("TV Camera");
+    for (int i = 0; i < 9 && step("TV in songs") != "Third person"; ++i) {}
+    open_mod("Back"), start_song(1);
+    carriedTo = {100, 50, 800};
+    n(tr(make("NoodlePlayerTrackRoot", song.root))).pos = carriedTo;
+    for (int i = 0; i < 90; ++i) song_frame();
+    float low = 1e9f, high = -1e9f;
+    for (Object* o : objects)
+        if (o->native && n(o).name == "Bone" && n(o).go == o && shown(o)) { const V3 at = world(tr(o), {0, 0, 0}); low = fminf(low, at.y), high = fmaxf(high, at.y), need(fabsf(at.x - 100) < 2 && fabsf(at.z - 800) < 2); }
+    need(low > 49.7f && low < 50.3f && high > 51 && high < 52.3f);
+    const V3 camera = world(tr(child(n(song.camera).go, "SmoothCamera")), {0, 0, 0});
+    need(fabsf(camera.x - 100) < 6 && fabsf(camera.y - 50) < 6 && fabsf(camera.z - 800) < 6);
+    carriedTo = {0, 0, 0}, end_song(0);
+    for (int i = 0; i < 40; ++i) menu_frame();
+}
+// The first menu of an evening switches its controllers on after everything else. The character comes as soon as there are hands.
+static void late_hands() {
+    auto it = [] { return std::any_of(objects.begin(), objects.end(), [](Object* o) { return o->native && n(o).name == "CustomCharacter"; }); };
+    for (Object* hand : menu.hand) n(n(hand).go).active = false;
+    for (int i = 0; i < 100; ++i) menu_frame();
+    need(!it());
+    for (Object* hand : menu.hand) n(n(hand).go).active = true;
+    for (int i = 0; i < 45; ++i) menu_frame();
+    need(it());
+}
 static void one_evening(int level) {
     // Everything on the page.
     open_mod("Custom Models");
@@ -1238,13 +1271,14 @@ int main(int argc, char** argv) {
         make_menu();
         if (argc <= 4) {  // With a fourth word, the files are damaged: then only the random part.
             need(exists("/data/orbeats/camera/First person.json") && exists("/data/orbeats/replays"));
-            leaderboard_evening();
+            late_hands(), leaderboard_evening();
             size_t kept[6];
             for (int i = 0; i < 6; ++i) one_evening(10 * i), kept[i] = handles.size();
             own_avatar();
             stages();
             const size_t once = handles.size();
             stages(), stages(), need(handles.size() == once);
+            carried();
             need(kept[1] == kept[5] && originals > 0);  // Nothing is held longer with every song.
         }
         // Then anything, in any order. Now and then the game makes new menus.

@@ -66,6 +66,10 @@ int main(int argc, char **argv) {
         assert(apart(bone_end(bone, HIPS, NECK, s), bone[NECK].p) < s);
         assert(apart(bone_end(bone, NECK, HEAD, s), bone[HEAD].p) < 2e-3f);
     }
+    // Seen from a place that is high up and turned a quarter to the right: two metres to its right is the world's -z.
+    struct bsm_pose at = { { 100, 51, 798 }, { 0, sqrtf(.5f), 0, sqrtf(.5f) } };
+    body_into((struct v3){ 100, 50, 800 }, (struct quat4){ 0, sqrtf(.5f), 0, sqrtf(.5f) }, &at);
+    assert(apart(v3_of(at.p), (struct v3){ 2, 1, 0 }) < 1e-3f && fabsf(at.q[3]) > 0.999f);
     puts("body: all good");
     return 0;
 }

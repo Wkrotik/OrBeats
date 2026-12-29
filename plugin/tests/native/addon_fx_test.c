@@ -19,6 +19,32 @@ int main(void) {
     assert(k.count == FX_TRACK && near(track_point(&k, 0, (struct v3){ 0, 0, 1 }).x, 2));
     assert(near(track_point(&k, 0.255f, (struct v3){ 0, 0, 1 }).x, 1.745f) && near(track_point(&k, 99, (struct v3){ 0, 0, 1 }).x, 0.73f));
 
+    // Frames 1/90 s apart, seen up to 3 ms late, and every 50th is missed: evenly spaced again, without drifting away.
+    struct fx_clock clock = { 0 };
+    double real = 100, before = 0;
+    for (int i = 0; i < 2000; i++) {
+        const int frames = i % 50 == 49 ? 2 : 1;
+        real += frames / 90.0;
+        double late = (i * 7919 % 100) * 3e-5, t = fx_time(&clock, real + late);
+        if (i > 300) assert(fabs((t - before) - frames / 90.0) < 0.0006 && fabs(t - real) < 0.004);
+        before = t;
+    }
+    assert(fx_time(&clock, real + 5) == real + 5);  // After a break it goes on from there.
+
+    // A full turn in a tenth of a second is round: no corner of the trail is sharper than 8 degrees.
+    static struct track turning;
+    for (int i = 0; i <= 90; i++) {
+        const float a = (float)i / 90 * 6.2831853f * 10;
+        const struct m44 at = { { 1, 0, 0, 0, 0, cosf(a), sinf(a), 0, 0, -sinf(a), cosf(a), 0, 0, 0, 0, 1 } };
+        track_add(&turning, 1 + i / 90.0, &at);
+    }
+    f = (struct bsm_fx){ .kind = BSM_BLADE, .length = 0.15f, .to = { 0, 0, 1 } };
+    fx_trail(&f, &turning, &one, (struct v3){ 0, 5, 0 }, red, 1, 1, pos, color);
+    for (int r = 1; r < FX_ROWS - 1; r++) {
+        const struct v3 a = pos[r * BSM_FX_COLS - 1], b = pos[(r + 1) * BSM_FX_COLS - 1];
+        assert(fabsf(v3_len(b) - 1) < 0.02f && acosf(fminf(1, (a.y * b.y + a.z * b.z) / v3_len(a) / v3_len(b))) < 0.14f);
+    }
+
     f = (struct bsm_fx){ .kind = BSM_BLADE, .length = 0.5f, .to = { 0, 0, 1 } };
     for (int r = 0; r < BSM_FX_ROWS; r++) {
         f.scale[r] = 1 - r / 15.0f;
