@@ -38,6 +38,8 @@ jobs:
           ORBEATS_SDK: ${{ github.workspace }}/.tools/openorbis/OpenOrbis/PS4Toolchain
         run: make -C plugin -j4 && make -C app -j4 host && make -C plugin check
       - name: App, and its tests without game files
+        env:
+          ORBEATS_MODS_REPO: ${{ github.workspace }}/.ci-mods
         run: |
           make -s -C app -j4 host pkg build/run_ps4_program
           python3 -m pytest -q -p no:cacheprovider app/tests/test_app.py
