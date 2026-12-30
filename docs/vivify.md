@@ -1,6 +1,6 @@
 # Vivify on the PS4: what is known, and what is missing
 
-State: 2026-12-29. Nothing of this has run on a PS4. Of 182 test maps, five need Vivify.
+State: 2026-12-30. No result from a PS4 yet, but a test for it is there (see below). Of 182 test maps, five need Vivify.
 
 [Vivify](https://github.com/Aeroluna/Vivify) (MIT, `747c13f`) shows a map's own objects, animations and screen effects. They come in a Unity bundle beside the map. Its events are ordinary work: about 8,800 lines of C#, and most of what they call is in the game already (bundles, animators, render textures, `Blit`). The map engine in `orbeats-mods/map-mods` has the tracks and points that they need.
 
@@ -21,7 +21,9 @@ The hard part is the bundle. It has compiled shaders for PC (DXBC), sometimes fo
 
 Without translated shaders, only shapes and pictures could be shown with the game's shaders. Most of these maps would look wrong, so that is no goal of its own.
 
-For the small test, the game's own bundle `maincore_assets` is needed (shader `Custom/OverlayQuad`). It is not on this computer; the earlier work was done with a copy on a phone. It belongs into the ignored `private/`, never into git. The script that swaps the code of one program is `ps4-shader-repack.py`, in the research folder of the archive of 2026-12-27 below `temp/`.
+**The test that is ready.** On the test console, `/data/GoldHEN/plugins/vivify-test.prx` (2026-12-28) shows converted map shaders in the game's menu. It opens the bundles `test0` to `test2` and `split1` to `split5` in `/data/bsmods/vivify/` (for Unity 2022.3.33), apparently one each time Settings is opened, counted in `place.txt` (read from the texts in the file, not from its source). It writes what Unity says about each shader to `/data/bsmods/vivify-test.log`. So far it ran once, and Settings was not opened: the log ends with "READY". Its source and how the bundles were made are not in this repository. Copies of the bundles are in the ignored `private/vivify-ps4/`.
+
+For another small test, the game's own bundle `maincore_assets` is needed (shader `Custom/OverlayQuad`). It is not on this computer; the earlier work was done with a copy on a phone. It belongs into the ignored `private/`, never into git. The script that swaps the code of one program is `ps4-shader-repack.py`, in the research folder of the archive of 2026-12-27 below `temp/`.
 
 Order: build the compiler and translate the shaders of the three known maps; the small test on the PS4; the bundle converter in the Manager; then the events, starting with the six that these maps use: InstantiatePrefab, DestroyObject, AnimateTrack, AssignObjectPrefab, SetRenderingSettings and AssignTrackParent.
 
