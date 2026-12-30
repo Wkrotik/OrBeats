@@ -2,6 +2,11 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.26.0
+
+- A mod can have options and rows of its own, on one page. Its options have a file of their own then.
+- TV Camera 1.1.0 and Custom Models 1.2.0 need this version.
+
 ## 0.25.0
 
 - A mod can have 32 options instead of seven, and two new kinds: numbers with a slider and colors.

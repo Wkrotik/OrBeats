@@ -33,6 +33,8 @@ extern "C" {
 extern const orb_mod mod_settings_orbeats_mod_v1, mod_models_orbeats_mod_v1, mod_replays_orbeats_mod_v1, mod_tv_camera_orbeats_mod_v1, mod_leaderboards_orbeats_mod_v1, mod_songs_orbeats_mod_v1;
 extern char mod_tv_camera_bsmod_settings_v3[], mod_models_bsmod_settings_v3[];
 extern void (*const mod_models_orbeats_defaults_v1)();
+extern void (*const mod_tv_camera_orbeats_defaults_v1)();
+extern orb_option *const mod_tv_camera_orbeats_more_v1[], *const mod_replays_orbeats_more_v1[];
 extern const int mod_models_orbeats_order_v1;
 extern const orb_songs mod_songs_orbeats_songs_v1;
 // The songs themselves have tests of their own.
@@ -644,6 +646,8 @@ int sceKernelDlsym(OrbisKernelModule module, const char* name, void** out) {
     if (testDefaults && module == 104 && !strcmp(name, ORB_MOD_SYMBOL)) return *out = &sample, 0;
     if (module >= 101 && module <= 103) {  // The mods, each a module of its own.
         if (!strcmp(name, "orbeats_mod_v1")) return *out = const_cast<orb_mod*>(module == 101 ? &mod_replays_orbeats_mod_v1 : module == 102 ? &mod_tv_camera_orbeats_mod_v1 : &mod_leaderboards_orbeats_mod_v1), 0;
+        if (!strcmp(name, ORB_MORE_SYMBOL) && module <= 102) return *out = const_cast<orb_option**>(module == 101 ? mod_replays_orbeats_more_v1 : mod_tv_camera_orbeats_more_v1), 0;
+        if (module == 102 && !strcmp(name, ORB_DEFAULTS_SYMBOL)) return *out = const_cast<void (**)()>(&mod_tv_camera_orbeats_defaults_v1), 0;
         return module == 102 && !strcmp(name, "bsmod_settings_v3") ? *out = mod_tv_camera_bsmod_settings_v3, 0 : -1;
     }
     if (module == 118 && !strcmp(name, ORB_MOD_SYMBOL)) return *out = const_cast<orb_mod*>(&mod_settings_orbeats_mod_v1), 0;
@@ -886,7 +890,7 @@ static void press(Object* b) { need(b && shown(n(b).go)), call(BUTTON, "OnPointe
 static string label(Object* go) { Array* words = find(go, cls(TMP)); return words->length ? n(items(words)[0]).text : ""; }
 static void open_mod(const string& title) {
     for (Object* t : n(tr(leftScreen)).children)
-        if (Object* b = part(n(t).go, BUTTON); b && label(n(t).go) == title) { press(b), need(n(leftScreen).text == (title == "Back" ? "MODS" : title)); return; }
+        if (Object* b = part(n(t).go, BUTTON); b && label(n(t).go) == title) { press(b), need(!n(leftScreen).text.rfind(title == "Back" ? "MODS" : title, 0)); return; }  // "Custom Models   1 / 2"
     need(!"a mod's button");
 }
 static Object* row(const string& name) {
@@ -1042,7 +1046,11 @@ static void picker_test() {
 }
 static void defaults() {
     need(!reset_button());
-    open_mod("TV Camera"), need(!reset_button()), open_mod("Back");  // Custom rows have no declared defaults.
+    // Rows of its own and options: one page, two files.
+    open_mod("TV Camera"), need(reset_button() && step("TV in the menu") != "First person");
+    move_slider(slider("Third person: height"), 20 / 60.f), need(words("Third person: height") == "2.0 m"), menu_frame(), open_mod("Back"), open_mod("TV Camera");  // Leaving the page saves it.
+    need(chosen("mod-tv-camera-options.txt").find("height 20\n") != string::npos && chosen("mod-tv-camera.txt").find("height") == string::npos);
+    press(reset_button()), need(displayed("TV in the menu") == "First person" && words("Third person: height") == "1.9 m"), open_mod("Back");
     open_mod("Sample"), need(reset_button() && !enabled.now && displayed("Scale") == "Large");
     press(reset_button());
     need(enabled.now && scale.now == 1 && displayed("Scale") == "Medium" && n(part(child(row("Enabled"), "Switch"), "HMUI.ToggleWithCallbacks")).enabled);
@@ -1184,6 +1192,18 @@ static void own_avatar() {
     for (int i = 0; i < 20; ++i) song_frame();
     need(it() && avatar.asked == asked + 1 && fabsf(avatar.head.y - 1.7f) < 0.01f);
     leave(), end_song(0), frames(10), need(it() && named("BeatAvatar") == 1);
+    start_song(1);
+    // Only one controller is on: the character is there all the same, and the other hand rests beside it.
+    end_song(0), leave(), n(n(menu.hand[0]).go).active = false, frames(15);
+    need(it() && named("BeatAvatar") == 1 && logText.find("no left controller, that hand rests") != string::npos);
+    n(n(menu.hand[0]).go).active = true, frames(5), need(it());
+    // A load that never ends is asked for again, and what still comes of it later is thrown away.
+    start_song(1), end_song(0), leave(), frames(2), need(avatar.task);
+    Object* stuck = avatar.task;
+    avatar.task = nullptr, asked = avatar.asked, frames(560), need(!it() && avatar.asked == asked);
+    frames(80), need(it() && named("BeatAvatar") == 1 && avatar.asked == asked + 1);
+    at<Object*>(stuck, field(stuck->cls, "m_result")) = new_avatar(), at<int>(stuck, field(stuck->cls, "m_stateFlags")) |= 0x1000000;
+    need(named("BeatAvatar") == 2), frames(3), need(it() && named("BeatAvatar") == 1);
     // The game can't load it: asked once for each scene, and nothing else happens.
     leave(), avatar.fails = true, asked = avatar.asked, start_song(1);
     for (int i = 0; i < 40; ++i) song_frame();

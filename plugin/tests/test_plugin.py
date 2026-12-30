@@ -478,7 +478,10 @@ def test_reset_defaults(run, models, tmp_path, monkeypatch):
     assert b"pass" in run("addons_game", tmp_path, "defaults", leaks=False).stdout
     assert {p.name: p.read_text() for p in chosen.iterdir() if p.is_file()} == before
     expected = dict.fromkeys(before, "\n\n") | {"notes.txt": "\n\n", "mod-sample.txt": "enabled 1\nscale 1\n"}
-    assert {p.name: p.read_text() for p in (chosen / "10000001").iterdir()} == expected
+    after = {p.name: p.read_text() for p in (chosen / "10000001").iterdir()}
+    options = {mod: dict(line.split() for line in after.pop(f"mod-{mod}-options.txt").splitlines()) for mod in ("custom-models", "tv-camera")}  # Beside the files of their own rows.
+    assert options["tv-camera"]["height"] == "19" and options["custom-models"]["saber_long"] == "10"
+    assert after == expected | {"mod-tv-camera.txt": "First person\nFirst person\n"}
 
 
 def test_addons_with_damaged_files(run, models, tmp_path, monkeypatch):

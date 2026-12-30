@@ -8,6 +8,8 @@ enum { SHOWN = INSTALLED_MODS };
 static struct found {
     const struct orb_mod *mod;
     int order, defaults[ORB_ALL_OPTIONS];
+    const struct bs_settings *own;  // Rows that the mod works itself. With options, both are on one page.
+    void (*own_defaults)(void);
     struct orb_option *option[ORB_ALL_OPTIONS + 1];  // Those of the mod itself, then those of ORB_MORE. NULL after the last one.
 } g_found[INSTALLED_MODS], *g_run[SHOWN];
 static int g_count, g_runs, g_first, g_places;  // g_places: how many options have a place. | g_first: how many mods for maps there are
@@ -40,6 +42,8 @@ static bool usable(const struct orb_mod *mod, struct orb_option *const *more, st
 }
 
 static void name_of(const struct orb_mod *mod, char *out, size_t size) { snprintf(out, size, "mod-%s.txt", mod->id); }
+// The file of its options. A mod with rows of its own may keep those in the file above.
+static void file_of(const struct found *f, char *out, size_t size) { if (f->own) snprintf(out, size, "mod-%s-options.txt", f->mod->id); else name_of(f->mod, out, size); }
 
 // The system's list of modules does not have the plugins, but their handles answer.
 int mods_find(void) {
@@ -61,11 +65,14 @@ int mods_find(void) {
         int order = sceKernelDlsym(h, ORB_ORDER_SYMBOL, (void **)&asked) == 0 && asked ? *asked < -100 ? -100 : *asked : 0, at = g_count++;
         if (sceKernelDlsym(h, MAP_MODS_SYMBOL, (void **)&maps) == 0 && maps && !memcmp(maps->mark, MAP_MODS_MARK, sizeof(MAP_MODS_MARK))) order = -1000, g_first++;
         for (; at > 0 && g_found[at - 1].order > order; at--) g_found[at] = g_found[at - 1];
-        now.order = order, g_found[at] = now;
         const struct bs_settings *rows = NULL;
+        void (*const *defaults)(void) = NULL;
+        if (sceKernelDlsym(h, BS_SETTINGS_NAME, (void **)&rows) != 0) rows = NULL;
+        if (rows && sceKernelDlsym(h, ORB_DEFAULTS_SYMBOL, (void **)&defaults) == 0 && defaults) now.own_defaults = *defaults;
+        now.order = order, now.own = rows, g_found[at] = now;
         // TV Camera marks its rows ready only after loading its choices in start().
         // Reserve the file route now; the page still validates the rows before use.
-        if (!now.option[0] && sceKernelDlsym(h, BS_SETTINGS_NAME, (void **)&rows) == 0 && rows) {
+        if (rows) {
             char name[64];
             name_of(mod, name, sizeof(name));
             bs_option_register(name);
@@ -96,7 +103,7 @@ static int custom_scale;
 static void load(const struct found *f) {
     const struct orb_mod *mod = f->mod;
     char name[64], text[OPTIONS_TEXT];
-    name_of(mod, name, sizeof(name));
+    file_of(f, name, sizeof(name));
     if (!bs_option_read(name, text, sizeof(text))) return;
     for (char *line = text; line && *line;) {
         char *end = strchr(line, '\n'), *space;
@@ -116,7 +123,7 @@ static void load(const struct found *f) {
 static void save(const struct found *f) {
     const struct orb_mod *mod = f->mod;
     char name[64], text[OPTIONS_TEXT] = "";
-    name_of(mod, name, sizeof(name));
+    file_of(f, name, sizeof(name));
     for (int i = 0; f->option[i]; i++) snprintf(text + strlen(text), sizeof(text) - strlen(text), "%s %d\n", f->option[i]->key, f->option[i]->now);
     if (mod == performance) snprintf(text + strlen(text), sizeof(text) - strlen(text), "custom_scale %d\n", custom_scale);
     bs_option_write(name, text);
@@ -215,27 +222,35 @@ static struct shown_mod {  // a struct bs_settings with room for rows
     struct bs_setting list[ORB_ALL_OPTIONS + 2];
 } g_shown[SHOWN];
 
+// How many rows are above its options.
+static int rows_above(const struct found *f) {
+    int n = f->mod == performance;
+    for (int i = 0; f->own && !memcmp(f->own->mark, BS_SETTINGS_MARK, sizeof(BS_SETTINGS_MARK)) && f->own->list[i].name; i++) n++;
+    return n;
+}
 void mods_running(int i) {
     struct found *f = &g_found[i];
     const struct orb_mod *mod = f->mod;
     int n = 0;
     while (f->option[n]) n++;
     if (!n) return;
-    if (g_runs == SHOWN || g_places + n > PLACES) { bs_log_as(mod->id, "no room for its options on the Mods page"); return; }
+    const int above = rows_above(f), own = above - (mod == performance);
+    if (g_runs == SHOWN || g_places + n > PLACES || above + n > ORB_ALL_OPTIONS + 1) { bs_log_as(mod->id, "no room for its options on the Mods page"); return; }
     struct shown_mod *s = &g_shown[g_runs];
     memset(s, 0, sizeof(*s));
     strcpy(s->mark, BS_SETTINGS_MARK);
     s->title = mod->name;
     for (int o = 0; o < n; o++, g_places++) {
         g_place[g_places].mod = f, g_place[g_places].option = f->option[o];
-        s->list[o] = (struct bs_setting){ .name = f->option[o]->name, .value = g_call[g_places].value, .step = g_call[g_places].step, .is_switch = orb_is_switch(f->option[o]) };
+        s->list[own + o] = (struct bs_setting){ .name = f->option[o]->name, .value = g_call[g_places].value, .step = g_call[g_places].step, .is_switch = orb_is_switch(f->option[o]) };
     }
+    if (own) memcpy(s->list, f->own->list, (size_t)own * sizeof(*s->list));
     if (mod == performance) {
         memmove(s->list + 1, s->list, (size_t)n * sizeof(*s->list));
         s->list[0] = (struct bs_setting){ .name = "Preset", .value = preset_value };
         s->list[1] = (struct bs_setting){ .name = "Resolution", .value = scale_value, .step = scale_step };
     }
-    if (!strcmp(mod->id, "trick-saber") && !strcmp(f->option[0]->key, "trick")) s->list[0].name = "Hold rear T trigger";
+    if (!strcmp(mod->id, "trick-saber") && !strcmp(f->option[0]->key, "trick")) s->list[own].name = "Hold rear T trigger";
     g_run[g_runs++] = f;
 }
 const struct bs_settings *mods_settings(int i) {
@@ -249,7 +264,8 @@ static struct orb_option *option_of(const struct bs_settings *settings, int row,
         if (settings != mods_settings(i)) continue;
         *mod = g_run[i];
         const bool presets = g_run[i]->mod == performance;
-        for (int o = presets; g_run[i]->option[o]; o++) if (o + presets == row) return g_run[i]->option[o];
+        const int above = rows_above(g_run[i]);
+        for (int o = presets; g_run[i]->option[o]; o++) if (o + above == row) return g_run[i]->option[o];
         return NULL;
     }
     return NULL;
@@ -279,6 +295,7 @@ bool mods_defaults(const struct bs_settings *settings, bool apply) {
             const struct found *f = g_run[i];
             for (int o = 0; f->option[o]; o++) f->option[o]->now = f->defaults[o];
             if (f->mod == performance) custom_scale = 0;
+            if (f->own && f->own_defaults) f->own_defaults();
             save(f);  // An explicit choice, not a deletion: the shared file may have different values.
         }
         return true;

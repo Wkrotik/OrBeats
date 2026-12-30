@@ -83,7 +83,7 @@ class Programs:
         checks = [*CHECKS, *ADDON_FLAGS, "-fno-sanitize=function"]
         jobs = [["clang", "-std=gnu11", *checks, "-c", x, "-o", folder / (x.stem + ".o")] for x in sorted((PLUGIN / "addons").glob("*.c"))]
         for mod, name in GAME_MODS.items():  # In one program, their exported names have to differ.
-            names = [f"-D{x}={name}_{x}" for x in ("module_start", "module_stop", "orbeats_mod_v1", "orbeats_defaults_v1", "orbeats_order_v1", "bsmod_settings_v3", "orbeats_songs_v1", "orbeats_live_songs_v1")]
+            names = [f"-D{x}={name}_{x}" for x in ("module_start", "module_stop", "orbeats_mod_v1", "orbeats_defaults_v1", "orbeats_more_v1", "orbeats_order_v1", "bsmod_settings_v3", "orbeats_songs_v1", "orbeats_live_songs_v1")]
             jobs.append(["clang", "-std=gnu11", *checks, *names, "-I" + str(PLUGIN / "include"), "-I" + str(MODS / "sdk"), "--embed-dir=" + str(MODS / "mods" / mod), f'-DMOD_ID="{mod}"', '-DMOD_VERSION="1.0.0"', "-c", MODS / f"mods/{mod}/mod.c", "-o", folder / (mod + ".o")])
         jobs.append(["clang++", "-std=c++20", *checks, "-c", NATIVE / "addons_game.cpp", "-o", folder / "game.o"])
         with ThreadPoolExecutor(len(jobs)) as pool:

@@ -1,5 +1,9 @@
 # App changes
 
+## 0.26.0
+
+- No changes. The same version as the plugin.
+
 ## 0.25.0
 
 - No changes. The same version as the plugin.
