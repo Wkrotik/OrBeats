@@ -28,7 +28,7 @@ Each is a mod of its own in the sibling repository, with its upstream license an
 | Hit Score Visualizer | `hit-score-visualizer` 1.0.0 | From the PC original (MIT), because the Quest port has no license. Texts for misses and bad cuts included. |
 | Random Song Picker | no mod of its own | The dice of Better Song List does it, from all of your songs, whichever tab is open. |
 | Recently Played | `recently-played` 1.0.2 | - |
-| Quick Restart | `quick-restart` 1.1.0 | Own code, no license. For the pause button of the PS4 controllers; you choose for how long to hold it. |
+| Quick Restart | `quick-restart` 1.1.1 | Own code, no license. For the pause button of the PS4 controllers; you choose for how long to hold it. |
 | BSNightcore | `nightcore` 1.0.0 | Previews keep their usual length. |
 | HidePacks | `hide-packs` 1.0.2 | A button below the songs of the pack and a switch that shows the hidden ones, instead of a tab of its own. |
 | Score Percentage | `score-percentage` 1.0.0 | Own code, no license. No multiplayer, no pp, no window with details. Before a song was played with it, charts with chains have no percentage in the song selection. |
@@ -36,7 +36,7 @@ Each is a mod of its own in the sibling repository, with its upstream license an
 | SongChartVisualizer | `song-chart-visualizer` 1.1.0 | From the PC original (GPL-3.0). The chart is one picture, so its line has one colour. |
 | AntiVertigo | `anti-vertigo` 1.0.0 | Three sizes instead of four sliders. |
 | Clock Mod | `clock` 1.1.0 | Own code, no license. No stopwatches, rainbow or battery. |
-| Image Cover Expander | `cover-expander` 1.1.0 | Own code, no license. |
+| Image Cover Expander | `cover-expander` 1.1.1 | Own code, no license. |
 | QuestSounds | `custom-sounds` 1.0.1 | Own code, no license. OGG and 16-bit WAV. No lobby music and no volumes. |
 | BeatTogether, MultiplayerCore | `beat-together` 1.2.0 | One mod for both. On a PS4, versions up to 1.0.8 opened BeatTogether's own server, created rooms and joined Quick Play, where 1.0.8 crashed when the room played a song that was not there. With 1.0.9, a PS4 was in a room with another player: a custom song that was not there was only watched, without a crash, and the log shows a round with a song of the game. 1.1.0 downloads missing songs through `song-downloader`; on a PS4 two songs that the room picked came in time and were played with another player (2026-12-30), and one over ten minutes was only watched. 1.2.0 plays maps that require Noodle Extensions or Mapping Extensions when that mod runs, as the original does; not tried on a PS4 yet. Different from PC and Quest: no own page for requirements, colours or a difficulty for each player; in rooms of more than five, the intro is not repeated for every group of four. The PS4 names 1.40.8 as its protocol. |
 | GraphicsTweaks | `performance` 1.2.0, `steady-frame-rate` 1.0.0 | No license, so written independently. Left out: resolution of menus, foveation, refresh rate, colour space, and CPU and GPU levels, which belong to the Quest's hardware. |
