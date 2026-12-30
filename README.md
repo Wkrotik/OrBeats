@@ -41,7 +41,7 @@ native ports of the mods that people actually use.
 3. Choose the recommended mods: **SongCore** adds your songs, **Mod Settings** the page with the options. You can also pick your own.
 4. Pick a map and install it. The next time you start Beat Saber, the song selection has a tab for your songs.
 
-**Updates:** when there is a newer version, OrBeats asks once whether to install it. It loads the package from GitHub, checks it and gives it to the PS4's installer; close OrBeats for a moment then. The offer stays under **Settings → Updates**. If the PS4 does not take it, the app says how to install it with GoldHEN. Your songs, models, replays and settings stay.
+**Updates:** when there is a newer version, OrBeats asks once whether to install it. It downloads the package from GitHub to `/data/pkg` and checks it. The PS4 usually does not let an open app replace itself, so you then close OrBeats and install the package with GoldHEN (**Settings → Debug Settings → Game → Package Installer**); the app shows these steps. The offer stays under **Settings → Updates**. Your songs, models, replays and settings stay.
 
 Updating from a Manager before 0.24.0? Install the new package yourself, open OrBeats and choose **Update the plugin**.
 Starting with Manager 0.13.0, check **Settings → Updates** for [plugin-only updates](docs/independent-updates.md). The plugin only runs the mods. Songs, models and the settings page are mods of their own and have their own updates. **Mods → Update all** (Square) shows the number of compatible mod upgrades. Close Beat Saber before making changes.
