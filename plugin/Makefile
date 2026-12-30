@@ -14,7 +14,7 @@ orbeats.prx: $(OBJ) link.x
 	OO_PS4_TOOLCHAIN=$(SDK) DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 $(SDK)/bin/linux/create-fself -in=$(BUILD)/orbeats.elf -out=$(BUILD)/orbeats.oelf --lib=$@ --paid 0x3800000000000011
 $(BUILD)/%.o: src/%.cpp Makefile ../VERSION | $(BUILD)
 	clang++ $(FLAGS) -isystem $(SDK)/include/c++/v1 -c -o $@ $<
-$(BUILD)/addon-%.o: addons/%.c Makefile | $(BUILD)
+$(BUILD)/addon-%.o: addons/%.c Makefile ../VERSION $(wildcard addons/*.h include/*.h) | $(BUILD)
 	clang $(FLAGS) -std=gnu11 -fvisibility=hidden -Wno-missing-braces -Wno-missing-field-initializers -c -o $@ $<
 $(BUILD):
 	mkdir -p $@
