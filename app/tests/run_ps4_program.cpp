@@ -93,12 +93,16 @@ static uint64_t k_time() {
 static int k_timeofday(timeval* t) { return gettimeofday(t, nullptr); }
 static int k_usleep(unsigned n) { return usleep(n); }
 static size_t k_memorySize() { return size_t(5) << 30; }
+static std::atomic<long> memoryTaken{0};
 static int k_allocate(long, long, size_t size, size_t, int type, long* offset) {
     static long next = 0;
     fprintf(stderr, "[system] %zu MB of memory, type %d\n", size >> 20, type);
-    *offset = next, next += long(size);
+    *offset = next, next += long(size), memoryTaken += long(size);
     return 0;
 }
+static int k_release(long, size_t size) { return memoryTaken -= long(size), 0; }
+static int k_unmap(void* p, size_t size) { return sce(munmap(p, size)); }
+static int k_fchmod(int f, int mode) { return sce(fchmod(f, mode_t(mode))); }
 static int k_map(void** out, size_t size, int, int, long, size_t) {
     *out = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     return *out == MAP_FAILED ? int(0x8002000C) : 0;
@@ -142,6 +146,9 @@ static int t_create(pthread_t* t, void** a, void* (*run)(void*), void* arg, cons
     return pthread_create(t, static_cast<pthread_attr_t*>(*a), run, arg);
 }
 static int t_join(pthread_t t, void** out) { return pthread_join(t, out); }
+static int t_yield() { return sched_yield(); }
+static int t_priority(pthread_t, int number) { return number < 256 || number > 767 ? int(0x80020016) : 0; }
+static int t_key(pthread_key_t* key, void (*end)(void*)) { return pthread_key_create(key, end); }
 
 // ---- Services ----
 static std::vector<char> screen(1920 * 1080 * 4);
@@ -261,7 +268,9 @@ static int a_close(int) { return --soundOpen, 0; }
 
 static int n_pool(const char*, int, int) { return 11; }
 static int n_resolver(const char*, int, int) { return 12; }
+static const char* const testServer = getenv("ORB_TEST_PORT");  // Every connection goes there instead, on this computer.
 static int n_lookup(int, const char* host, in_addr* out, int, int, int) {
+    if (testServer) return out->s_addr = htonl(INADDR_LOOPBACK), 0;
     addrinfo hints{}, *found;
     hints.ai_family = AF_INET;
     if (getaddrinfo(host, nullptr, &hints, &found)) return int(0x804101E8);
@@ -275,6 +284,7 @@ static int n_connect(int s, const uint8_t* to, unsigned) {
     sockaddr_in a{};
     if (to[0] != 16 || to[1] != 2) return int(0x80410116);
     a.sin_family = AF_INET, memcpy(&a.sin_port, to + 2, 2), memcpy(&a.sin_addr, to + 4, 4);
+    if (testServer) a.sin_port = htons(uint16_t(atoi(testServer)));
     return connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) ? int(0x8041013D) : 0;
 }
 static int n_option(int, int, int, const void*, unsigned) { return 0; }
@@ -300,6 +310,8 @@ static const std::map<string, void*> SYSTEM{
     F("sceKernelGetModuleList", m_list), F("sceKernelGetModuleInfo", m_info), F("sceKernelDlsym", m_find), F("sceSysmoduleLoadModule", m_load), F("sceSysmoduleLoadModuleInternal", m_load),
     F("scePthreadMutexInit", t_mutexInit), F("scePthreadMutexLock", t_lock), F("scePthreadMutexUnlock", t_unlock), F("scePthreadMutexDestroy", t_destroy), F("scePthreadAttrInit", t_attr),
     F("scePthreadAttrDestroy", t_attrDone), F("scePthreadAttrSetstacksize", t_stack), F("scePthreadAttrSetaffinity", t_cores), F("scePthreadCreate", t_create), F("scePthreadJoin", t_join),
+    F("sceKernelReleaseDirectMemory", k_release), F("sceKernelMunmap", k_unmap), F("sceKernelFchmod", k_fchmod), F("scePthreadDetach", pthread_detach), F("scePthreadSelf", pthread_self), F("scePthreadSetprio", t_priority),
+    F("scePthreadYield", t_yield), F("scePthreadKeyCreate", t_key), F("scePthreadGetspecific", pthread_getspecific), F("scePthreadSetspecific", pthread_setspecific), F("sceSysmoduleIsLoadedInternal", m_load),
     F("__error", __errno_location), F("_exit", _exit), F("_fcntl", fcntl), F("_open", open), F("_write", write), F("_writev", writev)};
 static const std::map<string, void*> SERVICES{
     F("sceVideoOutOpen", v_open), F("sceVideoOutSetBufferAttribute", v_attribute), F("sceVideoOutRegisterBuffers", v_register), F("sceVideoOutSetFlipRate", v_rate), F("sceVideoOutSubmitFlip", v_flip),
@@ -325,11 +337,9 @@ static void crashed(int signal, siginfo_t* info, void* context) {
     _exit(4);
 }
 
-int main(int argc, char** argv) {
-    if (argc < 3) return 2;
-    root = argv[2];
-    steps.assign(argv + 3, argv + argc);
-    std::ifstream in(argv[1], std::ios::binary);
+static std::map<string, void*> ownNames;  // Of the program: its functions and data.
+static void* loadProgram(const char* path) {  // Returns where it starts.
+    std::ifstream in(path, std::ios::binary);
     string file(std::istreambuf_iterator<char>(in), {});
     auto* head = reinterpret_cast<Elf64_Ehdr*>(file.data());
     auto* parts = reinterpret_cast<Elf64_Phdr*>(file.data() + head->e_phoff);
@@ -356,12 +366,20 @@ int main(int argc, char** argv) {
             }
             if (s.st_shndx) value = reinterpret_cast<uint64_t>(base) + s.st_value;
             else if (auto f = SYSTEM.find(names + s.st_name); f != SYSTEM.end()) value = reinterpret_cast<uint64_t>(f->second);
+            else if (auto g = SERVICES.find(names + s.st_name); g != SERVICES.end()) value = reinterpret_cast<uint64_t>(g->second);  // A mod names them itself.
             else value = reinterpret_cast<uint64_t>(dlsym(RTLD_DEFAULT, names + s.st_name));  // pthread_*, clock_gettime and the like.
             if (!value && ELF64_ST_BIND(s.st_info) != STB_WEAK) fprintf(stderr, "no stand-in for %s\n", names + s.st_name);
             target = value + (ELF64_R_TYPE(r->r_info) == R_X86_64_JUMP_SLOT ? 0 : uint64_t(r->r_addend));
         }
     for (int i = 0; i < head->e_phnum; ++i)
         if (parts[i].p_type == PT_LOAD && parts[i].p_flags & PF_X) mprotect(base + parts[i].p_vaddr, (parts[i].p_memsz + 0x3FFF) & ~0x3FFFul, PROT_READ | PROT_EXEC);
+    auto* sections = reinterpret_cast<Elf64_Shdr*>(file.data() + head->e_shoff);
+    for (int i = 0; i < head->e_shnum; ++i)
+        if (sections[i].sh_type == SHT_SYMTAB)
+            for (size_t j = 0; j < sections[i].sh_size / sizeof(Elf64_Sym); ++j) {
+                const auto& s = reinterpret_cast<Elf64_Sym*>(file.data() + sections[i].sh_offset)[j];
+                if (s.st_shndx && s.st_name) ownNames[file.data() + sections[sections[i].sh_link].sh_offset + s.st_name] = base + s.st_value;
+            }
     tlsOfTheProgram[0] = 0;
     static char alternate[65536];
     stack_t spare{alternate, 0, sizeof alternate};
@@ -369,7 +387,17 @@ int main(int argc, char** argv) {
     struct sigaction action {};
     action.sa_sigaction = crashed, action.sa_flags = SA_SIGINFO | SA_ONSTACK;
     for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT}) sigaction(s, &action, nullptr);
+    return base + head->e_entry;
+}
+
+#ifndef ORB_LIBRARY  // Another test includes this file to run a mod.
+int main(int argc, char** argv) {
+    if (argc < 3) return 2;
+    root = argv[2];
+    steps.assign(argv + 3, argv + argc);
+    void* start = loadProgram(argv[1]);
     // argc, argv, environment and auxiliary values, each list ending with zero.
     alignas(16) static uint64_t arguments[] = {1, uint64_t("/app0/eboot.bin"), 0, 0, 0, 0};
-    reinterpret_cast<void (*)(void*)>(base + head->e_entry)(arguments);
+    reinterpret_cast<void (*)(void*)>(start)(arguments);
 }
+#endif

@@ -236,10 +236,10 @@ static void batch_contexts(ProbeContext (&contexts)[2]){
  for(size_t i=0;i<2;++i){const ReviewedSong& p=kReviewedSongs[i];
   contexts[i]={{p.id,p.title,p.bpm,p.duration,1,p.difficulties,p.author,p.difficulty_mask},value_size};}
 }
-static Result batch_register(Fixture& f,Diagnostic* d=NULL,OwnTab* tab=NULL){
+static Result batch_register(Fixture& f,Diagnostic* d=NULL,OwnTab* tab=NULL,size_t songs=2){
  Api a=api();ProbeContext contexts[2];batch_contexts(contexts);void* cs[]={&contexts[0],&contexts[1]};
- LocalContent local(a,unbox,bool_size,kReviewedIds,2,tab?tab->extras:NULL,tab?tab->extra_count:0);
- FactoryBatch batch={cs,kReviewedIds,2,prepare_local_content_many,&local};
+ LocalContent local(a,unbox,bool_size,kReviewedIds,songs,tab?tab->extras:NULL,tab?tab->extra_count:0);
+ FactoryBatch batch={cs,kReviewedIds,songs,prepare_local_content_many,&local};
  s->writes_at_policy_start=s->writes;
  Result result=append_stock_pack(a,f.model,d,make_probe_level,NULL,NULL,NULL,NULL,&batch,tab);
  return local.finish(result,d);
@@ -721,6 +721,16 @@ int main(){
   for(int i=0;i<3;++i)put(f.model,i==0?0x10:i==1?0x50:0x58,f.original[i]);
   assert(batch_register(f,&d,&tab)==Added&&tab.repository!=before.repository);
   assert(s->roots.size()==1&&s->roots.at(tab.handle)==tab.repository);unroot(tab.handle);}
+ // A song was installed while the game runs: the next load of the list has one more, in the same pack. Its song that was there before stays approved.
+ {Fixture f;configure_probe(f);configure_local(f);auto stock=stock_sequence(f);OwnTab tab;Diagnostic d;
+  assert(batch_register(f,&d,&tab,1)==Added);auto old=array_items(ref(tab.repository,0x10));assert(array_items(ref(old[0],0x40)).size()==1&&!local_set(f,0).count(kReviewedIds[1]));
+  // Not into a list that already has the pack: only a fresh one takes it.
+  int writes=s->writes;assert(batch_register(f,&d,&tab,2)==VerificationFailed&&s->writes==writes&&!local_set(f,0).count(kReviewedIds[1]));
+  for(int i=0;i<3;++i)put(f.model,i==0?0x10:i==1?0x50:0x58,f.original[i]);
+  assert(batch_register(f,&d,&tab,2)==Added);
+  auto shown=array_items(ref(tab.repository,0x10)),levels=array_items(ref(shown[0],0x40));assert(shown.size()==1&&shown[0]!=old[0]&&levels.size()==2);
+  for(size_t i=0;i<2;++i)assert(s->repos[tab.repository].levels.at(kReviewedIds[i])==levels[i]&&local_set(f,0).count(kReviewedIds[i]));
+  int32_t count;memcpy(&count,(char*)f.model+0x20,4);assert(count==(int32_t)stock.size()+1&&s->roots.size()==1);unroot(tab.handle);}
  // Whatever fails, the game's packs, the approvals and the tab are as before.
  for(int kind=0;kind<4;++kind){int added=0;
   for(int n=1;n<=160&&added<3;++n){Fixture f;configure_probe(f);configure_local(f);auto before=s->sets;OwnTab tab;

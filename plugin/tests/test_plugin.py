@@ -123,7 +123,7 @@ def test_finished_plugin(tmp_path, tmp_path_factory, with_songs, songs, stack):
     if songs:
         log = (tmp_path / "data/orbeats/logs/game.txt").read_text()
         assert "exact OWN-ID-only routes armed" in log, log
-    assert done.stderr.count(" hooked") == (4 if songs else 1) and "no stand-in" not in done.stderr, done.stderr
+    assert done.stderr.count(" hooked") == 4 and "no stand-in" not in done.stderr, done.stderr
     game = tmp_path / "data/orbeats"
     if songs:  # Every song file is read once. After that, only the ones that changed.
         assert "[game] song files read: 1\n" in done.stderr
@@ -136,10 +136,10 @@ def test_finished_plugin(tmp_path, tmp_path_factory, with_songs, songs, stack):
         assert reads() == "1"
         bundle.write_bytes(bundle.read_bytes()[:-1] + b"x")
         refused = subprocess.run([program, plugin, tmp_path, stack, *with_songs], capture_output=True, text=True, timeout=30)
-        assert "is damaged and left out" in refused.stderr and "is damaged and left out" in (game / "logs/game.txt").read_text() and refused.stderr.count(" hooked") == 1  # For the add-ons.
+        assert "is damaged and left out" in refused.stderr and "is damaged and left out" in (game / "logs/game.txt").read_text() and refused.stderr.count(" hooked") == 4  # A song can be installed while the game runs.
         return
     log = (game / "logs/game.txt").read_text()
-    assert "no songs installed" in log and "[TAB]" not in log
+    assert "no songs installed" in log and "packs besides" not in log and "registered" not in log
 
 
 def song_list(folder, count):
@@ -194,7 +194,7 @@ def test_finished_plugin_with_a_full_library(tmp_path, tmp_path_factory, with_so
     assert (read, hooked) == (2, 4) and "2 songs are damaged and left out" in said
     shutil.rmtree(game / "songs")
     song_list(game / "songs", 501)  # No app writes that.
-    assert start()[:2] == (0, 1) and "invalid/unreadable manifest" in (game / "logs/game.txt").read_text()
+    assert start()[:2] == (0, 4) and "invalid/unreadable manifest" in (game / "logs/game.txt").read_text()
 
 
 # ---- Mods -----------------------------------------------------------------------------------------------

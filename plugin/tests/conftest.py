@@ -39,7 +39,8 @@ def programs():
     out = {name: ([], "") for name in (
         "additive_menu_files", "additive_menu_media", "additive_media_loader", "additive_module_symbols", "additive_song_packs",
         "playlists", "verified_files", "song_tab", "start", "read_library")}
-    out["library_load"] = ([], function(main, "struct WholeFile {") + ";" + function(main, "static int additive_load_library("))
+    out["library_load"] = ([], function(main, "struct WholeFile {") + ";" + function(main, "static int additive_load_library(")
+        + "template <typename Keep>\n" + function(main, "static void keep_songs(") + function(main, "static bool among(") + function(main, "static bool read_songs_again("))
     out["bundle_check"] = ([], function(main, "static int additive_one_file_state(") + "template <typename Keep>\n" + function(main, "static void keep_songs(") + function(main, "static void leave_out_damaged_songs("))
     out["routes"] = ([], function(main, "static void* additive_probe_load(") + function(main, "static void* additive_probe_check("))
     out["logo"] = ([], logo)
@@ -82,7 +83,7 @@ class Programs:
         checks = [*CHECKS, *ADDON_FLAGS, "-fno-sanitize=function"]
         jobs = [["clang", "-std=gnu11", *checks, "-c", x, "-o", folder / (x.stem + ".o")] for x in sorted((PLUGIN / "addons").glob("*.c"))]
         for mod, name in GAME_MODS.items():  # In one program, their exported names have to differ.
-            names = [f"-D{x}={name}_{x}" for x in ("module_start", "module_stop", "orbeats_mod_v1", "orbeats_defaults_v1", "orbeats_order_v1", "bsmod_settings_v3", "orbeats_songs_v1")]
+            names = [f"-D{x}={name}_{x}" for x in ("module_start", "module_stop", "orbeats_mod_v1", "orbeats_defaults_v1", "orbeats_order_v1", "bsmod_settings_v3", "orbeats_songs_v1", "orbeats_live_songs_v1")]
             jobs.append(["clang", "-std=gnu11", *checks, *names, "-I" + str(PLUGIN / "include"), "-I" + str(MODS / "sdk"), "--embed-dir=" + str(MODS / "mods" / mod), f'-DMOD_ID="{mod}"', '-DMOD_VERSION="1.0.0"', "-c", MODS / f"mods/{mod}/mod.c", "-o", folder / (mod + ".o")])
         jobs.append(["clang++", "-std=c++20", *checks, "-c", NATIVE / "addons_game.cpp", "-o", folder / "game.o"])
         with ThreadPoolExecutor(len(jobs)) as pool:
@@ -101,7 +102,12 @@ class Programs:
     def __call__(self, name, *arguments, check=True, leaks=True, **options):
         if not (self.folder / name).exists():
             pytest.skip("needs the tools from setup-tools.sh")
-        return subprocess.run([self.folder / name, *arguments], check=check, timeout=60, env=self.env if leaks else {**self.env, "ASAN_OPTIONS": "detect_leaks=0"}, capture_output=True, **options)
+        done = subprocess.run([self.folder / name, *arguments], timeout=60, env=self.env if leaks else {**self.env, "ASAN_OPTIONS": "detect_leaks=0"}, capture_output=True, **options)
+        if check and done.returncode:
+            text = done.stderr if isinstance(done.stderr, str) else done.stderr.decode(errors="replace")
+            print(text[-4000:])  # pytest shows it for a test that failed.
+            done.check_returncode()
+        return done
 
 
 @pytest.fixture(scope="session")

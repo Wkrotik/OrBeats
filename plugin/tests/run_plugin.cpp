@@ -334,7 +334,8 @@ static const std::map<string, void*> SYSTEM{
     F("sceKernelGetdents", k_list), F("sceKernelMmap", k_map), F("sceKernelMunmap", k_unmap), F("sceKernelMprotect", k_protect), F("sceKernelSendNotificationRequest", k_notify), F("sceKernelGetModuleList", m_list),
     F("sceKernelGetModuleInfo", m_info), F("sceKernelDlsym", m_find), F("sceKernelQueryMemoryProtection", m_memory), F("scePthreadCreate", t_create), F("scePthreadJoin", t_join), F("scePthreadDetach", pthread_detach),
     F("scePthreadMutexInit", lock_init), F("scePthreadMutexLock", lock_take), F("scePthreadMutexUnlock", lock_give), F("sceKernelGetDirectMemorySize", memory_size),
-    F("sceKernelAvailableFlexibleMemorySize", memory_free), F("sceKernelAvailableDirectMemorySize", memory_free_at), F("sceKernelIsNeoMode", neo), F("scePthreadSelf", pthread_self)};
+    F("sceKernelAvailableFlexibleMemorySize", memory_free), F("sceKernelAvailableDirectMemorySize", memory_free_at), F("sceKernelIsNeoMode", neo), F("scePthreadSelf", pthread_self),
+    F("__error", __errno_location), F("sysctl", offline)};
 
 // ---- Loading a finished plugin, as the system does ----
 struct Module {

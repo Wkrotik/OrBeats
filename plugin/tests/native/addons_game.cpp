@@ -40,6 +40,9 @@ static int listsOfSongs;
 void songs_early(void (*)(const char*)) {}
 void songs_loaded(void*, unsigned) { ++listsOfSongs; }
 void songs_remove() {}
+bool songs_changed() { return false; }
+bool songs_has(const char*) { return false; }
+bool songs_in_tab() { return false; }
 int mod_replays_module_start(size_t, const void*), mod_tv_camera_module_start(size_t, const void*), mod_leaderboards_module_start(size_t, const void*);
 }
 

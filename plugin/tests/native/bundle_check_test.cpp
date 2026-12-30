@@ -15,7 +15,8 @@ inline uint64_t probe_fnv_update(uint64_t state, const unsigned char* bytes, siz
     return state;
 }
 }  // namespace BsdAdditive
-static const BsdAdditive::ReviewedSong SONGS[] = {{"first", 5, UINT64_C(0xa430d84680aabd0b), "one"}, {"second", 5, UINT64_C(0x4f59ff5e730c8af3), "two"}};
+static const char IDS[2][38] = {"one", "two"};
+static const BsdAdditive::ReviewedSong SONGS[] = {{"first", 5, UINT64_C(0xa430d84680aabd0b), IDS[0]}, {"second", 5, UINT64_C(0x4f59ff5e730c8af3), IDS[1]}};
 static std::vector<unsigned char> bytes[2];
 static size_t offset = 0;
 static int opens[2] = {0, 0}, current = -1, read_error = -1, closes = 0;
@@ -36,6 +37,8 @@ static int64_t sceKernelRead(int fd, void* dest, size_t n) {  // Two bytes at a 
 static int sceKernelClose(int fd) { return assert(live && fd == 0), live = false, ++closes, 0; }
 static struct { size_t count; BsdAdditive::ReviewedSong songs[2]; const char* approved[2]; uint8_t mods[2]; } g_library;
 static int g_probe_contexts[2];
+static char g_left_out[2][38];
+static size_t g_left_out_count;
 static std::string logged, shown;
 static void log_write(const char* text) { logged += text, logged += "\n"; }
 static void notify(const char* text) { shown = text; }
@@ -43,9 +46,11 @@ template <typename Check> static int verified_once(const char*, size_t, uint64_t
 #include "extracted.h"  // additive_one_file_state, keep_songs and leave_out_damaged_songs from SongCore's songs.cpp
 static std::string left() {  // The songs that remain, with everything that belongs to them.
     g_library = {2, {SONGS[0], SONGS[1]}, {SONGS[0].id, SONGS[1].id}, {1, 2}}, g_probe_contexts[0] = 10, g_probe_contexts[1] = 20;
-    logged = shown = "", closes = 0;
+    logged = shown = "", closes = 0, g_left_out_count = 0;
     leave_out_damaged_songs();
-    assert(!live);
+    assert(!live && g_left_out_count == 2 - g_library.count);
+    for (size_t i = 0; i < g_left_out_count; ++i)
+        for (size_t k = 0; k < g_library.count; ++k) assert(strcmp(g_left_out[i], g_library.songs[k].id));
     std::string out;
     for (size_t i = 0; i < g_library.count; ++i) {
         const int n = !strcmp(g_library.songs[i].id, "two");
