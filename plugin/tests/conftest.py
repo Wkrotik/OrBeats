@@ -18,7 +18,7 @@ MODS = Path(os.environ.get("ORBEATS_MODS", PLUGIN.parent.parent / "orbeats-mods"
 MODELS = MODS / "mods/custom-models"
 GAME_MODS = {"mod-settings": "mod_settings", "custom-models": "mod_models", "replays": "mod_replays", "tv-camera": "mod_tv_camera", "leaderboards": "mod_leaderboards", "songcore": "mod_songs"}
 SONGS = MODS / "mods/songcore"  # The code that adds songs. It was a part of the plugin until 0.23.0.
-ENV = {**os.environ, "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1", "UBSAN_OPTIONS": "halt_on_error=1"}
+ENV = {**os.environ, "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1:handle_abort=1", "UBSAN_OPTIONS": "halt_on_error=1"}
 
 
 def function(source, signature):
@@ -102,7 +102,7 @@ class Programs:
     def __call__(self, name, *arguments, check=True, leaks=True, **options):
         if not (self.folder / name).exists():
             pytest.skip("needs the tools from setup-tools.sh")
-        done = subprocess.run([self.folder / name, *arguments], timeout=60, env=self.env if leaks else {**self.env, "ASAN_OPTIONS": "detect_leaks=0"}, capture_output=True, **options)
+        done = subprocess.run([self.folder / name, *arguments], timeout=60, env=self.env if leaks else {**self.env, "ASAN_OPTIONS": "detect_leaks=0:handle_abort=1"}, capture_output=True, **options)
         if check and done.returncode:
             text = done.stderr if isinstance(done.stderr, str) else done.stderr.decode(errors="replace")
             print(text[-4000:])  # pytest shows it for a test that failed.

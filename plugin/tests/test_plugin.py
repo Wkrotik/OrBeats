@@ -248,7 +248,7 @@ def test_mods(run, tmp_path):
     assert [line.split("\t")[1:3] + line.split("\t")[4:] for line in lines[:2]] == [["v2", "13", "read"], ["v3", "17", "read"]] and lines[2].startswith("pass"), lines
 
 
-PARTS = [MODS / f"mods/{name}/mod.c" for name in ("mod-settings", "custom-models")]  # Parts of the plugin until 0.23.0.
+PARTS = [MODS / f"mods/{name}/mod.c" for name in ("mod-settings", "custom-models")] + [MODS / f"sdk/orbeats_{name}.h" for name in ("ui", "panel")]  # Parts of the plugin until 0.23.0, and what they share with other mods.
 
 
 def addon_names(path):
@@ -281,7 +281,7 @@ def test_finished_plugin_with_settings_and_models(tmp_path, tmp_path_factory, re
     log = (game / "logs/game.txt").read_text()
     assert done.returncode == 0 and "no stand-in" not in done.stderr, done.stderr + log
     assert "[UNITY] main-thread errors enabled" in log
-    hooks = {"only settings": 5, "only models": 7, "neither": 1, "other game": 5}.get(case, 11)
+    hooks = {"only settings": 8, "only models": 7, "neither": 1, "other game": 8}.get(case, 14)
     assert f"add-ons: {hooks} functions, TV screen 0\n" in done.stderr, done.stderr + log
     assert ("Turned off: Custom Models." in done.stderr) == (case == "other game")
 
@@ -307,8 +307,8 @@ def test_finished_plugin_with_separate_mods(tmp_path, tmp_path_factory, own):
     game = tmp_path / "data/orbeats"
     (game / "mods").mkdir(parents=True), (game / "chosen").mkdir()
     (game / "mods/sample-1.prx").write_text("")  # GoldHEN has loaded it. OrBeats only looks whether there are any.
-    (game / "chosen/mod-sample-1.txt").write_text("loud 1\nsize 2\n")
-    (game / "chosen/mod-sample-2.txt").write_text("size 7\nloud -1\nnothing 1\n\n1\nloud")  # Damaged: the defaults stay.
+    (game / "chosen/mod-sample-1.txt").write_text("loud 1\nsize 2\nshift 39\npaint 1122867\n")
+    (game / "chosen/mod-sample-2.txt").write_text("size 7\nloud -1\nshift 81\npaint 16777216\nnothing 1\n\n1\nloud")  # Damaged: the defaults stay.
     custom = game / "chosen/mod-sample-4.txt"
     custom.write_text("shared")
     if own:
@@ -326,6 +326,7 @@ def test_finished_plugin_with_separate_mods(tmp_path, tmp_path_factory, own):
     assert "[game] hooks of mods: 1\n" in done.stderr and "Turned off: Sample 3." in done.stderr, done.stderr + log
     said = [line.split("] ", 1)[1] for line in log.splitlines() if "explosion" in line]
     assert said == ["[sample-2] explosion at 1 0 1, loud 0, size Medium", f"[sample-1] explosion at 1 0 1, loud {0 if own else 1}, size {'Small' if own else 'Large'}"] * 3, log
+    assert "[sample-2] shift 0.0, paint FF8800" in log and f"[sample-1] shift {'0.0, paint FF8800' if own else '-0.5, paint 112233'}" in log, log
     assert ("[OPTIONS] using PS4 profile" if own is not None else "[OPTIONS] shared by all profiles") in log
     assert ("[sample-4] own" if own else "[sample-4] shared") in log
     assert custom.read_text() == ("new" if own is None else "shared")
@@ -450,6 +451,14 @@ def test_choices_of_two_profiles(run, models, tmp_path, monkeypatch):
     # The PS4 doesn't say who plays: as before there were profiles.
     assert play(0) == old and files(chosen) != before and play(0) == new
     assert camera.read_text() == own_camera
+
+
+def test_every_kind_of_option(run, models, tmp_path):
+    """Sliders, a color and more options than fit on a page, left of the main menu and beside the songs."""
+    chosen = with_models(tmp_path, models) / "data/orbeats/chosen"
+    chosen.mkdir()
+    (chosen / "mod-controls.txt").write_text("size 30\nshift 0\npaint 1056816\nspeed 9\ns4 0\nlast 2\n")
+    assert b"pass" in run("addons_game", tmp_path, "controls", leaks=False).stdout
 
 
 def test_presets_and_more_than_twelve_mods(run, models, tmp_path):

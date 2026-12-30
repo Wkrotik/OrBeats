@@ -17,7 +17,7 @@ These are settled. Build them; do not reopen them or list them as ideas.
 | Part | State |
 | --- | --- |
 | Songs | Own mod since 0.23.0 (SongCore 2.0.0). Host-tested, not run on a PS4 |
-| Settings page | Own mod since 0.23.0 (Mod Settings 1.0.1). Host-tested, not run on a PS4 |
+| Settings page | Own mod since 0.23.0. Mod Settings 2.0.0 (sliders, colors, a page beside the songs) needs plugin 0.25.0; host-tested, not run on a PS4 yet |
 | Models | Own mod since 0.23.0 (Custom Models 1.0.0). Host-tested, not run on a PS4 |
 | First setup, missing mods | Done in Manager 0.23.0 for songs, models and options, by what a mod `provides` |
 | SongCore's features | Labels, sabers, lines, Lawless and Lightshow, colours, mode icons, "?" list. Not: WIP levels, the API for other mods |

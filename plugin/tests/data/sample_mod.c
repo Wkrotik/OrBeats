@@ -31,6 +31,11 @@ ORB_MOD("Sample 4", start)
 #else
 ORB_SWITCH(loud, "Loud", false)
 ORB_CHOICE(size, "Size", 1, "Small", "Medium", "Large")
+#if NUMBER < 3  // The kinds since 0.25.0, in a list of their own.
+ORB_NUMBER(shift, "Shift", 0, -200, 200, 5, 1, " cm")
+ORB_COLOR(paint, "Paint", 0xFF8800)
+ORB_MORE(&shift.option, &paint)
+#endif
 static void (*o_explosion)(void *, struct vec3, const void *);
 static void hk_explosion(void *self, struct vec3 at, const void *method) {
     char line[80];
@@ -39,6 +44,11 @@ static void hk_explosion(void *self, struct vec3 at, const void *method) {
     o_explosion(self, at, method);
 }
 static bool start(void) {
+#if NUMBER < 3
+    char line[80];
+    snprintf(line, sizeof(line), "shift %.1f, paint %06X", (double)orb_number(&shift), (unsigned)paint.now);
+    orb_log(line);
+#endif
     if (orb->size < sizeof(struct orb_api) || orb->runtime("open") || !orb->runtime("il2cpp_string_new")) return false;
     if (!orb->hook("BombExplosionEffect", "SpawnExplosion", 1, (void *)hk_explosion, (void **)&o_explosion)) return false;
     return NUMBER != 3 || orb->hook("Not", "There", 0, (void *)hk_explosion, (void **)&o_explosion);  // The third one does not fit this game.

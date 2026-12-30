@@ -2,6 +2,11 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.25.0
+
+- A mod can have 32 options instead of seven, and two new kinds: numbers with a slider and colors.
+- Mod Settings 2.0.0 needs this version. Older mods work as before.
+
 ## 0.24.0
 
 - No changes. The same version as the app.

@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Wkrotik/orbeats-mods
-          ref: fdf0acdc2daf2c8ff36f87a7761e61a3a18835a7
+          ref: 0f96c6b647dfeba4591e01e80f81e5244382e209
           path: .ci-mods
           persist-credentials: false
       - name: Tools

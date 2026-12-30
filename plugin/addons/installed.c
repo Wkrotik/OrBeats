@@ -5,39 +5,54 @@
 #include "base.h"
 
 enum { SHOWN = INSTALLED_MODS };
-_Static_assert(SHOWN == 64 && ORB_MOST_OPTIONS == 7, "update the option callbacks");
-static const struct orb_mod *g_found[INSTALLED_MODS], *g_run[SHOWN];
-static int g_defaults[SHOWN][ORB_MOST_OPTIONS];
-static int g_order[INSTALLED_MODS];
-static int g_count, g_runs, g_first;  // g_first: how many mods for maps there are
+static struct found {
+    const struct orb_mod *mod;
+    int order, defaults[ORB_ALL_OPTIONS];
+    struct orb_option *option[ORB_ALL_OPTIONS + 1];  // Those of the mod itself, then those of ORB_MORE. NULL after the last one.
+} g_found[INSTALLED_MODS], *g_run[SHOWN];
+static int g_count, g_runs, g_first, g_places;  // g_places: how many options have a place. | g_first: how many mods for maps there are
 
 // ---------------------------------------------------------------- finding them
 
 static bool text_ok(const char *s, size_t most) { return s && s[0] && strnlen(s, most + 1) <= most; }
 static bool id_ok(const char *id) { return text_ok(id, 32) && strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789-") == strlen(id); }
 
-static bool usable(const struct orb_mod *mod) {
+static bool option_ok(const struct orb_option *o) {
+    if (!text_ok(o->key, 32) || !text_ok(o->name, 60) || o->count < 2 || o->now < 0 || o->now >= o->count) return false;
+    for (int v = 0; o->values && v < o->count; v++) if (!text_ok(o->values[v], 40)) return false;
+    if (!orb_is_number(o)) return true;
+    const struct orb_number *n = (const struct orb_number *)o;
+    return o->count <= 10000 && n->step > 0 && n->decimals >= 0 && n->decimals <= 3 && n->unit && strnlen(n->unit, 13) <= 12;
+}
+static bool usable(const struct orb_mod *mod, struct orb_option *const *more, struct orb_option **out) {
     if (memcmp(mod->mark, ORB_MOD_MARK, sizeof(ORB_MOD_MARK))) return false;
     if (!id_ok(mod->id) || !text_ok(mod->name, 40) || !text_ok(mod->version, 16) || !mod->start || !mod->api) return false;
-    for (int i = 0; i < ORB_MOST_OPTIONS && mod->option[i]; i++) {
-        const struct orb_option *o = mod->option[i];
-        if (!text_ok(o->key, 32) || !text_ok(o->name, 60) || o->count < 2 || o->now < 0 || o->now >= o->count) return false;
-        for (int v = 0; o->values && v < o->count; v++) if (!text_ok(o->values[v], 40)) return false;
+    int n = 0;
+    while (n < ORB_MOST_OPTIONS && mod->option[n]) out[n] = mod->option[n], n++;
+    if (n == ORB_MOST_OPTIONS && mod->option[n]) return false;
+    for (int i = 0; more && more[i]; i++) {
+        if (n == ORB_ALL_OPTIONS) return false;
+        out[n++] = more[i];
     }
-    return !mod->option[ORB_MOST_OPTIONS];
+    out[n] = NULL;
+    for (int i = 0; i < n; i++) if (!option_ok(out[i])) return false;
+    return true;
 }
 
 static void name_of(const struct orb_mod *mod, char *out, size_t size) { snprintf(out, size, "mod-%s.txt", mod->id); }
 
 // The system's list of modules does not have the plugins, but their handles answer.
 int mods_find(void) {
-    g_count = g_runs = g_first = 0;
+    g_count = g_runs = g_first = g_places = 0;
     for (int h = 0; h < 1024; h++) {
         const struct orb_mod *mod = NULL;
         if (sceKernelDlsym(h, ORB_MOD_SYMBOL, (void **)&mod) != 0 || !mod) continue;
         bool known = false;
-        if (!usable(mod)) { bs_log("module %d has a mod that this version of OrBeats can't read", h); continue; }
-        for (int i = 0; i < g_count; i++) known |= !strcmp(g_found[i]->id, mod->id);
+        struct orb_option *const *more = NULL;
+        struct found now = { .mod = mod };
+        if (sceKernelDlsym(h, ORB_MORE_SYMBOL, (void **)&more) != 0) more = NULL;
+        if (!usable(mod, more, now.option)) { bs_log("module %d has a mod that this version of OrBeats can't read", h); continue; }
+        for (int i = 0; i < g_count; i++) known |= !strcmp(g_found[i].mod->id, mod->id);
         if (known) continue;
         if (g_count == INSTALLED_MODS) { bs_log("too many mods, %s is left out", mod->id); continue; }
         // The mods for maps come first: they compare the game's code with what they know, which another mod may change. Then as they ask (ORB_ORDER).
@@ -45,12 +60,12 @@ int mods_find(void) {
         const int *asked = NULL;
         int order = sceKernelDlsym(h, ORB_ORDER_SYMBOL, (void **)&asked) == 0 && asked ? *asked < -100 ? -100 : *asked : 0, at = g_count++;
         if (sceKernelDlsym(h, MAP_MODS_SYMBOL, (void **)&maps) == 0 && maps && !memcmp(maps->mark, MAP_MODS_MARK, sizeof(MAP_MODS_MARK))) order = -1000, g_first++;
-        for (; at > 0 && g_order[at - 1] > order; at--) g_found[at] = g_found[at - 1], g_order[at] = g_order[at - 1];
-        g_found[at] = mod, g_order[at] = order;
+        for (; at > 0 && g_found[at - 1].order > order; at--) g_found[at] = g_found[at - 1];
+        now.order = order, g_found[at] = now;
         const struct bs_settings *rows = NULL;
         // TV Camera marks its rows ready only after loading its choices in start().
         // Reserve the file route now; the page still validates the rows before use.
-        if (!mod->option[0] && sceKernelDlsym(h, BS_SETTINGS_NAME, (void **)&rows) == 0 && rows) {
+        if (!now.option[0] && sceKernelDlsym(h, BS_SETTINGS_NAME, (void **)&rows) == 0 && rows) {
             char name[64];
             name_of(mod, name, sizeof(name));
             bs_option_register(name);
@@ -68,17 +83,19 @@ unsigned mods_for_maps(void) {
     return works;
 }
 int mods_count(void) { return g_count; }
-const struct orb_mod *mods_at(int i) { return g_found[i]; }
+const struct orb_mod *mods_at(int i) { return g_found[i].mod; }
 
 // ---------------------------------------------------------------- options: one line "key value" each, in a file for every mod
 
 // Performance 1.1 stores both choices in a single v1 field. Keep its wire
 // format for older plugins but remember Custom's resolution independently.
-enum { SCALES = 7 };
+enum { SCALES = 7, OPTIONS_TEXT = 2048 };  // OPTIONS_TEXT: 32 lines with a key of 32 letters and a color fit.
 static const struct orb_mod *performance;
+static struct found *g_performance;
 static int custom_scale;
-static void load(const struct orb_mod *mod) {
-    char name[64], text[1024];
+static void load(const struct found *f) {
+    const struct orb_mod *mod = f->mod;
+    char name[64], text[OPTIONS_TEXT];
     name_of(mod, name, sizeof(name));
     if (!bs_option_read(name, text, sizeof(text))) return;
     for (char *line = text; line && *line;) {
@@ -87,19 +104,20 @@ static void load(const struct orb_mod *mod) {
         if ((space = strrchr(line, ' '))) {
             *space++ = 0;
             int value = -1;
-            for (const char *c = space; *c >= '0' && *c <= '9' && value < 1000; c++) value = (value < 0 ? 0 : value * 10) + (*c - '0');
+            for (const char *c = space; *c >= '0' && *c <= '9' && value <= ORB_COLORS; c++) value = (value < 0 ? 0 : value * 10) + (*c - '0');
             if (mod == performance && !strcmp(line, "custom_scale") && value >= 0 && value < SCALES) custom_scale = value;
-            for (int i = 0; mod->option[i]; i++)
-                if (!strcmp(mod->option[i]->key, line) && value >= 0 && value < mod->option[i]->count) mod->option[i]->now = value;
+            for (int i = 0; f->option[i]; i++)
+                if (!strcmp(f->option[i]->key, line) && value >= 0 && value < f->option[i]->count) f->option[i]->now = value;
         }
         line = end ? end + 1 : NULL;
     }
 }
 
-static void save(const struct orb_mod *mod) {
-    char name[64], text[1024] = "";
+static void save(const struct found *f) {
+    const struct orb_mod *mod = f->mod;
+    char name[64], text[OPTIONS_TEXT] = "";
     name_of(mod, name, sizeof(name));
-    for (int i = 0; mod->option[i]; i++) snprintf(text + strlen(text), sizeof(text) - strlen(text), "%s %d\n", mod->option[i]->key, mod->option[i]->now);
+    for (int i = 0; f->option[i]; i++) snprintf(text + strlen(text), sizeof(text) - strlen(text), "%s %d\n", f->option[i]->key, f->option[i]->now);
     if (mod == performance) snprintf(text + strlen(text), sizeof(text) - strlen(text), "custom_scale %d\n", custom_scale);
     bs_option_write(name, text);
 }
@@ -112,16 +130,19 @@ static const void *api_method(const char *cls, const char *name, unsigned argc) 
 static const void *api_rows(int i) { return mods_settings(i); }
 static bool api_defaults(const void *rows, bool apply) { return mods_defaults(rows, apply); }
 static int api_preset(const void *rows) { return mods_preset(rows); }
-static const struct orb_api g_api = { sizeof(struct orb_api), api_log, api_class, bs_field, api_method, bs_hook, bs_runtime, bs_option_read, bs_option_write, api_rows, api_defaults, api_preset, mods_choose_preset };
+static const struct orb_option *api_option(const void *rows, int row) { return mods_option(rows, row); }
+static void api_option_text(const void *rows, int row, int now, char *out, size_t size) { mods_option_text(rows, row, now, out, size); }
+static void api_option_set(const void *rows, int row, int now, bool keep) { mods_option_set(rows, row, now, keep); }
+static const struct orb_api g_api = { sizeof(struct orb_api), api_log, api_class, bs_field, api_method, bs_hook, bs_runtime, bs_option_read, bs_option_write, api_rows, api_defaults, api_preset, mods_choose_preset, api_option, api_option_text, api_option_set };
 
 bool mods_begin(int i) {
-    const struct orb_mod *mod = g_found[i];
+    struct found *f = &g_found[i];
+    const struct orb_mod *mod = f->mod;
     bs_log_as(mod->id, "%s %s", mod->name, mod->version);
-    // `now` still holds the author's defaults. Only mods_running commits the slot, after a successful start.
-    if (g_runs < SHOWN) for (int o = 0; mod->option[o]; o++) g_defaults[g_runs][o] = mod->option[o]->now;
+    for (int o = 0; f->option[o]; o++) f->defaults[o] = f->option[o]->now;  // `now` still holds the author's defaults.
     if (!strcmp(mod->id, "performance") && mod->option[0] && !strcmp(mod->option[0]->key, "resolution") && mod->option[0]->values && mod->option[0]->count == SCALES + 3)
-        performance = mod, custom_scale = 0;
-    if (mod->option[0]) load(mod);
+        performance = mod, g_performance = f, custom_scale = 0;
+    if (f->option[0]) load(f);
     if (mod == performance && mod->option[0]->now < SCALES) custom_scale = mod->option[0]->now;
     *mod->api = &g_api;
     return mod->start();
@@ -137,7 +158,7 @@ void mods_choose_preset(int next) {
     if (!performance || next < 0 || next > 3) return;
     struct orb_option *o = performance->option[0];
     o->now = next == 3 ? custom_scale : SCALES + next;
-    save(performance);
+    save(g_performance);
 }
 static void scale_value(char *out, size_t size) {
     const char *value = performance->option[0]->values[custom_scale];
@@ -146,7 +167,7 @@ static void scale_value(char *out, size_t size) {
 static void scale_step(int direction) {
     custom_scale = (custom_scale + (direction < 0 ? SCALES - 1 : 1)) % SCALES;
     performance->option[0]->now = custom_scale;
-    save(performance);
+    save(g_performance);
 }
 int mods_preset(const struct bs_settings *settings) {
     if (!performance || settings->list[0].value != preset_value) return -1;
@@ -154,76 +175,111 @@ int mods_preset(const struct bs_settings *settings) {
     return now < SCALES ? 3 : now - SCALES;
 }
 
-// The page calls plain functions without saying for which row, so every place has its own pair.
-static void option_value(int m, int o, char *out, size_t size) {
-    const struct orb_option *opt = g_run[m]->option[o];
-    snprintf(out, size, "%s", opt->values ? opt->values[opt->now] : opt->now ? "On" : "Off");
+static void write_value(const struct orb_option *o, int now, char *out, size_t size) {
+    if (o->values) snprintf(out, size, "%s", o->values[now]);
+    else if (orb_is_switch(o)) snprintf(out, size, "%s", now ? "On" : "Off");
+    else if (orb_is_color(o)) snprintf(out, size, "#%06X", (unsigned)now);
+    else {
+        const struct orb_number *n = (const struct orb_number *)o;
+        const int value = n->from + now * n->step, digits = value < 0 ? -value : value;
+        int one = 1;
+        for (int i = 0; i < n->decimals; i++) one *= 10;
+        if (n->decimals) snprintf(out, size, "%s%d.%0*d%s", value < 0 ? "-" : "", digits / one, n->decimals, digits % one, n->unit);
+        else snprintf(out, size, "%d%s", value, n->unit);
+    }
 }
-static void option_step(int m, int o, int direction) {
-    struct orb_option *opt = g_run[m]->option[o];
-    opt->now = (opt->now + (direction < 0 ? opt->count - 1 : 1)) % opt->count;
-    save(g_run[m]);
+// Rows are also read by functions that don't say for which one, so every option has a place with its own pair.
+enum { PLACES = 768 };
+static struct { const struct found *mod; struct orb_option *option; } g_place[PLACES];
+static void place_value(int p, char *out, size_t size) { write_value(g_place[p].option, g_place[p].option->now, out, size); }
+static void place_step(int p, int direction) {
+    struct orb_option *o = g_place[p].option;
+    if (orb_is_color(o)) return;
+    o->now = (o->now + (direction < 0 ? o->count - 1 : 1)) % o->count;
+    save(g_place[p].mod);
 }
-#define PLACE(m, o) \
-    static void v_##m##_##o(char *out, size_t size) { option_value(m, o, out, size); } \
-    static void s_##m##_##o(int direction) { option_step(m, o, direction); }
-#define PLACES(m) PLACE(m, 0) PLACE(m, 1) PLACE(m, 2) PLACE(m, 3) PLACE(m, 4) PLACE(m, 5) PLACE(m, 6)
-#define ROWS(m) { { v_##m##_0, s_##m##_0 }, { v_##m##_1, s_##m##_1 }, { v_##m##_2, s_##m##_2 }, { v_##m##_3, s_##m##_3 }, { v_##m##_4, s_##m##_4 }, { v_##m##_5, s_##m##_5 }, { v_##m##_6, s_##m##_6 } }
-PLACES(0) PLACES(1) PLACES(2) PLACES(3) PLACES(4) PLACES(5) PLACES(6) PLACES(7)
-PLACES(8) PLACES(9) PLACES(10) PLACES(11) PLACES(12) PLACES(13) PLACES(14) PLACES(15)
-PLACES(16) PLACES(17) PLACES(18) PLACES(19) PLACES(20) PLACES(21) PLACES(22) PLACES(23)
-PLACES(24) PLACES(25) PLACES(26) PLACES(27) PLACES(28) PLACES(29) PLACES(30) PLACES(31)
-PLACES(32) PLACES(33) PLACES(34) PLACES(35) PLACES(36) PLACES(37) PLACES(38) PLACES(39)
-PLACES(40) PLACES(41) PLACES(42) PLACES(43) PLACES(44) PLACES(45) PLACES(46) PLACES(47)
-PLACES(48) PLACES(49) PLACES(50) PLACES(51) PLACES(52) PLACES(53) PLACES(54) PLACES(55)
-PLACES(56) PLACES(57) PLACES(58) PLACES(59) PLACES(60) PLACES(61) PLACES(62) PLACES(63)
-static const struct { void (*value)(char *, size_t); void (*step)(int); } g_place[SHOWN][ORB_MOST_OPTIONS] = {
-    ROWS(0), ROWS(1), ROWS(2), ROWS(3), ROWS(4), ROWS(5), ROWS(6), ROWS(7),
-    ROWS(8), ROWS(9), ROWS(10), ROWS(11), ROWS(12), ROWS(13), ROWS(14), ROWS(15),
-    ROWS(16), ROWS(17), ROWS(18), ROWS(19), ROWS(20), ROWS(21), ROWS(22), ROWS(23),
-    ROWS(24), ROWS(25), ROWS(26), ROWS(27), ROWS(28), ROWS(29), ROWS(30), ROWS(31),
-    ROWS(32), ROWS(33), ROWS(34), ROWS(35), ROWS(36), ROWS(37), ROWS(38), ROWS(39),
-    ROWS(40), ROWS(41), ROWS(42), ROWS(43), ROWS(44), ROWS(45), ROWS(46), ROWS(47),
-    ROWS(48), ROWS(49), ROWS(50), ROWS(51), ROWS(52), ROWS(53), ROWS(54), ROWS(55),
-    ROWS(56), ROWS(57), ROWS(58), ROWS(59), ROWS(60), ROWS(61), ROWS(62), ROWS(63) };
+#define PLACE(p) \
+    static void v_##p(char *out, size_t size) { place_value(0x##p, out, size); } \
+    static void s_##p(int direction) { place_step(0x##p, direction); }
+#define ROW(p) { v_##p, s_##p },
+#define SIXTEEN(X, p) X(p##0) X(p##1) X(p##2) X(p##3) X(p##4) X(p##5) X(p##6) X(p##7) X(p##8) X(p##9) X(p##A) X(p##B) X(p##C) X(p##D) X(p##E) X(p##F)
+#define ALL(X, p) SIXTEEN(X, p##0) SIXTEEN(X, p##1) SIXTEEN(X, p##2) SIXTEEN(X, p##3) SIXTEEN(X, p##4) SIXTEEN(X, p##5) SIXTEEN(X, p##6) SIXTEEN(X, p##7) \
+    SIXTEEN(X, p##8) SIXTEEN(X, p##9) SIXTEEN(X, p##A) SIXTEEN(X, p##B) SIXTEEN(X, p##C) SIXTEEN(X, p##D) SIXTEEN(X, p##E) SIXTEEN(X, p##F)
+ALL(PLACE, 0) ALL(PLACE, 1) ALL(PLACE, 2)
+static const struct { void (*value)(char *, size_t); void (*step)(int); } g_call[] = { ALL(ROW, 0) ALL(ROW, 1) ALL(ROW, 2) };
+_Static_assert(sizeof(g_call) / sizeof(*g_call) == PLACES, "a pair for every place");
 
 static struct shown_mod {  // a struct bs_settings with room for rows
     char mark[16];
     const char *title;
-    struct bs_setting list[ORB_MOST_OPTIONS + 2];
+    struct bs_setting list[ORB_ALL_OPTIONS + 2];
 } g_shown[SHOWN];
 
 void mods_running(int i) {
-    const struct orb_mod *mod = g_found[i];
-    if (!mod->option[0]) return;
-    if (g_runs == SHOWN) { bs_log_as(mod->id, "no room for its options on the Mods page"); return; }
+    struct found *f = &g_found[i];
+    const struct orb_mod *mod = f->mod;
+    int n = 0;
+    while (f->option[n]) n++;
+    if (!n) return;
+    if (g_runs == SHOWN || g_places + n > PLACES) { bs_log_as(mod->id, "no room for its options on the Mods page"); return; }
     struct shown_mod *s = &g_shown[g_runs];
     memset(s, 0, sizeof(*s));
     strcpy(s->mark, BS_SETTINGS_MARK);
     s->title = mod->name;
-    for (int o = 0; mod->option[o]; o++)
-        s->list[o] = (struct bs_setting){ .name = mod->option[o]->name, .value = g_place[g_runs][o].value, .step = g_place[g_runs][o].step, .is_switch = !mod->option[o]->values };
+    for (int o = 0; o < n; o++, g_places++) {
+        g_place[g_places].mod = f, g_place[g_places].option = f->option[o];
+        s->list[o] = (struct bs_setting){ .name = f->option[o]->name, .value = g_call[g_places].value, .step = g_call[g_places].step, .is_switch = orb_is_switch(f->option[o]) };
+    }
     if (mod == performance) {
-        memmove(s->list + 1, s->list, ORB_MOST_OPTIONS * sizeof(*s->list));
+        memmove(s->list + 1, s->list, (size_t)n * sizeof(*s->list));
         s->list[0] = (struct bs_setting){ .name = "Preset", .value = preset_value };
         s->list[1] = (struct bs_setting){ .name = "Resolution", .value = scale_value, .step = scale_step };
     }
-    if (!strcmp(mod->id, "trick-saber") && !strcmp(mod->option[0]->key, "trick")) s->list[0].name = "Hold rear T trigger";
-    g_run[g_runs++] = mod;
+    if (!strcmp(mod->id, "trick-saber") && !strcmp(f->option[0]->key, "trick")) s->list[0].name = "Hold rear T trigger";
+    g_run[g_runs++] = f;
 }
 const struct bs_settings *mods_settings(int i) {
     _Static_assert(offsetof(struct shown_mod, list) == offsetof(struct bs_settings, list), "the same layout");
     return i >= 0 && i < g_runs ? (const struct bs_settings *)&g_shown[i] : NULL;
 }
 
+// The option of a row of ours. For Performance the first two rows are its presets.
+static struct orb_option *option_of(const struct bs_settings *settings, int row, struct found **mod) {
+    for (int i = 0; i < g_runs; i++) {
+        if (settings != mods_settings(i)) continue;
+        *mod = g_run[i];
+        const bool presets = g_run[i]->mod == performance;
+        for (int o = presets; g_run[i]->option[o]; o++) if (o + presets == row) return g_run[i]->option[o];
+        return NULL;
+    }
+    return NULL;
+}
+const struct orb_option *mods_option(const struct bs_settings *settings, int row) {
+    struct found *mod;
+    return option_of(settings, row, &mod);
+}
+void mods_option_text(const struct bs_settings *settings, int row, int now, char *out, size_t size) {
+    struct found *mod;
+    const struct orb_option *o = option_of(settings, row, &mod);
+    if (size) out[0] = 0;
+    if (o && now >= 0 && now < o->count) write_value(o, now, out, size);
+}
+void mods_option_set(const struct bs_settings *settings, int row, int now, bool keep) {
+    struct found *mod;
+    struct orb_option *o = option_of(settings, row, &mod);
+    if (!o || now < 0 || now >= o->count) return;
+    o->now = now;
+    if (keep) save(mod);
+}
+
 bool mods_defaults(const struct bs_settings *settings, bool apply) {
     for (int i = 0; i < g_runs; i++) {
         if (settings != mods_settings(i)) continue;
         if (apply) {
-            const struct orb_mod *mod = g_run[i];
-            for (int o = 0; mod->option[o]; o++) mod->option[o]->now = g_defaults[i][o];
-            if (mod == performance) custom_scale = 0;
-            save(mod);  // An explicit choice, not a deletion: the shared file may have different values.
+            const struct found *f = g_run[i];
+            for (int o = 0; f->option[o]; o++) f->option[o]->now = f->defaults[o];
+            if (f->mod == performance) custom_scale = 0;
+            save(f);  // An explicit choice, not a deletion: the shared file may have different values.
         }
         return true;
     }

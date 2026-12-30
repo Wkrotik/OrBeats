@@ -81,11 +81,11 @@ for the menu and for 90 and 360 degree songs, and **(Random)**.
 
 **Mods** installs mods for the game from the [mod repository](https://github.com/Wkrotik/orbeats-mods): leaderboards, replays, a camera for the TV, Noodle Extensions,
 Mapping Extensions and Chroma for maps that need them, and more. An installed mod is on, and removing it turns it off. You set their options in the headset,
-on the **Mods** page left of the game's main menu. OrBeats has no built-in mods: **SongCore** adds your songs, **Custom Models** shows models, and **Mod Settings** is that page. OrBeats offers them when something needs them.
+on the **Mods** page left of the game's main menu, or next to your songs with the button **Mods** above the modifiers. OrBeats has no built-in mods: **SongCore** adds your songs, **Custom Models** shows models, and **Mod Settings** is that page. OrBeats offers them when something needs them.
 
 **SongCore** also shows a **?** next to songs that have something to say: which mods the map needs, who made it, warnings, and its own colours, which you can turn off there. It plays Lawless and Lightshow charts, too.
 
-Use **Next** to see more than 12 settings entries. **Performance → Preset → Custom** reveals the seven manual controls. **Leaderboards → Scores from** selects ScoreSaber or BeatLeader. For **TrickSaber**, choose Spin or Throw and return, then hold the rear **T** trigger in a song, not the front Move button. **Custom models → Note & saber colours** offers Balanced, Original, Vivid and Soft. Try Vivid for washed-out hand colours or Soft for excessive bloom.
+Use **Next** to see more than 12 mods, and **More options** when a mod has more than eight options. **Performance → Preset → Custom** reveals the seven manual controls. **Leaderboards → Scores from** selects ScoreSaber or BeatLeader. For **TrickSaber**, choose Spin or Throw and return, then hold the rear **T** trigger in a song, not the front Move button. **Custom models → Note & saber colours** offers Balanced, Original, Vivid and Soft. Try Vivid for washed-out hand colours or Soft for excessive bloom.
 
 If a mod has no settings entry or songs requiring it disappear, check `/data/orbeats/logs/game.txt` for startup errors. A map requiring Noodle or Mapping Extensions stays installed but is hidden when the required extension isn't running.
 

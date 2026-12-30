@@ -76,7 +76,7 @@ need that repository next to this one, as `orbeats-mods`.
 
 A mod is a small GoldHEN plugin of its own, so it can be made, updated and removed without OrBeats. `plugin/include/orbeats_mod.h` is everything it needs, with
 an example at the top. The app downloads it to `mods/` and adds it to `plugins.ini`; GoldHEN loads it; `plugin/addons/installed.c` finds it by the name it
-exports, starts it on the game's thread before the first menu, and keeps its options. The mod Mod Settings shows them.
+exports, starts it on the game's thread before the first menu, and keeps its options (`ORB_SWITCH`, `ORB_CHOICE`, `ORB_NUMBER`, `ORB_COLOR`, up to 32 for each mod). The mod Mod Settings shows them.
 
 - Hooks are written only when `start()` has returned true. A mod that doesn't fit the game changes nothing, and the player is told.
 - Mods can hook the same function: the newer hook gets the older one as its original.

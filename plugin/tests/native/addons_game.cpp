@@ -64,6 +64,7 @@ struct Native {  // Unity's half of an object.
     string name;
     string text{};
     Object *go = nullptr, *parent = nullptr, *material = nullptr;
+    Color color{1, 1, 1, 1};
     std::vector<Object*> parts{}, children{};  // Components of a GameObject (the first is its Transform), children of a Transform.
     bool active = true, enabled = true;
     int layer = 0, scene = 1, mask = 0x7fffffff, vertices = -1;
@@ -71,6 +72,9 @@ struct Native {  // Unity's half of an object.
     Q rot{0, 0, 0, 1};
 };
 struct Object { Class* cls; void* monitor; Native* native; };
+static bool is_a(const Class* c, const Class* type) {  // Only where a class of the game and one that it is made from are both looked for.
+    return c == type || (type->path == "HMUI.RangeValuesTextSlider" && c->path == "HMUI.CustomFormatRangeValuesSlider");
+}
 static const size_t SIZE = 0x2000;
 struct Text { Class* cls; void* monitor; int length; char16_t chars[1]; };
 struct Array { Class* cls; void *monitor, *bounds; uint64_t length; char items[1]; };
@@ -193,8 +197,8 @@ static Object* clone(Object* from, Object* parent) {  // With everything below i
 }
 static Array* find(Object* below, Class* type) {  // Below an object, or everywhere.
     std::vector<Object*> all;
-    if (below) walk(tr(below), [&](Object* go) { for (Object* c : n(go).parts) if (c->cls == type) all.push_back(c); });
-    else std::copy_if(objects.begin(), objects.end(), std::back_inserter(all), [&](Object* o) { return o->native && o->cls == type; });
+    if (below) walk(tr(below), [&](Object* go) { for (Object* c : n(go).parts) if (is_a(c->cls, type)) all.push_back(c); });
+    else std::copy_if(objects.begin(), objects.end(), std::back_inserter(all), [&](Object* o) { return o->native && is_a(o->cls, type); });
     Array* out = new_array(type, all.size());
     return std::copy(all.begin(), all.end(), items(out)), out;
 }
@@ -316,7 +320,7 @@ static void make_unity() {
     def("UnityEngine.Texture2D", "get_whiteTexture", 0, []() { static Object* white = born(new_object(cls("UnityEngine.Texture2D")), "white"); return white; });
     def("UnityEngine.Texture", "set_wrapMode", 1, [](Object* o, int) { alive(o); });
     def("UnityEngine.UI.Image", "set_sprite", 1, [](Object* o, Object* sprite) { alive(o), alive(sprite), n(o).material = sprite; });
-    def("UnityEngine.UI.Graphic", "set_color", 1, [](Object* o, Color) { alive(o); });
+    def("UnityEngine.UI.Graphic", "set_color", 1, [](Object* o, Color c) { n(o).color = c; });
     def("UnityEngine.ScriptableObject", "CreateScriptableObjectInstanceFromType", 2, [](Class* type, bool) { return born(new_object(type), "made"); });
     def(T, "SetAsLastSibling", 0, [](Object* t) { alive(t); });
     def("UnityEngine.Texture", "set_anisoLevel", 1, [](Object* o, int level) { alive(o), need(level >= 1 && level <= 16); });
@@ -397,11 +401,49 @@ static void make_unity() {
     for (const char* name : {"set_fontSizeMin", "set_fontSizeMax"}) def(W, name, 1, [](Object* o, float) { alive(o); });
 }
 static Object *leftScreen, *hookedSetup;
+static Object* songsFlow;               // Solo while it is open.
+static Object* leftRoot;                // The screen itself.
+static void show_left(Object* page) {
+    const char* V = "HMUI.ViewController";
+    if (leftScreen && leftScreen->native) at<bool>(leftScreen, field(V, "_isActivated")) = false, n(n(leftScreen).go).active = false;
+    if ((leftScreen = page)) at<bool>(page, field(V, "_isActivated")) = true, n(n(page).go).active = true;
+    if (leftRoot && leftRoot->native) at<Object*>(leftRoot, field("HMUI.Screen", "_rootViewController")) = page;
+}
+// The game's sliders: a value from 0 to 1 in steps, and words that a class of its own makes of it.
+static const char *STEPS = "HMUI.TextSlider", *RANGE = "HMUI.RangeValuesTextSlider";
+static void draw_slider(Object* s) { n(at<Object*>(s, field(STEPS, "_valueText"))).text = str(reinterpret_cast<Text* (*)(Object*, float, Method*)>(method(RANGE, "TextForNormalizedValue")->code)(s, at<float>(s, field(STEPS, "_normalizedValue")), nullptr)); }
+static void move_slider(Object* s, float to) {
+    const int steps = at<int>(s, field(STEPS, "_numberOfSteps"));
+    need(to >= 0 && to <= 1);
+    if (steps > 1) to = roundf(to * float(steps - 1)) / float(steps - 1);
+    if (at<float>(s, field(STEPS, "_normalizedValue")) == to) return;  // As the game does it: then nothing is drawn.
+    at<float>(s, field(STEPS, "_normalizedValue")) = to, draw_slider(s);
+}
+static void make_controls() {
+    def(STEPS, "set_numberOfSteps", 1, [](Object* s, int count) { alive(s), need(count > 1), at<int>(s, field(STEPS, "_numberOfSteps")) = count; });
+    def(STEPS, "set_normalizedValue", 1, [](Object* s, float to) { alive(s), move_slider(s, to); });
+    def(STEPS, "Refresh", 0, [](Object* s) { alive(s), draw_slider(s); });
+    def(RANGE, "TextForNormalizedValue", 1, [](Object* s, float) { return alive(s), new_text("the game's"); });
+    def(RANGE, "set_interactable", 1, [](Object* s, bool on) { n(s).enabled = on; });
+    // The two parts of the page for colors. Without their own Awake(), which runs when they are first shown, they can't take one.
+    def("RGBPanelController", "set_color", 1, [](Object* o, Color c) { need(shown(n(o).go)), at<Color>(o, field("RGBPanelController", "_color")) = c; });
+    def("HSVPanelController", "set_color", 1, [](Object* o, Color c) { need(shown(n(o).go)), at<Color>(o, field("HSVPanelController", "_hsvColor")) = c; });
+    def("HSVPanelController", "get_color", 0, [](Object* o) { return alive(o), at<Color>(o, field("HSVPanelController", "_hsvColor")); });
+    def("HMUI.FlowCoordinator", "YoungestChildFlowCoordinatorOrSelf", 0, [](Object* o) { return alive(o), songsFlow ? songsFlow : o; });
+    def("GameplaySetupViewController", "DidActivate", 3, [](Object* o, bool, bool, bool) { alive(o); });
+    def("UnityEngine.UI.Selectable", "set_interactable", 1, [](Object* o, bool on) { n(o).enabled = on; });
+    def("UnityEngine.UI.Image", "set_type", 1, [](Object* o, int) { alive(o); });
+}
 static void make_game() {
+    make_controls();
     const char* LIGHTS = "LightWithIdManager";
     def("HMUI.ViewController", "get_graphicRaycaster", 0, [](Object* o) { return part(n(o).go, "VRUIControls.VRGraphicRaycaster"); });
-    def("HMUI.FlowCoordinator", "SetLeftScreenViewController", 2, [](Object* o, Object* page, int) { alive(o), alive(page), leftScreen = page; });
-    def("SimpleDialogPromptViewController", "Init", 6, [](Object* o, Text* title, Text* message, void*, void*, void*, void*) { need(title && message), n(o).text = str(title); });
+    def("HMUI.FlowCoordinator", "SetLeftScreenViewController", 2, [](Object* o, Object* page, int) { alive(o), alive(page), at<Object*>(o, field("HMUI.FlowCoordinator", "_leftScreenViewController")) = page, show_left(page); });
+    def("SimpleDialogPromptViewController", "Init", 6, [](Object* o, Text* title, Text* message, void* first, void* second, void* third, void*) {
+        need(title && message), n(o).text = str(title);
+        void* const texts[] = {first, second, third};  // A button without words is hidden.
+        for (int i = 0; i < 3; ++i) n(n(items(at<Array*>(o, field(o->cls, "_buttons")))[i]).go).active = texts[i];
+    });
     def("VRController", "get_node", 0, [](Object* o) { return at<int>(o, field("VRController", "node")); });
     def("Saber", "get_saberType", 0, [](Object* o) { return at<int>(o, field("Saber", "type")); });
     def("ColorManager", "ColorForSaberType", 1, [](void*, int hand) { return hand ? Color{0, 0, 1, 1} : Color{1, 0, 0, 1}; });
@@ -409,9 +451,8 @@ static void make_game() {
     def("MainCamera", "get_rotation", 0, [](Object* o) { return world_rot(tr(o)); });
     def("SmoothCamera", "Init", 6, [](Object* o, float fov, float, float, bool, V3, V3) { alive(o), need(fov > 0); });
     // These get hooks. The game's own code is only counted, where it doesn't matter for the add-ons.
-    def("SimpleDialogPromptViewController/<>c__DisplayClass5_0", "<DidActivate>b__0", 0, [](Object*) { original(); });
     def("HMUI.AnimatedSwitchView", "HandleOnValueChanged", 1, [](Object* o, bool) { alive(o); });
-    def("MainFlowCoordinator", "TopViewControllerWillChange", 3, [](Object*, Object*, Object*, int) { leftScreen = nullptr; });
+    def("MainFlowCoordinator", "TopViewControllerWillChange", 3, [](Object*, Object*, Object*, int) { show_left(nullptr); });
     def("MainFlowCoordinator", "DidActivate", 3, [](Object*, bool, bool, bool) { original(); });
     def("NoteCutCoreEffectsSpawner", "SpawnNoteCutEffect", 4, [](Object*, void*, void*, int, int) { original(); });
     def("ColorNoteVisuals", "HandleNoteControllerDidInit", 1, [](Object* o, Object*) {  // Shows the arrow or the dot of the note anew.
@@ -440,7 +481,6 @@ static void make_game() {
     def("GameplayCoreInstaller", "InstallBindings", 0, [](Object*) {});
     def("SaberManager", "Start", 0, [](Object* o) { alive(o); });
     def("BeatLineManager", "HandleNoteWasSpawned", 1, [](Object*, Object*) {});
-    cls("SimpleDialogPromptViewController")->nested = {cls("SimpleDialogPromptViewController/<>c__DisplayClass5_0")};
 }
 
 // ---- IL2CPP ----
@@ -534,6 +574,21 @@ static const orb_api* sampleApi;
 ORB_SWITCH(enabled, "Enabled", true)
 ORB_CHOICE(scale, "Scale", 1, "Small", "Medium", "Large")
 static orb_mod sample = {ORB_MOD_MARK, "sample", "Sample", "1", [] { return true; }, &sampleApi, {&enabled, &scale}};
+// One with every kind of option, and more of them than fit on a page.
+static bool testControls;
+static const orb_api* controlsApi;
+ORB_NUMBER(size, "Size", 100, 50, 200, 5, 0, "%")
+ORB_NUMBER(shift, "Shift", 0, -200, 200, 5, 1, " cm")
+ORB_COLOR(paint, "Paint", 0xFF8800)
+ORB_CHOICE(speed, "Speed", 2, "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+ORB_CHOICE(shape, "Shape", 0, "Box", "Round")
+ORB_SWITCH(s1, "First", true)
+ORB_SWITCH(s2, "Second", false)
+ORB_SWITCH(s3, "Third", false)
+ORB_SWITCH(s4, "Fourth", true)
+ORB_NUMBER(last, "Last", 1, 1, 3, 1, 3, "")
+static orb_option* const moreControls[] = {&s3, &s4, &last.option, nullptr};  // ORB_MORE.
+static orb_mod controls = {ORB_MOD_MARK, "controls", "Controls", "1", [] { return true; }, &controlsApi, {&size.option, &shift.option, &paint, &speed, &shape, &s1, &s2}};
 extern "C" {
 int sceKernelOpen(const char* path, int flags, int mode) {
     path = addons_option_path(path, flags);
@@ -581,6 +636,10 @@ int sceKernelDlsym(OrbisKernelModule module, const char* name, void** out) {
     if (testPicker && !strcmp(name, ORB_MOD_SYMBOL)) {
         if (module == 104) return *out = &perf, 0;
         if (module >= 105 && module < 117) return *out = &extra[module - 105], 0;
+    }
+    if (testControls && module == 104) {
+        if (!strcmp(name, ORB_MOD_SYMBOL)) return *out = &controls, 0;
+        if (!strcmp(name, ORB_MORE_SYMBOL)) return *out = const_cast<orb_option**>(moreControls), 0;
     }
     if (testDefaults && module == 104 && !strcmp(name, ORB_MOD_SYMBOL)) return *out = &sample, 0;
     if (module >= 101 && module <= 103) {  // The mods, each a module of its own.
@@ -636,7 +695,7 @@ static Object* smooth_camera(Object* parent, const string& mainName) {
     Object* controller = add(holder, "SmoothCameraController");
     return at<Object*>(controller, field("SmoothCameraController", "_smoothCamera")) = smooth, controller;
 }
-struct Menu { Object *root, *flow, *mainView, *lights, *camera, *view, *hand[2]; } menu;
+struct Menu { Object *root, *flow, *mainView, *lights, *camera, *view, *hand[2], *solo, *setup, *input; } menu;
 static int number;  // Of the level whose page is open.
 static bool turning = false;  // The next song is a 360 degree one.
 static void set_key(void* at_, int level) {
@@ -677,6 +736,22 @@ static void make_menu() {
     at<Object*>(step, field("StepValuePicker", "_valueText")) = add(make("Value", picker), TMP);
     Object *line = make("EnableFPSCounterSetting", screens), *title = make("NameText", line), *view = make("Switch", line);
     add(title, TMP), add(title, "BGLib.Polyglot.LocalizedTextMeshProUGUI"), add(view, "HMUI.AnimatedSwitchView"), add(view, "HMUI.ToggleWithCallbacks");
+    // A slider, as in the settings for the sabers, and the page left of the songs with the one for colors.
+    Object *angle = make("Slider", make("RotationX", screens)), *slider = add(angle, "HMUI.CustomFormatRangeValuesSlider");
+    at<Object*>(slider, field(STEPS, "_valueText")) = add(make("Value", angle), TMP), at<int>(slider, field(STEPS, "_numberOfSteps")) = 37;
+    at<float>(slider, field(STEPS, "_normalizedValue")) = 0.5f, n(at<Object*>(slider, field(STEPS, "_valueText"))).text = "0.0", n(slider).enabled = false;
+    Object* setup = make("GameplaySetup", screens);
+    menu.setup = add(setup, "GameplaySetupViewController");
+    make("Tabs", setup), make("Modifiers", setup);
+    Object *colors = make("Colors", setup), *edit = add(make("EditColorScheme", colors), "EditColorSchemeController");
+    at<Object*>(edit, field(edit->cls, "_rgbPanelController")) = add(make("RGB", n(edit).go), "RGBPanelController");
+    at<Object*>(edit, field(edit->cls, "_hsvPanelController")) = add(make("HSV", n(edit).go), "HSVPanelController");
+    n(colors).active = false;
+    menu.solo = add(make("Solo", menu.root), "SoloFreePlayFlowCoordinator"), songsFlow = nullptr;
+    menu.input = add(make("Input", menu.root), "VRUIControls.VRInputModule");
+    Object* system = add(make("ScreenSystem", menu.root), "HMUI.ScreenSystem");
+    at<Object*>(system, field(system->cls, "_leftScreen")) = leftRoot = add(make("LeftScreen", menu.root), "HMUI.Screen");
+    at<Object*>(menu.flow, field("HMUI.FlowCoordinator", "_screenSystem")) = system;
     // The page of a song.
     Object* page = make("LevelDetail", screens);
     menu.view = add(page, VIEW);
@@ -689,7 +764,7 @@ static void make_menu() {
     leftScreen = nullptr;
     call("SmoothCameraController", "Start", menu.camera);
     call("MainFlowCoordinator", "DidActivate", menu.flow, true, true, false);
-    leftScreen = at<Object*>(menu.flow, field("HMUI.FlowCoordinator", "_providedLeftScreenViewController"));
+    show_left(at<Object*>(menu.flow, field("HMUI.FlowCoordinator", "_providedLeftScreenViewController")));
 }
 
 #include "leaderboard_game.h"
@@ -796,21 +871,18 @@ static void end_song(int state, bool restart = false) {  // 0 left early, 1 clea
 static void menu_frame() {
     if (frame % 5 == 0) call("LightWithIdManager", "SetColorForId", menu.lights, frame % 7, Color{0.5f, 0.1f, 1, 1});
     call("LightWithIdManager", "LateUpdate", menu.lights);
+    call("VRUIControls.VRInputModule", "Process", menu.input);
     smooth_frame(), frame_done();
 }
 
 // ---- The Mods page, as the player sees it ----
-static Array* page_buttons() { return at<Array*>(leftScreen, field(PROMPT, "_buttons")); }
-static void press(Object* b) {  // A press comes back as the number of the button in the window's list.
-    Array* all = page_buttons();
-    for (size_t i = 0; i < all->length; ++i)
-        if (items(all)[i] == b) {
-            Object* closure = new_object(cls("SimpleDialogPromptViewController/<>c__DisplayClass5_0"));
-            at<int>(closure, field(closure->cls, "buttonNum")) = int(i), at<Object*>(closure, field(closure->cls, "<>4__this")) = leftScreen;
-            return call("SimpleDialogPromptViewController/<>c__DisplayClass5_0", "<DidActivate>b__0", closure);
-        }
-    need(!"the button is connected");
+static std::vector<Object*> page_buttons() {  // Those that can be pointed at.
+    std::vector<Object*> all;
+    Array* found = find(n(leftScreen).go, cls(BUTTON));
+    for (size_t i = 0; i < found->length; ++i) if (shown(n(items(found)[i]).go)) all.push_back(items(found)[i]);
+    return all;
 }
+static void press(Object* b) { need(b && shown(n(b).go)), call(BUTTON, "OnPointerClick", b, (void*)nullptr); }
 static string label(Object* go) { Array* words = find(go, cls(TMP)); return words->length ? n(items(words)[0]).text : ""; }
 static void open_mod(const string& title) {
     for (Object* t : n(tr(leftScreen)).children)
@@ -874,12 +946,90 @@ static string displayed(const string& name) {
     Object* picker = part(child(row(name), "Picker"), "StepValuePicker");
     return n(at<Object*>(picker, field("StepValuePicker", "_valueText"))).text;
 }
-static void picker_test() {
-    auto click = [](const string& title) {
-        for (Object* t : n(tr(leftScreen)).children)
-            if (Object* go = n(t).go; n(go).active && part(go, BUTTON) && label(go) == title) return press(part(go, BUTTON));
-        need(!"missing visible button");
+static Object* slider(const string& name) { return part(child(row(name), "Slider(Clone)"), "HMUI.CustomFormatRangeValuesSlider"); }
+static string words(const string& name) { return n(at<Object*>(slider(name), field(STEPS, "_valueText"))).text; }
+static bool on_page(const string& name) {
+    for (Object* t : n(tr(leftScreen)).children) if (Object* go = n(t).go; n(go).active && child(go, "NameText") && label(child(go, "NameText")) == name) return true;
+    return false;
+}
+static void click(const string& title) {
+    for (Object* b : page_buttons()) if (label(n(b).go) == title) return press(b);
+    need(!"a button with these words");
+}
+static void controls_test() {
+    auto frames = [](int count) { while (count--) menu_frame(); };
+    auto saved = [] { return chosen("mod-controls.txt"); };
+    // What was chosen before, also for the options after the seventh one. A value that doesn't exist leaves the default.
+    need(size.option.now == 30 && shift.option.now == 0 && paint.now == 0x102030 && speed.now == 2 && !s4.now && last.option.now == 2);
+    need(orb_number(&size) == 200 && orb_number(&shift) == -20 && fabsf(orb_number(&last) - 0.003f) < 1e-6f && fabsf(orb_part(&paint, 2) - 48 / 255.f) < 1e-6f);
+    const string before = saved();
+    open_mod("Custom Models"), open_mod("Back");
+    click("Controls"), need(n(leftScreen).text == "Controls   1 / 2" && on_page("Size") && on_page("Third") && !on_page("Fourth"));
+    need(words("Size") == "200%" && words("Shift") == "-20.0 cm" && words("Speed") == "three" && displayed("Shape") == "Box" && n(slider("Size")).enabled);
+    // A slider counts at once, and is saved when the hand is still.
+    move_slider(slider("Size"), 0.1f), need(words("Size") == "65%");
+    frames(1), need(size.option.now == 3 && saved() == before);
+    move_slider(slider("Shift"), 0.4875f), frames(1), need(words("Shift") == "-0.5 cm" && saved() == before);
+    frames(60), need(saved().find("size 3\nshift 39\n") == 0);
+    move_slider(slider("Speed"), 1), frames(1), need(words("Speed") == "nine" && speed.now == 8);
+    need(step("Shape") == "Round" && saved().find("speed 8\nshape 1\n") != string::npos);  // Another row does not lose it.
+    // The other options, and back.
+    click("More options"), need(n(leftScreen).text == "Controls   2 / 2" && on_page("Fourth") && !on_page("Size") && words("Last") == "0.003");
+    need(flip("Fourth")), move_slider(slider("Last"), 0), click("More options"), need(on_page("Size") && !on_page("Last"));
+    frames(1), need(saved().find("s4 1\n") != string::npos);
+    // A color: both parts follow each other, Cancel takes it back and OK keeps it.
+    auto rgb = [] { return part(below(n(leftScreen).go, "RGB(Clone)"), "RGBPanelController"); };
+    auto hsv = [] { return part(below(n(leftScreen).go, "HSV(Clone)"), "HSVPanelController"); };
+    auto red = [&] { return at<Color>(rgb(), field("RGBPanelController", "_color")).r; };
+    const string kept = saved();
+    click("Change"), need(n(leftScreen).text == "Paint" && !on_page("Size") && shown(n(rgb()).go) && fabsf(red() - 16 / 255.f) < 1e-6f && page_buttons().size() == 2);
+    at<Color>(rgb(), field("RGBPanelController", "_color")) = {1, 0.5f, 0, 1}, frames(1);
+    need(paint.now == 0xFF8000 && at<Color>(hsv(), field("HSVPanelController", "_hsvColor")).r == 1 && saved() == kept);
+    at<Color>(hsv(), field("HSVPanelController", "_hsvColor")) = {0, 0, 1, 1}, frames(1), need(paint.now == 0x0000FF && red() == 0);
+    click("Cancel"), need(paint.now == 0x102030 && saved() == kept && n(leftScreen).text == "Controls   1 / 2" && on_page("Paint") && !shown(n(rgb()).go));
+    click("Change"), at<Color>(rgb(), field("RGBPanelController", "_color")) = {0, 1, 0, 1}, frames(1), click("OK");
+    need(paint.now == 0x00FF00 && saved().find("paint 65280\n") != string::npos);
+    Object* sample = nullptr;
+    for (Object* c : n(below(row("Paint"), "Color")).parts) if (c->cls->path == "HMUI.ImageView") sample = c;
+    need(sample && n(sample).color.g == 1 && n(sample).color.r == 0);
+    click("Change"), at<Color>(rgb(), field("RGBPanelController", "_color")) = {1, 1, 1, 1}, frames(1);
+    destroy(menu.root), make_menu(), frames(2);  // The game makes new menus meanwhile.
+    need(n(leftScreen).text == "MODS"), click("Controls"), need(words("Size") == "65%");
+    click("Reset to defaults"), need(words("Size") == "100%" && words("Shift") == "0.0 cm" && paint.now == 0xFF8800 && last.option.now == 0);
+
+    // Beside the songs. The game's own parts move down together, once.
+    auto open_songs = [] {
+        const bool first = !child(n(menu.setup).go, "GameSettings");
+        songsFlow = menu.solo, call("MainFlowCoordinator", "TopViewControllerWillChange", menu.flow, menu.mainView, (void*)nullptr, 0);
+        at<Object*>(menu.solo, field("HMUI.FlowCoordinator", "_leftScreenViewController")) = menu.setup, show_left(menu.setup);
+        call("GameplaySetupViewController", "DidActivate", menu.setup, first, true, false);
     };
+    auto close_songs = [] {
+        songsFlow = nullptr, show_left(nullptr);
+        call("MainFlowCoordinator", "TopViewControllerWillChange", menu.flow, (void*)nullptr, menu.mainView, 0);
+    };
+    Object* page = leftScreen;
+    open_songs(), frames(3);
+    Object* moved = child(n(menu.setup).go, "GameSettings");
+    need(leftScreen == menu.setup && moved && n(tr(moved)).children.size() == 3 && n(tr(menu.setup)).children.size() == 2 && child(moved, "Tabs") && !n(child(moved, "Colors")).active);
+    click("Mods"), frames(3), need(leftScreen != menu.setup && leftScreen != page && n(leftScreen).text == "MODS");
+    click("Controls"), need(words("Size") == "100%"), move_slider(slider("Size"), 0), frames(1), need(size.option.now == 0);
+    click("Back"), need(saved().find("size 0\n") == 0 && n(leftScreen).text == "MODS"), click("Back"), frames(3);
+    need(leftScreen == menu.setup && n(n(menu.setup).go).active);
+    click("Mods"), click("Controls"), close_songs(), frames(3), need(leftScreen == page);
+    if (n(leftScreen).text == "MODS") click("Controls");
+    need(words("Size") == "50%");  // The other page was changed meanwhile.
+    open_songs(), frames(3), need(leftScreen == menu.setup && n(tr(menu.setup)).children.size() == 2);
+    Object* there = nullptr;  // The game has forgotten to hide our page: it goes a moment later.
+    for (Object* o : objects) if (o->native && o->cls->path == PROMPT && o != page && n(o).text == "Controls   1 / 2") there = o;
+    need(there), n(n(there).go).active = true, frames(200), need(!n(n(there).go).active);
+    click("Mods"), need(leftScreen == there && n(leftScreen).text == "Controls   1 / 2"), click("Back"), click("Back");
+    // Something else shows this page: then the button does nothing.
+    at<Object*>(menu.solo, field("HMUI.FlowCoordinator", "_leftScreenViewController")) = nullptr;
+    click("Mods"), need(leftScreen == menu.setup);
+    close_songs();
+}
+static void picker_test() {
     need(n(leftScreen).text == "MODS   1 / 2");
     click("Next"), click("zz11"), click("Back"), need(n(leftScreen).text == "MODS   2 / 2");
     click("Previous"), click("Performance"), click("Preset: Balanced ▼"), click("Custom");
@@ -1264,6 +1414,7 @@ int main(int argc, char** argv) {
             extra[i] = sample, extra[i].id = extra[i].name = names[i];
         }
     }
+    testControls = argc > 2 && !strcmp(argv[2], "controls");
     testDefaults = argc > 2 && !strcmp(argv[2], "defaults");
     testSongs = argc > 2 && (!strcmp(argv[2], "songcore") || atoi(argv[2]) > 0);
     text = static_cast<unsigned char*>(mmap(nullptr, TEXT + 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
@@ -1290,7 +1441,7 @@ int main(int argc, char** argv) {
     wait([&] { return openAtStart == other; });
     need(openAtStart == other);
 
-    born(new_object(cls("UnityEngine.Material")), "UINoGlow"), born(new_object(cls("UnityEngine.Material")), "DarkEnvironmentSimple"), born(new_object(cls("UnityEngine.Shader")), "Custom/CustomParticles");
+    born(new_object(cls("UnityEngine.Material")), "UINoGlow"), born(new_object(cls("UnityEngine.Material")), "DarkEnvironmentSimple"), born(new_object(cls("UnityEngine.Shader")), "Custom/CustomParticles"), born(new_object(cls("UnityEngine.Sprite")), "RoundRect10");
     if (taken) {  // Another plugin was there first.
         unsigned char* at = static_cast<unsigned char*>(method("SaberModelController", "Init")->code);
         void* to = reinterpret_cast<void*>(other_saber);
@@ -1312,6 +1463,8 @@ int main(int argc, char** argv) {
         make_menu(), picker_test();
     } else if (testSongs && !atoi(argv[2])) {
         songs();
+    } else if (testControls) {
+        make_menu(), controls_test();
     } else if (testDefaults) {
         make_menu(), defaults();
     } else if (argc > 2 && !strcmp(argv[2], "room")) {
@@ -1345,8 +1498,11 @@ int main(int argc, char** argv) {
                 if (Object* b = replay_button(); b && rand() % 2) call(BUTTON, "OnPointerClick", b, (void*)nullptr);
                 start_song(rand() % 4 ? number : rand() % 3, rand() % 5 == 0), inSong = true;
             } else if (what == 1 && rand() % 4 == 0) destroy(menu.root), make_menu();
-            else if (what < 12) press(items(page_buttons())[3 + size_t(rand()) % (page_buttons()->length - 3)]);
-            else if (what < 14) open_mod("Custom Models"), flip("See your body");
+            else if (what < 12) press(page_buttons()[size_t(rand()) % page_buttons().size()]);
+            else if (what < 14) {
+                if (n(leftScreen).text != "MODS") open_mod("Back");  // The list may show another mod.
+                open_mod("Custom Models"), flip("See your body");
+            }
             else menu_frame();
         }
     }
