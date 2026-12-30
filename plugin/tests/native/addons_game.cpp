@@ -1196,6 +1196,16 @@ static void own_avatar() {
     // Only one controller is on: the character is there all the same, and the other hand rests beside it.
     end_song(0), leave(), n(n(menu.hand[0]).go).active = false, frames(15);
     need(it() && named("BeatAvatar") == 1 && logText.find("no left controller, that hand rests") != string::npos);
+    // And it follows the head in every frame, not only when the other one is looked for.
+    V3& seen = n(tr(n(mainCamera).go)).pos;  // The headset.
+    const float stood = seen.x;
+    int moved = 0;
+    for (int i = 0; i < 90; ++i) {
+        const float before = avatar.head.x;
+        seen.x += 0.002f, menu_frame(), moved += avatar.head.x > before;
+    }
+    if (moved < 88) fprintf(stderr, "the character moved in %d of 90 frames, head %.3f, headset %.3f\n", moved, avatar.head.x, seen.x);
+    need(moved >= 88), seen.x = stood;
     n(n(menu.hand[0]).go).active = true, frames(5), need(it());
     // A load that never ends is asked for again, and what still comes of it later is thrown away.
     start_song(1), end_song(0), leave(), frames(2), need(avatar.task);
