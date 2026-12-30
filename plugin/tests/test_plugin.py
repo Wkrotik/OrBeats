@@ -394,7 +394,7 @@ def with_models(root, models):
     return root
 
 
-@pytest.mark.parametrize("case", ["1500 7", "1500 8", "1500 9", "other-game", "taken", "map-order", "songcore"])
+@pytest.mark.parametrize("case", ["1500 7", "1500 8", "1500 9", "other-game", "taken", "map-order", "songcore", "room"])
 @pytest.mark.parametrize("player", [None, "268435457"], ids=["shared", "profile"])
 def test_addons_in_the_game(run, models, tmp_path, monkeypatch, case, player):
     if player:

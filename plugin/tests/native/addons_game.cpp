@@ -347,6 +347,12 @@ static void make_unity() {
     def("UnityEngine.Behaviour", "set_enabled", 1, [](Object* o, bool on) { n(o).enabled = on; });
     def(C, "get_transform", 0, tr);
     def(C, "get_gameObject", 0, [](Object* o) { return n(o).go; });
+    def(C, "GetComponentInParent", 2, [](Object* o, Class* type, bool hidden) -> Object* {
+        need(hidden);
+        for (Object* t = tr(n(o).go); t; t = n(t).parent) if (Object* found = part(n(t).go, type->path)) return found;
+        return nullptr;
+    });
+    def(O, "FindObjectOfType", 1, [](Class* type) -> Object* { for (Object* o : objects) if (o->native && o->cls == type && shown(n(o).go)) return o; return nullptr; });
     def(C, "GetComponentsInChildren", 2, [](Object* o, Class* type, bool) { return find(n(o).go, type); });
     def(T, "SetParent", 2, [](Object* t, Object* parent, bool) { alive(t), attach(t, parent); });
     def(T, "get_parent", 0, [](Object* t) { return n(t).parent; });
@@ -691,6 +697,19 @@ static void make_menu() {
 struct Song { Object *root, *lights, *clock, *manager, *saber[2], *model[2], *player, *camera, *setup, *results; } song;
 static V3 swing(int hand, float t) { return {(hand ? 0.3f : -0.3f) + 0.2f * sinf(t * 9), 1.1f + 0.3f * cosf(t * 7), 0.5f}; }
 static float songTime() { return at<float>(song.clock, field(ATSC, "_songTime")); }
+static bool inRoom = false;  // The next song is played with another player, who has sabers and lights too.
+static Object *otherLights, *otherSaber[2], *otherModel[2];
+static Object* saber_model(int hand, Object* saber) {
+    Object *model = make("SaberModel"), *basic = make("BasicSaber", model), *handle = add(make("SaberHandle", basic), "UnityEngine.MeshRenderer");
+    n(handle).material = born(new_object(cls("UnityEngine.Material")), "handle");
+    for (const char* name : {"FakeGlow0", "FakeGlow1"}) make(name, model);
+    Object *c = add(model, "SaberModelController"), *trail = add(model, "SaberTrail");
+    at<Object*>(c, field("SaberModelController", "_colorManager")) = new_object(cls("ColorManager"));
+    at<Object*>(c, field("SaberModelController", "_saberTrail")) = trail;
+    at<int>(saber, field("Saber", "type")) = hand;
+    call("SaberModelController", "Init", c, tr(saber), saber, Color{1, 1, 1, 1});
+    return c;
+}
 static void start_song(int level, bool practice = false) {
     // As in the game: first the choice of what to load, then the menu is only hidden, then the scene.
     static Object* setup = born(new_object(cls("StandardLevelScenesTransitionSetupDataSO")), "StandardLevelScenesTransitionSetupData");  // There is only one.
@@ -704,7 +723,8 @@ static void start_song(int level, bool practice = false) {
     call(SETUP, "InitAndSetupScenes", song.setup, settings, (void*)nullptr, false);
     n(menu.root).active = false;
     song.root = make("Song");
-    Object *env = make("Environment", song.root), *origin = make("Origin", song.root);
+    if (inRoom) add(make("PlayersManager", song.root), "MultiplayerPlayersManager");
+    Object *env = make(inRoom ? "MultiplayerArena" : "Environment", song.root), *origin = make("Origin", song.root);
     song.lights = lights_in(env);
     for (const char* name : {"BasicGameHUD", "PlayersPlace", "SmallTrackLaneRings", "RotatingLasersPair", "TrackMirror", "NeonTube", "BuildingLeft"}) add(make("Mesh", make(name, env)), "UnityEngine.MeshRenderer");
     for (const char* name : {"Feet", "Box"}) add(make(name, child(env, "PlayersPlace")), "UnityEngine.MeshRenderer");
@@ -715,15 +735,14 @@ static void start_song(int level, bool practice = false) {
     song.manager = add(origin, "SaberManager"), song.player = add(origin, "PlayerTransforms"), song.clock = add(make("Clock", song.root), ATSC);
     for (int hand = 0; hand < 2; ++hand) {
         song.saber[hand] = add(make(hand ? "RightSaber" : "LeftSaber", origin), "Saber");
-        at<int>(song.saber[hand], field("Saber", "type")) = hand;
         at<Object*>(song.manager, field("SaberManager", hand ? "_rightSaber" : "_leftSaber")) = song.saber[hand];
-        Object *model = make("SaberModel"), *basic = make("BasicSaber", model), *handle = add(make("SaberHandle", basic), "UnityEngine.MeshRenderer");
-        n(handle).material = born(new_object(cls("UnityEngine.Material")), "handle");
-        for (const char* name : {"FakeGlow0", "FakeGlow1"}) make(name, model);
-        Object *c = song.model[hand] = add(model, "SaberModelController"), *trail = add(model, "SaberTrail");
-        at<Object*>(c, field("SaberModelController", "_colorManager")) = new_object(cls("ColorManager"));
-        at<Object*>(c, field("SaberModelController", "_saberTrail")) = trail;
-        call("SaberModelController", "Init", c, tr(song.saber[hand]), song.saber[hand], Color{1, 1, 1, 1});
+        song.model[hand] = saber_model(hand, song.saber[hand]);
+    }
+    if (inRoom) {  // Later than the player's own.
+        Object* other = make("ConnectedPlayer", song.root);
+        add(other, "MultiplayerConnectedPlayerFacade"), add(other, "PlayerTransforms"), n(tr(other)).pos = {0, 0, 12};
+        otherLights = lights_in(make("Construction", other));
+        for (int hand = 0; hand < 2; ++hand) otherSaber[hand] = add(make("OtherSaber", other), "Saber"), otherModel[hand] = saber_model(hand, otherSaber[hand]);
     }
     make_notes(song.root);
     song.camera = smooth_camera(origin, "MainCamera");
@@ -759,6 +778,7 @@ static void song_frame(bool paused = false) {
     }
     if (frame % 5 == 0) call("LightWithIdManager", "SetColorForId", song.lights, frame % 7, Color{0.5f, 0.1f, 1, 1});
     call("LightWithIdManager", "LateUpdate", song.lights);
+    if (inRoom) call("LightWithIdManager", "SetColorForId", otherLights, frame % 7, Color{0.5f, 0.1f, 1, 1}), call("LightWithIdManager", "LateUpdate", otherLights);
     smooth_frame(), frame_done();
 }
 static void end_song(int state, bool restart = false) {  // 0 left early, 1 cleared, 2 failed
@@ -1202,6 +1222,33 @@ static void songs() {
     need(play("custom/level_1") == base);
 }
 
+// In a room only the player has the chosen models. The stage stays the game's, and the lights of the others change nothing.
+static void room() {
+    auto count = [](const string& line) { int all = 0; for (size_t at_ = 0; (at_ = logText.find(line, at_)) != string::npos; ++at_) ++all; return all; };
+    open_mod("Custom Models"), need(step("Sabers") == "test-fx" && step("Stage in songs", -1) == "test" && step("Character") == "(None)" && step("Character") == "test-body"), open_mod("Back");
+    for (int i = 0; i < 10; ++i) menu_frame();
+    need(menu_has_stage());
+    for (int round = 0; round < 3; ++round) {
+        logText.clear(), inRoom = true, start_song(1);
+        for (int i = 0; i < 60; ++i) song_frame();
+        for (Object* m : song.model) need(child(n(m).go, "CustomModel"));
+        for (Object* m : otherModel) need(!child(n(m).go, "CustomModel") && n(part(child(child(n(m).go, "BasicSaber"), "SaberHandle"), "UnityEngine.MeshRenderer")).enabled);
+        need(!below(song.root, "CustomCharacter") && !child(child(song.root, "MultiplayerArena"), "CustomModel") && !child(child(child(song.root, "ConnectedPlayer"), "Construction"), "CustomModel"));
+        need(!count("stage is ") && count("saber 0 is ") == 1 && count("saber 1 is ") == 1 && count("notes are ") <= 1 && count("character is ") <= 1);
+        need(count("menu: ") == 0 && menu_has_stage());
+        Object* body = nullptr;  // It follows the hands of the player, not those 12 m away.
+        for (Object* o : objects) if (o->native && n(o).go == o && n(o).name == "CustomCharacter" && shown(o)) body = o;
+        need(body);
+        for (Object* t : n(tr(body)).children) if (n(n(t).go).name == "Bone") need(fabsf(world(t, {0, 0, 0}).z) < 4);
+        end_song(1), inRoom = false;
+        for (int i = 0; i < 10; ++i) menu_frame();
+        need(menu_has_stage() && count("stage is ") <= 1);
+        logText.clear(), start_song(1);  // Alone again: with the stage.
+        for (int i = 0; i < 10; ++i) song_frame();
+        need(count("stage is test") == 1 && child(child(song.root, "Environment"), "CustomModel")), end_song(1);
+        for (int i = 0; i < 10; ++i) menu_frame();
+    }
+}
 int main(int argc, char** argv) {
     need(argc >= 2);
     root = argv[1];
@@ -1264,6 +1311,8 @@ int main(int argc, char** argv) {
         songs();
     } else if (testDefaults) {
         make_menu(), defaults();
+    } else if (argc > 2 && !strcmp(argv[2], "room")) {
+        make_menu(), room();
     } else if (argc > 2 && !strcmp(argv[2], "choices")) {
         make_menu(), choices();
     } else {
