@@ -35,6 +35,7 @@ App::App()
     upkeep.removed = [this] {
         for (Section& s : sections) s.page->left(), s.page->reload();
     };
+    upkeep.show = [this] { openSection(int(std::size(sections)) - 1); };
     upkeep.start();
     maps.start();
     if (ready()) worker.run([](Http&) { updateGame(); }, {});  // The first start after an update of the app.

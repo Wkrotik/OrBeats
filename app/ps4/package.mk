@@ -24,7 +24,7 @@ pkg: $(PS4)/orbeats.elf $(ASSETS)
 	python3 ps4/package.py --sdk $(SDK) --elf $< --version $(VERSION) --out build/OrBeats-$(VERSION).pkg $(ASSETS)
 
 # tests/compare_builds.sh and tests/run_ps4_program.cpp
-$(PS4)/convert_all.elf: $(filter-out %/main.cpp.o,$(PS4OBJ)) $(PS4)/convert_all.cpp.o ps4/link.ld
+$(PS4)/convert_all.elf $(PS4)/install_package.elf: $(PS4)/%.elf: $(filter-out $(PS4)/main.cpp.o,$(PS4OBJ)) $(PS4)/%.cpp.o ps4/link.ld
 	ld.lld -m elf_x86_64 -pie -z max-page-size=0x4000 --no-rosegment --gc-sections --script ps4/link.ld --eh-frame-hdr \
 	  -L$(SDK)/lib -o $@ $(SDK)/lib/crt1.o $(filter %.o,$^) -lc -lc++ -lkernel -lSceSysmodule
 $(HOST)/convert_all: $(filter-out %/orbtool.cpp.o,$(HOSTOBJ)) $(HOST)/convert_all.cpp.o

@@ -11,22 +11,28 @@ public:
     void start();
     void setUp();
     void checkUpdates();
+    void updateApp();  // Downloads the new package and gives it to the PS4's installer.
     void askRemove();
     void tellNews();  // Shows it once, when there is something new.
     bool hasNews() const { return newsToTell; }
     bool newApp() const { return isNewer(setup.latestApp, APP_VERSION); }
 
     SetupState setup;
-    bool working = false, checking = false, checked = false;
+    bool working = false, checking = false, checked = false, updating = false;
+    bool busy() const { return working || checking || updating; }
     std::string error;                       // Why updates could not be checked.
     std::function<void(bool first)> done;    // After setting up.
     std::function<void()> removed;
+    std::function<void()> show;              // Opens the page where the progress is.
 
 private:
     void reload();
+    void save();
+    void findNews();
+    void giveToSystem();
     Kit& kit;
     News news;
-    bool newsToTell = false;
+    bool newsToTell = false, unfinished = false;  // unfinished: the PS4 took the package, but this is still the older app.
 };
 
 class SetupPage : public Page {  // The only page until everything is in place.

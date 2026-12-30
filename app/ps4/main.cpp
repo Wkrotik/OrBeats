@@ -33,10 +33,7 @@ namespace {
     sceKernelSendNotificationRequest(0, &note, sizeof note, 0);
     sceKernelUsleep(6'000'000);
     try {
-        Module system("libSceSystemService", ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE);
-        decltype(&::sceSystemServiceLoadExec) leave;
-        system.bind("sceSystemServiceLoadExec", leave);
-        leave("exit", nullptr);
+        platform::closeApp();
     } catch (const std::exception&) {
     }
     for (;;) sceKernelUsleep(1'000'000);

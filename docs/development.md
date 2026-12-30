@@ -34,6 +34,7 @@ Clone [orbeats-mods](https://github.com/Wkrotik/orbeats-mods) beside this checko
 | `app/tests/compare_builds.sh <maps>` | The PS4 build converts every map like the build for this computer |
 | `app/tests/compare_media.py <maps>` | Covers and preview clips against Pillow and FFmpeg |
 | `app/tests/run_ps4_program.cpp` | Starts the finished PS4 program on this computer and presses buttons |
+| `app/tests/install_package.sh` | The PS4 code that gives an update to the console's installer, against a stand-in that accepts, holds an old task, refuses or fails |
 
 BeatSaver maps and game files can't be part of the repository. `test_app.py` uses `app/tests/sample-map`, which was made for this project; the
 others take a folder of unpacked maps. Nothing needs game files. One test is skipped without `private/game-names.txt`, which git ignores: a list of

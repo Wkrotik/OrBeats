@@ -34,8 +34,9 @@ def build(repo, output):
         assert {line.split(' | ')[0] for line in offered if line.endswith(' | 1')} == ids, offered
         for m in rows:
             key = m['id']
-            console.run('add-mod', key)
             folder = console.own / 'mods'
+            if not (folder / (key + '.prx')).exists():  # Another mod that needs it may have brought it.
+                console.run('add-mod', key)
             for field, ext in [('file', '.prx'), ('picture', '.png')]:
                 source = repo / m[field]
                 assert source.resolve().is_relative_to(repo.resolve())

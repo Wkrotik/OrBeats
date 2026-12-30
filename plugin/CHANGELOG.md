@@ -2,6 +2,10 @@
 
 The plugin has the same version as the app since 0.5.0. Before that it had its own versions, up to 0.8084; all of them are older.
 
+## 0.24.0
+
+- No changes. The same version as the app.
+
 ## 0.23.6
 
 - No changes. The same version as the app.

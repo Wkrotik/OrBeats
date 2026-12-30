@@ -128,6 +128,14 @@ void closeSound(int) {
     heard = nullptr;
 }
 
+// What the PS4's installer would be asked goes to /data/installer.txt. $ORBEATS_INSTALLER is why it refuses.
+static void note(const std::string& line) { writeFile("/data/installer.txt", readFile("/data/installer.txt", 1 << 20).value_or("") + line + "\n"); }
+void installPackage(const std::string& path, const std::string& contentId, const std::string& name) {
+    note(path + " | " + contentId + " | " + name);
+    if (const char* why = getenv("ORBEATS_INSTALLER")) throw Refuse(why);
+}
+void closeApp() { note("closed"); }
+
 int64_t unixTime() { return time(nullptr); }
 int64_t milliseconds() {
     timespec now;

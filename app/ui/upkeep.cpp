@@ -20,29 +20,45 @@ void Upkeep::reload() {
     kit.dirty = true;
 }
 
+void Upkeep::save() {
+    try {
+        saveNews(news);
+    } catch (const Refuse& e) {  // Only the notices suffer.
+        platform::log(std::string("news were not saved: ") + e.what());
+    }
+}
+// One notice for each version. The app brings a plugin of its own, so it goes first.
+void Upkeep::findNews() {
+    const std::string plugin = setup.plugin.offer();
+    newsToTell = newApp() ? news.told != setup.latestApp : setup.ready() && !plugin.empty() && news.toldPlugin != plugin;
+}
+
 void Upkeep::start() {
     reload();
     news = loadNews();
-    if (isNewer(news.app, APP_VERSION)) setup.latestApp = news.app, newsToTell = news.told != news.app;
+    if (isNewer(news.app, APP_VERSION)) setup.latestApp = news.app;
+    if (!news.pending.empty()) {
+        if (isNewer(news.pending, APP_VERSION)) unfinished = true;
+        else platform::removeFile(appPackage(news.pending)), news.pending.clear(), save();  // It is installed: this is the new app.
+    }
     const int64_t today = platform::unixTime();
     if (!setup.ready()) return;
     if (news.checked > 0 && news.checked <= today && today - news.checked < 20 * 3600) {
         setup.plugin.latest = news.plugin;
+        findNews();
         return;
     }
+    findNews();
     kit.quiet.run(
         [this, today](Http& http) {
             SetupState state;
             fetchLatest(http, state);
             kit.quiet.post([this, today, state] {
-                if (!setup.ready() || working || checking || checked) return;
+                if (!setup.ready() || busy() || checked) return;
                 news.checked = today, news.app = setup.latestApp = state.latestApp;
                 news.plugin = setup.plugin.latest = state.plugin.latest;
-                newsToTell = newApp() && news.told != news.app;
-                try {
-                    saveNews(news);
-                } catch (const Refuse&) {  // It asks again next time.
-                }
+                findNews();
+                save();
             });
         },
         {});  // Offline: nobody asked for it.
@@ -82,13 +98,52 @@ void Upkeep::checkUpdates() {
                 checking = false, checked = true;
                 newsToTell = false;
                 news.checked = platform::unixTime(), news.app = state.latestApp, news.plugin = state.plugin.latest;
-                try {
-                    saveNews(news);
-                } catch (const Refuse&) {  // The offer still works this session.
-                }
+                save();
             });
         },
         [this](const std::string& why) { checking = false, error = why; });
+}
+
+void Upkeep::updateApp() {
+    if (busy()) return;
+    updating = true;
+    error.clear();
+    kit.worker.done = kit.worker.total = 0;
+    kit.dirty = true;
+    kit.worker.run(
+        [this, wanted = setup.latestApp](Http& http) {
+            downloadApp(http, wanted, [this](size_t loaded, size_t all) { kit.worker.done = loaded, kit.worker.total = all; });
+            kit.worker.post([this, wanted] {
+                if (!news.pending.empty() && news.pending != wanted) platform::removeFile(appPackage(news.pending));
+                news.pending = wanted, news.told.clear();  // It asks again if this is still the older app next time.
+                save();
+                giveToSystem();
+            });
+        },
+        [this](const std::string& why) {
+            updating = false;
+            kit.message("The update was not installed", sentence(why));
+        });
+}
+
+void Upkeep::giveToSystem() {
+    kit.worker.run(
+        [this, version = news.pending](Http&) {
+            installApp(version);
+            kit.worker.post([this, version] {
+                updating = false;
+                kit.dialog = Dialog{"The PS4 is installing OrBeats Manager " + version,
+                                    {"This app has to be closed for that. Open it again when the PS4 says that the installation is done. It only takes a moment."}, {},
+                                    {"Close OrBeats", "Later"}, [](int choice) { if (!choice) platform::closeApp(); }};
+            });
+        },
+        [this, version = news.pending](const std::string& why) {
+            updating = false;
+            kit.dialog = Dialog{"One more step for OrBeats Manager " + version,
+                                {"The PS4 did not take the update from this app. " + sentence(why), "The new package is on this PS4, so you can install it with GoldHEN:"},
+                                {"Close OrBeats.", "On the home screen, open Settings, then Debug Settings, Game and Package Installer.", "Choose " + appPackage(version) + "."},
+                                {"Close OrBeats", "Later"}, [](int choice) { if (!choice) platform::closeApp(); }};
+        });
 }
 
 void Upkeep::askRemove() {
@@ -98,8 +153,9 @@ void Upkeep::askRemove() {
                             if (choice) return;
                             working = true;
                             kit.worker.run(
-                                [this](Http&) {
+                                [this, pending = news.pending](Http&) {
                                     removeEverything();
+                                    if (!pending.empty()) platform::removeFile(appPackage(pending));  // An update that was not installed.
                                     kit.worker.post([this] {
                                         working = false;
                                         reload();
@@ -120,12 +176,30 @@ void Upkeep::askRemove() {
 
 void Upkeep::tellNews() {
     newsToTell = false;
-    news.told = setup.latestApp;
-    try {
-        saveNews(news);
-    } catch (const Refuse&) {
+    kit.dirty = true;
+    if (newApp()) {
+        const std::string version = setup.latestApp;
+        const bool again = unfinished && news.pending == version;
+        news.told = version;
+        save();
+        std::vector<std::string> text{"You have " APP_VERSION ". Your songs, mods and settings stay."};
+        if (again) text = {"The PS4 has not finished installing it. You still have " APP_VERSION ".", "If it does not appear by itself, close OrBeats and choose " + appPackage(version) + " in Settings > Debug Settings > Game > Package Installer."};
+        kit.dialog = Dialog{again ? "OrBeats Manager " + version + " is not installed yet" : "OrBeats Manager " + version + " is available", text, {},
+                            {again ? "Try again" : "Install the update", "Close"}, [this](int choice) {
+                                if (choice) return;
+                                if (show) show();
+                                updateApp();
+                            }};
+        return;
     }
-    kit.message("OrBeats Manager " + setup.latestApp + " is available", "You have " APP_VERSION ". Get the new package from github.com/Wkrotik/Orbeats and install it over this one. Your songs stay.", false);
+    const std::string version = news.toldPlugin = setup.plugin.offer();
+    save();
+    kit.dialog = Dialog{"A new OrBeats plugin is available", {"You have " + setup.plugin.installed + ", the new one is " + version + ". It starts your mods in Beat Saber. Close Beat Saber first. Your songs, mods and settings stay."}, {},
+                        {"Install the update", "Close"}, [this](int choice) {
+                            if (choice || busy()) return;
+                            if (show) show();
+                            setUp();
+                        }};
 }
 
 // ---- The first page ----------------------------------------------------------------------------

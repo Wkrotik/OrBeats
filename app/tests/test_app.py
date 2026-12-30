@@ -1451,11 +1451,91 @@ def test_combined_release_with_older_manager(console, reply):
     manifest, plugin = plugin_release(console, reply)
     reply(MANIFEST, manifest | {"app": {"version": "9.9.9"}})
     # Dismiss the Manager notice; the plugin offer still works on its own.
-    console.run("ui", "done", "frames:70", "cross", *UPDATES[2:], "cross", "done")
+    console.run("ui", "done", "frames:70", "circle", *UPDATES[2:], "cross", "done")
     assert console.plugin.read_bytes() == plugin and console.setup()["bundled"] == manager
     assert json.loads((console.own / "updates.json").read_text())["told"] == "9.9.9"
     reply(MANIFEST, manifest | {"app": {"version": "9.10.0"}})
     assert not console.setup("latest")["offer"]  # Manager-only change.
+
+
+CONTENT_ID = b"IV0000-ORBT00001_00-ORBEATSPS4APP000"
+
+
+def app_release(console, reply, version="9.9.9", content=CONTENT_ID, **change):
+    package = b"\x7fCNT" + bytes(0x3C) + content + bytes(200_000)
+    manifest = {"schema": 2, "app": {"version": version, "bytes": len(package), "sha256": hashlib.sha256(package).hexdigest()} | change,
+                "plugin": {"version": console.setup()["bundled"], "bytes": 1, "sha256": "0" * 64}}
+    reply(MANIFEST, manifest)
+    reply(f"{RELEASES}download/v{version}/OrBeats-{version}.pkg", package)
+    return package
+
+
+def test_app_update(console, reply):
+    """The window offers it once. The PS4's installer gets a checked package, and it is deleted when the new version runs."""
+    manager = console.setup("plugin")["installed"]
+    package, news, asked = app_release(console, reply), console.own / "updates.json", console.root / "data/installer.txt"
+    file = console.root / "data/pkg/OrBeats-9.9.9.pkg"
+    console.run("ui", "done", "frames:70", "circle", "done", "frames:70", "done")  # Closed: nothing is loaded.
+    assert json.loads(news.read_text())["told"] == "9.9.9" and not file.exists() and not asked.exists()
+    before = console.plugin.read_bytes(), console.ini.read_bytes()
+    console.run("ui", "done", "frames:70", "cross", "done", "frames:5", "done")  # Not a second time by itself.
+    assert not asked.exists()
+    # Later, in Settings. The last window closes the app.
+    console.run(*UPDATES, "down", "cross", "done", "cross", "done")
+    assert file.read_bytes() == package and (console.plugin.read_bytes(), console.ini.read_bytes()) == before
+    assert asked.read_text() == f"/data/pkg/OrBeats-9.9.9.pkg | {CONTENT_ID.decode()} | OrBeats Manager 9.9.9\nclosed\n"
+    # Opened again, and still the older one: it says so, once, and can try again.
+    asked.unlink()
+    assert json.loads(news.read_text())["pending"] == "9.9.9" and not json.loads(news.read_text())["told"]
+    console.run("ui", "done", "frames:70", "cross", "done", "right", "cross", "done")
+    assert asked.read_text().count("\n") == 1 and "closed" not in asked.read_text()  # "Later".
+    # The new version runs.
+    news.write_text(json.dumps(json.loads(news.read_text()) | {"pending": manager}))
+    own = console.root / f"data/pkg/OrBeats-{manager}.pkg"
+    own.write_bytes(b"x")
+    console.run("ui", "done")
+    assert not own.exists() and file.exists() and not json.loads(news.read_text())["pending"]
+
+
+def test_app_update_from_the_window(console, reply, monkeypatch):
+    console.setup("plugin")
+    package = app_release(console, reply)
+    monkeypatch.setenv("ORBEATS_INSTALLER", "It does not replace an app that is open.")  # Then the package stays, and the window says what to do.
+    console.run("ui", "done", "frames:70", "cross", "done", "circle", "done")
+    assert (console.root / "data/pkg/OrBeats-9.9.9.pkg").read_bytes() == package
+    assert (console.root / "data/installer.txt").read_text().count("\n") == 1
+
+
+def test_waiting_update_is_removed_with_orbeats(console, reply):
+    console.setup("plugin")
+    app_release(console, reply)
+    console.run("ui", "done", "frames:70", "cross", "done", "circle", "done", "down", "down", "down", "down", "cross", "done", "cross", "done")
+    assert not (console.root / "data/pkg/OrBeats-9.9.9.pkg").exists() and not console.own.exists()
+
+
+@pytest.mark.parametrize("change", [{"sha256": "0" * 64}, {"bytes": 100_000}, {"content": b"IV0000-OTHR00001_00-SOMETHINGELSE000"}, "old", "gone"])
+def test_rejected_app_updates(console, reply, change):
+    console.setup("plugin")
+    app_release(console, reply, **(change if isinstance(change, dict) else {}))
+    if change == "old":  # A release from before the app could do this.
+        reply(MANIFEST, {"schema": 2, "app": {"version": "9.9.9"}, "plugin": {"version": "9.9.9", "bytes": 1, "sha256": "0" * 64}})
+    if change == "gone":
+        app_release(console, reply), reply(MANIFEST, {"schema": 2, "app": {"version": "9.9.9", "bytes": 1, "sha256": "x"}, "plugin": {"version": "9.9.9", "bytes": 1, "sha256": "0" * 64}})
+        (console.own / "updates.json").write_text(json.dumps({"checked": int(time.time()), "app": "9.9.9"}))
+    console.run("ui", "done", "frames:70", "cross", "done", "cross", "done")
+    assert not (console.root / "data/pkg").exists() and not (console.root / "data/installer.txt").exists()
+
+
+def test_plugin_window(console, reply):
+    """A release with only a new plugin is announced, too, and installed from the window."""
+    console.setup("plugin")
+    _, plugin = plugin_release(console, reply)
+    old, news = console.plugin.read_bytes(), console.own / "updates.json"
+    console.run("ui", "done", "frames:70", "circle", "done", "frames:70", "cross", "done")
+    assert console.plugin.read_bytes() == old and json.loads(news.read_text())["toldPlugin"] == "9.9.9"
+    news.write_text(json.dumps(json.loads(news.read_text()) | {"toldPlugin": ""}))
+    console.run("ui", "done", "frames:70", "cross", "done")
+    assert console.plugin.read_bytes() == plugin
 
 
 def test_plugin_news_and_stale_offer(console, reply):
@@ -1526,7 +1606,7 @@ def test_news(console):
     first = json.loads(file.read_text())
     assert abs(first["checked"] - time.time()) < 100 and not first["told"]
     file.write_text(json.dumps(first | {"app": "99.0.0"}))
-    console.run("ui", "frames:5", "done", "frames:70", "cross", "frames:5", "r1", "done")  # The first press only closes the message.
+    console.run("ui", "frames:5", "done", "frames:70", "circle", "frames:5", "r1", "done")  # The first press only closes the window.
     assert json.loads(file.read_text()) == first | {"app": "99.0.0", "told": "99.0.0"}
     file.write_text("{damaged")
     console.run("ui", "done")

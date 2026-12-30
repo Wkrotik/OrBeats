@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Wkrotik/orbeats-mods
-          ref: f88e29a046f260e0a6f2893b626c50d0ff21688c
+          ref: 7f0775c3484523fcb254d56662eeee175df9cf32
           path: .ci-mods
           persist-credentials: false
       - name: Tools
@@ -42,6 +42,7 @@ jobs:
           ORBEATS_MODS_REPO: ${{ github.workspace }}/.ci-mods
         run: |
           make -s -C app -j4 host pkg build/run_ps4_program
+          make -s -C app -j4 build/ps4/install_package.elf && app/tests/install_package.sh
           python3 -m pytest -q -p no:cacheprovider app/tests/test_app.py
       # Unsigned test build. A release is made by hand after testing on a console.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

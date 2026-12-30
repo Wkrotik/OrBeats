@@ -3,8 +3,11 @@
 #include <cstddef>
 #include <cstring>
 
+#include <orbis/AppInstUtil.h>
 #include <orbis/AudioOut.h>
+#include <orbis/Bgft.h>
 #include <orbis/Net.h>
+#include <orbis/SystemService.h>
 
 #include <include/folders.h>
 
@@ -123,13 +126,26 @@ std::vector<std::string> platform::listFolder(const std::string& path) {
     return out;
 }
 
-static int goldhenJailbreak() {  // For consoles where /data is closed to apps. Command 2 of GoldHEN's system call 500.
-    static uint8_t backup[256];
+static int goldhen(long command, void* data) {  // GoldHEN's system call 500. The kernel marks an error with the carry flag; it is negative here.
     long result = 500;
-    register void* argument asm("rsi") = backup;
-    asm volatile("syscall" : "+a"(result), "+r"(argument) : "D"(2L) : "rcx", "rdx", "r8", "r9", "r10", "r11", "memory", "cc");
+    register void* argument asm("rsi") = data;
+    asm volatile("clc; syscall; jnc 1f; neg %%rax; 1:" : "+a"(result), "+r"(argument), "+D"(command) : : "rcx", "rdx", "r8", "r9", "r10", "r11", "memory", "cc");
     return int(result);
 }
+static bool freed = false;  // The app has all rights until it closes.
+static int goldhenJailbreak() {  // For consoles where /data is closed to apps.
+    static uint8_t backup[256];
+    int code = goldhen(2, backup);
+    freed = code >= 0;
+    return code;
+}
+struct Rights {  // To talk to the installer. Taken back afterwards, because /app0 is somewhere else meanwhile.
+    uint8_t backup[256] = {};
+    int code = -1;
+    Rights() { if (!freed) code = goldhen(2, backup), platform::log(format("installer: asked GoldHEN for rights: %d", code)); }
+    ~Rights() { if (code >= 0) platform::log(format("installer: gave them back: %d", goldhen(3, backup))); }
+    Rights(const Rights&) = delete;
+};
 bool ps4::openData() {
     std::string probe = std::string(HOME) + "/.write-test";
     auto works = [&] {
@@ -167,6 +183,102 @@ void* Module::find(const char* symbol) const {
     int code = sceKernelDlsym(handle, symbol, &address);
     if (code < 0 || !address) throw Refuse(format("The PS4 has no %s in %s (error 0x%08x).", symbol, name, unsigned(code)));
     return address;
+}
+
+// ---- Installing a package ----------------------------------------------------------------------
+
+namespace {
+// As the PS4 writes it. The toolkit's header has the sizes with 32 bits.
+struct InstallProgress {
+    uint32_t bits;
+    int32_t error;
+    uint64_t length, transferred, lengthTotal, transferredTotal;
+    uint8_t rest[64];
+};
+static_assert(sizeof(OrbisBgftDownloadParam) == 0x68 && offsetof(OrbisBgftDownloadParamEx, slot) == 0x68 && offsetof(InstallProgress, transferred) == 16);
+
+struct Installer {
+    Module util{"libSceAppInstUtil", ORBIS_SYSMODULE_INTERNAL_APP_INST_UTIL}, library{"libSceBgft", ORBIS_SYSMODULE_INTERNAL_BGFT};
+    ORB_BIND(util, sceAppInstUtilInitialize);
+    ORB_BIND(library, sceBgftServiceIntInit);
+    ORB_BIND(library, sceBgftServiceIntDownloadRegisterTaskByStorageEx);
+    ORB_BIND(library, sceBgftServiceDownloadStartTask);
+    ORB_BIND(library, sceBgftServiceDownloadFindTaskByContentId);
+    ORB_BIND(library, sceBgftServiceIntDownloadStopTask);
+    ORB_BIND(library, sceBgftServiceIntDownloadUnregisterTask);
+    ORB_BIND(library, sceBgftServiceDownloadGetProgress);
+    OrbisBgftInitParams memory{};  // Its own until the app closes.
+    bool ready = false;
+    Installer() {
+        ORB_LOOKUP(util, sceAppInstUtilInitialize);
+        ORB_LOOKUP(library, sceBgftServiceIntInit);
+        ORB_LOOKUP(library, sceBgftServiceIntDownloadRegisterTaskByStorageEx);
+        ORB_LOOKUP(library, sceBgftServiceDownloadStartTask);
+        ORB_LOOKUP(library, sceBgftServiceDownloadFindTaskByContentId);
+        ORB_LOOKUP(library, sceBgftServiceIntDownloadStopTask);
+        ORB_LOOKUP(library, sceBgftServiceIntDownloadUnregisterTask);
+        ORB_LOOKUP(library, sceBgftServiceDownloadGetProgress);
+    }
+};
+constexpr uint32_t ALREADY_STARTED = 0x80990001, ALREADY_INSTALLING = 0x80990015, ALREADY_LISTED = 0x80990086, ALREADY_INSTALLED = 0x80990088;
+}  // namespace
+
+// How it is done: LightningMods' PS4-Store and Itemzflow, and EmuSuNi's update of itself, which lets go of the old task of an app that is already there.
+void platform::installPackage(const std::string& path, const std::string& contentId, const std::string& name) {
+    static Installer* const system = new Installer;  // Loaded before the app gets other rights: its folders look different then.
+    const auto said = [](const char* what, int code) { log(format("installer: %s: 0x%08x", what, unsigned(code))); return code; };
+    const auto refused = [](int code) {
+        switch (uint32_t(code)) {
+            case ALREADY_INSTALLING: return Refuse("It is being installed already.");
+            case ALREADY_INSTALLED: return Refuse("It does not replace an app that is open.");
+            case 0x80990039: case 0x80990085: case 0x80A30026: return Refuse("There is not enough free space.");
+        }
+        return Refuse(format("Its installer says 0x%08x.", unsigned(code)));
+    };
+    const Rights rights;
+    if (!system->ready) {
+        said("start", system->sceAppInstUtilInitialize());
+        system->memory.heapSize = 1 << 20;
+        if (!system->memory.heap) system->memory.heap = calloc(1, system->memory.heapSize);
+        int code = system->memory.heap ? said("memory", system->sceBgftServiceIntInit(&system->memory)) : -1;
+        if (code < 0 && uint32_t(code) != ALREADY_STARTED) throw refused(code);
+        system->ready = true;
+    }
+    const std::string file = startsWith(path, "/data/") ? "/user" + path : path;  // The installer is outside of the app.
+    OrbisBgftDownloadParamEx wish;
+    memset(&wish, 0, sizeof wish);
+    wish.params.entitlementType = 5;
+    wish.params.id = "", wish.params.contentUrl = file.c_str(), wish.params.contentName = name.c_str(), wish.params.iconPath = "", wish.params.playgoScenarioId = "0";
+    int code = 0, task = -1;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        wish.params.option = attempt < 2 ? ORBIS_BGFT_TASK_OPT_DISABLE_CDN_QUERY_PARAM : ORBIS_BGFT_TASK_OPT_FORCE_UPDATE;
+        code = said("take the package", system->sceBgftServiceIntDownloadRegisterTaskByStorageEx(&wish, &task));
+        if (code >= 0 || (uint32_t(code) != ALREADY_LISTED && uint32_t(code) != ALREADY_INSTALLED)) break;
+        if (attempt) continue;
+        int old = -1;  // From the last time this app was installed.
+        if (said("find the old task", system->sceBgftServiceDownloadFindTaskByContentId(contentId.c_str(), ORBIS_BGFT_TASK_SUB_TYPE_GAME, &old)) < 0 || old < 0) continue;
+        said("stop it", system->sceBgftServiceIntDownloadStopTask(old));
+        said("let go of it", system->sceBgftServiceIntDownloadUnregisterTask(old));
+    }
+    if (code < 0 || task < 0) throw refused(code);
+    if ((code = said("begin", system->sceBgftServiceDownloadStartTask(task))) < 0) throw refused(code);
+    // It copies the package first. An error shows up here; a slow start does not matter.
+    for (int i = 0; i < 100; ++i, sleepMs(100)) {
+        InstallProgress now{};
+        code = system->sceBgftServiceDownloadGetProgress(task, reinterpret_cast<OrbisBgftTaskProgress*>(&now));
+        if (code < 0) { said("progress", code); break; }
+        if (now.error && (now.transferred || i > 50)) said("trouble", now.error), throw refused(now.error);
+        if (now.length && now.transferred >= now.length) { log(format("installer: copied %d KB after %d ms", int(now.length >> 10), i * 100)); break; }
+        if (i == 99) log(format("installer: %d of %d KB after ten seconds", int(now.transferred >> 10), int(now.length >> 10)));
+    }
+}
+
+void platform::closeApp() {
+    log("closing");
+    Module system("libSceSystemService", ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE);
+    decltype(&::sceSystemServiceLoadExec) leave;
+    system.bind("sceSystemServiceLoadExec", leave);
+    leave("exit", nullptr);
 }
 
 // ---- Network -----------------------------------------------------------------------------------

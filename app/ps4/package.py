@@ -118,7 +118,7 @@ def main():
     number = re.search(rb"=== OrBeats v([\d.]+) ", plugin).group(1).decode()
     assert number == a.version, f"the plugin is {number}"
     (out.parent / "release-manifest.json").write_text(json.dumps({
-        "schema": 2, "app": {"version": a.version}, "plugin": {"version": number, "bytes": len(plugin), "sha256": hashlib.sha256(plugin).hexdigest()}}, indent=1) + "\n")
+        "schema": 2, "app": {"version": a.version, "bytes": out.stat().st_size, "sha256": hashlib.sha256(out.read_bytes()).hexdigest()}, "plugin": {"version": number, "bytes": len(plugin), "sha256": hashlib.sha256(plugin).hexdigest()}}, indent=1) + "\n")
     print(f"{out}\n{out.stat().st_size / 1e6:.1f} MB, {len(names)} files checked, version {version}\nSHA-256 {hashlib.sha256(out.read_bytes()).hexdigest()}")
 
 

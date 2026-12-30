@@ -51,6 +51,10 @@ int openSound();                                    // Throws Refuse. Used by on
 bool playSound(int sound, const int16_t* block);    // Returns when there is room for the next block.
 void closeSound(int sound);                         // After the last block was heard.
 
+// Gives a package to the PS4's own installer, which works on by itself. Throws Refuse with its reason when it does not take it.
+void installPackage(const std::string& path, const std::string& contentId, const std::string& name);
+void closeApp();  // Back to the home screen.
+
 int64_t unixTime();
 int64_t milliseconds();  // Since some moment. Setting the clock does not change it.
 bool randomBytes(void* out, size_t size);

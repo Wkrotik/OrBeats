@@ -27,10 +27,15 @@ struct News {
     int64_t checked = 0;    // When it last asked, in seconds since 1970.
     std::string app, told;  // The newest version, and the one that the player was told about.
     std::string plugin;     // An offer only. Always recheck the manifest before installing.
+    std::string toldPlugin; // The plugin that the player was told about.
+    std::string pending;    // The app's version that was given to the PS4's installer.
 };
 News loadNews();
 void saveNews(const News& news);
 void fetchLatest(Http& http, SetupState& state);    // Reads the newest release's version numbers.
+std::string appPackage(const std::string& version);  // Where its package goes: GoldHEN's package installer looks there, too.
+void downloadApp(Http& http, const std::string& version, const Http::Progress& progress);  // Checks everything before it writes.
+void installApp(const std::string& version);  // Throws Refuse when the PS4 does not take it. The package stays.
 
 bool validVersion(const std::string& text);  // Release and mod versions, not old two-part plugin banners.
 std::string pluginVersion(const Bytes& file);

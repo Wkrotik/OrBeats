@@ -18,6 +18,7 @@ native ports of the mods that people actually use.
 
 - **One app on the PS4.** OrBeats Manager finds maps on [BeatSaver](https://beatsaver.com) and models on [BeatMods](https://beatmods.com), converts them and adds them to the game. You don't need a computer.
 - **Mods, as on Quest.** SongCore, PlaylistManager, BetterSongList, HitScoreVisualizer, Noodle Extensions, Chroma and [many more](https://github.com/Wkrotik/orbeats-mods), rebuilt for the PS4. Install only what you want.
+- **Maps without leaving the game.** Song Downloader puts a BeatSaver page beside the main menu: search, install and play without a restart.
 - **Your game stays yours.** The game's own songs, DLC and scores are not touched, and everything can be removed again.
 
 <table>
@@ -40,7 +41,9 @@ native ports of the mods that people actually use.
 3. Choose the recommended mods: **SongCore** adds your songs, **Mod Settings** the page with the options. You can also pick your own.
 4. Pick a map and install it. The next time you start Beat Saber, the song selection has a tab for your songs.
 
-Updating from an older Manager? Install the new package, open OrBeats and choose **Update the plugin**. Your songs, models, replays and settings stay.
+**Updates:** when there is a newer version, OrBeats asks once whether to install it. It loads the package from GitHub, checks it and gives it to the PS4's installer; close OrBeats for a moment then. The offer stays under **Settings → Updates**. If the PS4 does not take it, the app says how to install it with GoldHEN. Your songs, models, replays and settings stay.
+
+Updating from a Manager before 0.24.0? Install the new package yourself, open OrBeats and choose **Update the plugin**.
 Starting with Manager 0.13.0, check **Settings → Updates** for [plugin-only updates](docs/independent-updates.md). The plugin only runs the mods. Songs, models and the settings page are mods of their own and have their own updates. **Mods → Update all** (Square) shows the number of compatible mod upgrades. Close Beat Saber before making changes.
 
 ## Use
@@ -93,11 +96,11 @@ Model choices and mod options follow the PS4 profile that started the game. Inst
 **PS Move:** point at something and pull the trigger. Select and Start change the section.
 
 OrBeats asks GitHub about once a day whether there is a new version, and tells you once. It connects to BeatSaver, BeatMods and GitHub. The Leaderboards
-mod asks ScoreSaber or BeatLeader.
+mod asks ScoreSaber or BeatLeader, Song Downloader asks BeatSaver, and BeatTogether connects to its servers when you open Multiplayer.
 
 ## Files, problems and removing it
 
-Everything is in one folder on the PS4, `/data/orbeats`. Outside of it there is only one line in GoldHEN's `plugins.ini`. If something goes wrong,
+Everything is in one folder on the PS4, `/data/orbeats`. Outside of it there is only one line in GoldHEN's `plugins.ini`, and during an update of OrBeats Manager its package in `/data/pkg`. If something goes wrong,
 `logs/app.txt` and `logs/game.txt` in this folder say what happened. With add-ons running, the plugin records up to 64 main-thread Unity errors, assertions or exceptions per launch, without needing Developer Tools. Look for `[UNITY]`. Long messages are shortened and consecutive repeats are suppressed. The next launch moves the game log to `logs/game-previous.txt`, replacing the older copy. Copy `logs/map-mods.txt` before restarting if a map fails.
 
 To remove OrBeats, choose **Settings → Remove OrBeats** and then delete the app on the PS4's home screen. This also deletes your custom songs, models and

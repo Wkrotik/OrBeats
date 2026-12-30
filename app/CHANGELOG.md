@@ -1,5 +1,11 @@
 # App changes
 
+## 0.24.0
+
+- **Updates from inside the app.** When there is a newer OrBeats Manager, a window asks once whether you want to install it. "Install the update" loads the package from GitHub, checks it and gives it to the PS4's own installer; then OrBeats has to be closed for a moment. "Close" leaves everything as it is, and the update stays under **Settings**. Your songs, mods and settings stay.
+- When the PS4 does not take the package, it stays in `/data/pkg`, and the app says how to install it with GoldHEN.
+- A newer plugin is announced the same way, once.
+
 ## 0.23.6
 
 - Mods install without a question. What there is to know about a mod, such as "Experimental", is text on its page.

@@ -120,7 +120,11 @@ SetupState checkSetup() {
 struct Release {
     std::string app, plugin, hash;
     int64_t bytes = 0;
+    std::string appHash;  // Of the package. Empty when the release does not say.
+    int64_t appBytes = 0;
 };
+static bool isHash(const std::string& text) { return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == text.npos; }
+constexpr int64_t MOST_PACKAGE = 64 << 20;
 
 static Release latestRelease(Http& http) {
     const Value manifest = parseJson(http.get(RELEASES + std::string("latest/download/release-manifest.json"), 16384));
@@ -128,9 +132,12 @@ static Release latestRelease(Http& http) {
     if (!manifest.get("schema").is(2)) throw Refuse("The newest OrBeats release needs a newer app. Get it from github.com/Wkrotik/Orbeats.");
     const Value& row = manifest.at("plugin");
     Release r{manifest.at("app").at("version").str(), row.at("version").str(), row.at("sha256").str(), row.at("bytes").whole()};
-    if (!validVersion(r.app) || !validVersion(r.plugin) || r.bytes <= 0 || r.bytes > 2'000'000 ||
-        r.hash.size() != 64 || r.hash.find_first_not_of("0123456789abcdef") != r.hash.npos)
+    if (!validVersion(r.app) || !validVersion(r.plugin) || r.bytes <= 0 || r.bytes > 2'000'000 || !isHash(r.hash))
         throw Refuse("The OrBeats release manifest is invalid.");
+    if (const Value* hash = manifest.at("app").find("sha256")) {
+        r.appHash = hash->str(), r.appBytes = manifest.at("app").at("bytes").whole();
+        if (!isHash(r.appHash) || r.appBytes < 4096 || r.appBytes > MOST_PACKAGE) throw Refuse("The OrBeats release manifest is invalid.");
+    }
     return r;
 }
 
@@ -195,6 +202,29 @@ void fetchLatest(Http& http, SetupState& state) {
     state.latestApp = release.app, state.plugin.latest = release.plugin;
 }
 
+// ---- The app itself ----------------------------------------------------------------------------
+
+static const std::string PACKAGES = "/data/pkg";
+static const char* const CONTENT_ID = "IV0000-ORBT00001_00-ORBEATSPS4APP000";  // As in ps4/package.py.
+
+std::string appPackage(const std::string& version) { return PACKAGES + "/OrBeats-" + version + ".pkg"; }
+
+void downloadApp(Http& http, const std::string& version, const Http::Progress& progress) {
+    const Release release = latestRelease(http);
+    if (release.app != version) throw Refuse("The release changed. Check for updates again.");
+    if (release.appHash.empty()) throw Refuse("This version can't be installed from here. Get it from github.com/Wkrotik/Orbeats.");
+    const std::string path = appPackage(version);
+    const Bytes file = http.get(RELEASES + ("download/v" + version) + "/OrBeats-" + version + ".pkg", size_t(release.appBytes), progress);
+    if (int64_t(file.size()) != release.appBytes || sha256(file) != release.appHash) throw Refuse("The downloaded package does not match its checksum. Nothing was changed.");
+    if (file.compare(0, 4, "\x7f" "CNT") || file.compare(0x40, strlen(CONTENT_ID) + 1, CONTENT_ID, strlen(CONTENT_ID) + 1)) throw Refuse("The downloaded file is not a package of OrBeats Manager. Nothing was changed.");
+    if (!makeFolder(PACKAGES)) throw Refuse("The PS4 could not create the folder " + PACKAGES + ".");
+    replaceFile(path, file);
+}
+
+void installApp(const std::string& version) { installPackage(appPackage(version), CONTENT_ID, "OrBeats Manager " + version); }
+
+// ---- News --------------------------------------------------------------------------------------
+
 static const std::string NEWS = HOME + "/updates.json";
 News loadNews() {
     News out;
@@ -204,7 +234,9 @@ News loadNews() {
             if (const Value* at = file.find("checked"); at && at->integer()) out.checked = at->whole();
             out.app = file.textOr("app", ""), out.told = file.textOr("told", "");
             out.plugin = file.textOr("plugin", "");
+            out.toldPlugin = file.textOr("toldPlugin", ""), out.pending = file.textOr("pending", "");
             if (!validVersion(out.plugin)) out.plugin.clear();
+            if (!validVersion(out.pending)) out.pending.clear();
         }
     } catch (const Refuse& e) {
         log(NEWS + " was not used: " + e.what());
@@ -213,7 +245,7 @@ News loadNews() {
 }
 void saveNews(const News& news) {
     makeFolder(HOME);
-    replaceFile(NEWS, writeJson(Object{{"checked", news.checked}, {"app", news.app}, {"told", news.told}, {"plugin", news.plugin}}));
+    replaceFile(NEWS, writeJson(Object{{"checked", news.checked}, {"app", news.app}, {"told", news.told}, {"plugin", news.plugin}, {"toldPlugin", news.toldPlugin}, {"pending", news.pending}}));
 }
 
 }  // namespace orb

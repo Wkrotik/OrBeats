@@ -292,7 +292,31 @@ static int n_send(int s, const void* p, size_t n, int) { return int(send(s, p, n
 static int n_receive(int s, void* p, size_t n, int) { return int(recv(s, p, n, 0)); }
 static int n_close(int s) { return close(s); }
 
-static const char* const MODULES[] = {"libkernel.sprx", "libSceVideoOut.sprx", "libSceUserService.sprx", "libScePad.sprx", "libSceSystemService.sprx", "libSceNet.sprx", "libSceCommonDialog.sprx", "libSceImeDialog.sprx", "libSceMove.sprx", "libSceAudioOut.sprx"};
+// The PS4's package installer. $ORB_INSTALLER: "old" has a task from the last installation that has to go first, "stubborn" never takes an app that is open, "broken" fails while it copies.
+static bool oldTask = true;
+static int installTask = 0, installLook = 0;
+static string installerIs() { const char* how = getenv("ORB_INSTALLER"); return how ? how : ""; }
+static int b_start(const uint64_t* memory) { return memory[0] && memory[1] == 1 << 20 ? 0 : int(0x80990002); }
+static int b_take(const char* wish, int* task) {
+    auto text = [wish](int at) { return *reinterpret_cast<const char* const*>(wish + at); };
+    const string path = text(16);
+    fprintf(stderr, "[installer] %s, %s, kind %d, option 0x%x, slot %d\n", path.c_str(), text(32), *reinterpret_cast<const int*>(wish + 4), *reinterpret_cast<const unsigned*>(wish + 56), *reinterpret_cast<const int*>(wish + 104));
+    if (path.rfind("/user/data/", 0) || access((root + path.substr(5)).c_str(), R_OK) || string(text(8)) != "" || string(text(64)) != "0") return int(0x80990033);
+    if (installerIs() == "stubborn" || (installerIs() == "old" && oldTask)) return int(0x80990088);
+    return *task = installTask = 12, 0;
+}
+static int b_find(const char* content, int kind, int* task) { return string(content) == "IV0000-ORBT00001_00-ORBEATSPS4APP000" && kind == 6 && oldTask ? *task = 5, 0 : int(0x80990019); }
+static int b_begin(int task) { return task == installTask ? 0 : int(0x80990003); }
+static int b_stop(int task) { return task == 5 ? 0 : int(0x80990003); }
+static int b_forget(int task) { return task == 5 ? oldTask = false, 0 : int(0x80990003); }
+static int b_progress(int task, char* out) {
+    const uint64_t size = 7'405'568, copied = std::min<uint64_t>(size, uint64_t(installLook++) * 1'000'000);
+    if (task != installTask) return int(0x80990003);
+    if (installerIs() == "broken" && installLook > 3) *reinterpret_cast<uint32_t*>(out + 4) = 0x80A30026;
+    return memcpy(out + 8, &size, 8), memcpy(out + 16, &copied, 8), 0;
+}
+
+static const char* const MODULES[] = {"libkernel.sprx", "libSceVideoOut.sprx", "libSceUserService.sprx", "libScePad.sprx", "libSceSystemService.sprx", "libSceNet.sprx", "libSceCommonDialog.sprx", "libSceImeDialog.sprx", "libSceMove.sprx", "libSceAudioOut.sprx", "libSceAppInstUtil.sprx", "libSceBgft.sprx"};
 static int m_load(unsigned) { return 0; }
 static int m_list(int* out, size_t, size_t* count) {
     for (int i = 0; i < int(std::size(MODULES)); ++i) out[i] = 100 + i;
@@ -317,6 +341,8 @@ static const std::map<string, void*> SERVICES{
     F("sceVideoOutOpen", v_open), F("sceVideoOutSetBufferAttribute", v_attribute), F("sceVideoOutRegisterBuffers", v_register), F("sceVideoOutSetFlipRate", v_rate), F("sceVideoOutSubmitFlip", v_flip),
     F("sceVideoOutGetFlipStatus", v_status), F("sceUserServiceInitialize", u_start), F("sceUserServiceGetInitialUser", u_user), F("scePadInit", p_init), F("scePadOpen", p_open), F("scePadReadState", p_read),
     F("sceAudioOutInit", s_ok), F("sceAudioOutOpen", a_open), F("sceAudioOutOutput", a_output), F("sceAudioOutClose", a_close),
+    F("sceAppInstUtilInitialize", s_ok), F("sceBgftServiceIntInit", b_start), F("sceBgftServiceIntDownloadRegisterTaskByStorageEx", b_take), F("sceBgftServiceDownloadStartTask", b_begin),
+    F("sceBgftServiceDownloadFindTaskByContentId", b_find), F("sceBgftServiceIntDownloadStopTask", b_stop), F("sceBgftServiceIntDownloadUnregisterTask", b_forget), F("sceBgftServiceDownloadGetProgress", b_progress),
     F("sceMoveInit", s_ok), F("sceMoveOpen", g_open), F("sceMoveReadStateLatest", g_read),
     F("sceSystemServiceHideSplashScreen", s_ok), F("sceSystemServiceLoadExec", s_exit), F("sceCommonDialogInitialize", s_ok), F("sceImeDialogInit", i_open), F("sceImeDialogGetStatus", i_status),
     F("sceImeDialogGetResult", i_result), F("sceImeDialogTerm", s_ok), F("sceNetInit", s_ok), F("sceNetPoolCreate", n_pool), F("sceNetResolverCreate", n_resolver), F("sceNetResolverStartNtoa", n_lookup),
