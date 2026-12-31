@@ -43,6 +43,8 @@ static void relocation(void) {  // Real starts of functions from Beat Saber 2.04
     assert(!MOVE("\x48\x89\x77\x10\x48\x89\x57\x18\xc3\x55") && !strcmp(why, "function too short"));  // The next function starts at once.
     // Short functions with room behind them.
     assert(MOVE("\x48\x89\x77\x10\x48\x89\x57\x18\xc3\x0f\x1f\x80\0\0\0\0\x55") == 9 && stolen == 16 && !memcmp(out, code, 9));
+    // An answer that is always no, as in a room's get_enableCustomLevels: 3 bytes, and 13 up to the next function.
+    assert(MOVE("\x31\xc0\xc3\x66\x66\x66\x66\x2e\x0f\x1f\x84\0\0\0\0\0\x55") == 3 && stolen == 16 && !memcmp(out, code, 3));
     // NoteCutSoundEffectManager.IsSupportedNote: 14 bytes, and the branch goes to what comes right after them.
     assert(MOVE("\x83\x7e\x30\xff\x74\x08\x83\x7e\x28\x03\x0f\x95\xc0\xc3\x31\xc0\xc3") == 28 && stolen == 14);
     assert(!memcmp(out, code, 4) && out[4] == 0x75 && u64(out + 12) == AT + 14 && !memcmp(out + 20, code + 6, 8));
